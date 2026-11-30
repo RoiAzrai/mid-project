@@ -1,0 +1,109 @@
+name: ci
+
+# Decision 12: every pull request is checked. No branch or path filter, so no PR
+# can skip CI. Make "ci / all checks passed" the required check on main.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# uv run from services/<project> must use 3.12, not the runner's newest Python.
+env:
+  UV_PYTHON: "3.12"
+
+jobs:
+  test:
+    name: ${{ matrix.project }} / test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [appointments-service, records-service, ai-service, transcribe-lambda]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: "0.13.6"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Show Python version
+        run: uv run python --version
+
+      # fail_under = 85 in pyproject.toml is the coverage gate.
+      - name: Run tests with coverage
+        run: uv run pytest -n auto --cov --cov-report=term --cov-report=html
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.project }}
+          path: services/${{ matrix.project }}/htmlcov/
+
+  audit-selftest:
+    name: audit self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The fixtures prove the threshold even while the real lockfiles are clean.
+      - name: Audit gate self-test (fixtures)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ci/audit/selftest_uv.sh
+
+  audit:
+    name: ${{ matrix.project }} / audit
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [appointments-service, records-service, ai-service, transcribe-lambda]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+        with:
+          # The audit JSON schema is a uv preview feature; the gate was checked against
+          # this version and fails closed if the schema changes.
+          version: "0.13.6"
+
+      # Fails only on a critical advisory; every other finding is printed.
+      - name: Audit dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          uv audit --locked --output-format json \
+            --preview-features audit-command,json-output > "$RUNNER_TEMP/audit.json"
+          rc=$?
+          set -e
+          python3 ../../ci/audit/audit_gate.py "$RUNNER_TEMP/audit.json" --uv-exit-code "$rc"
+
+  # One stable check name for branch protection, whatever the matrix contains.
+  all-passed:
+    name: all checks passed
+    if: always()
+    needs: [test, audit-selftest, audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - run: echo "All CI jobs passed."
