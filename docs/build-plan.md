@@ -23,6 +23,21 @@ The spec itself is updated in a separate PR.
 | 12 | CI must run on every pull request. No path filter that can leave a PR unchecked. |
 | 13 | The dev login/signing key must make the app refuse to start in production. While the M4 EC2 deploy uses dev login, app access is limited to the owner's IP only. |
 
+## M1 approved decisions
+
+- Login tokens are Cognito ID tokens (`token_use` = `id`). A patient's ids come from the `custom:patient_id` and `custom:therapist_id` claims; a therapist's id is `sub`.
+- `APP_ENV` and `AUTH_MODE` are required, with no default.
+- Full Cognito verification (RS256, JWKS) is built and tested in M1, with a local key and no network.
+- The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.
+- M8 requirements: the app client must not have write access to `custom:patient_id` or `custom:therapist_id`; self sign-up is disabled; all claim names are checked on a real token.
+- Open, not yet decided:
+  - (a) M5: ai-service forwards the therapist's token for user-started reads; the ai → records secret is used only for `/internal` writes with no user.
+  - (b) M2, needs a spec PR: note status `uploaded` → `transcribing` → `draft` → `approved`; only `approved` is indexed or published.
+  - (c) M3: the agent forwards the patient's token to appointments-service.
+  - (d) M2: a malformed JSON body returns 422 before auth runs (FastAPI parses the body before dependencies). Decide before the first endpoint with a body.
+  - (e) M2 done-criteria must include therapist-owns-patient checks, with tests: `require_patient_access` currently lets any therapist through.
+  - (f) M8: an unknown kid no longer triggers a JWKS refetch, so a newly rotated Cognito key may get 401 for up to 300 s (the JWKS cache lifespan). Revisit with real Cognito.
+
 ## Stack
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
@@ -38,7 +53,7 @@ One PR per milestone, tests first. API contracts, data keys and AI parameters (c
 | ID | Milestone | Key tests | Status |
 |---|---|---|---|
 | M0 | Scaffold: three FastAPI services with `config.py` and `GET /health`, transcribe-lambda stub, `.gitignore`, CI on every PR (uv sync --locked, pytest with 85% gate, coverage upload, audit gate). | Health test per service; handler stub test. | Done (PR #2, merge 3fb2a14) |
-| M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | Not started |
+| M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | In review |
 | M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | Not started |
 | M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | Not started |
 | M4 | Frontend skeleton (login, schedule, profile, notes, booking form) plus a minimal EC2 deploy with CD (health checks, rollback). | Playwright smoke test. | Not started |
