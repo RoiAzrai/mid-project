@@ -1,29 +1,156 @@
 import pytest
+from conftest import DEV_ENV, DEV_SECRET, clear_settings_env
 
 import config
-from config import get_settings
+from main import create_app
 
 
-def test_default_env_is_dev():
-    assert get_settings().app_env == "dev"
+def set_env(monkeypatch, **values):
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+
+
+def startup_error(match: str):
+    return pytest.raises(RuntimeError, match=rf"^Invalid settings\..*{match}")
+
+
+def test_dev_settings_start():
+    settings = create_app().state.settings
+    assert (settings.app_env, settings.auth_mode) == ("dev", "dev")
+    assert settings.dev_token_ttl_minutes == 60
+    assert settings.auth_leeway_seconds == 30
+    assert settings.auth_jwks_timeout_seconds == 5
+    assert settings.jwks_url == "therabrief-dev/.well-known/jwks.json"
 
 
 def test_env_file_is_read(tmp_path, monkeypatch):
+    clear_settings_env(monkeypatch)
     env_file = tmp_path / ".env"
-    env_file.write_text("APP_ENV=production\n")
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in DEV_ENV.items()))
     monkeypatch.setattr(config, "ENV_FILE", env_file)
-    assert get_settings().app_env == "production"
+    assert create_app().state.settings.auth_issuer == "therabrief-dev"
 
 
-def test_unknown_env_file_key_stops_startup(tmp_path, monkeypatch):
+def test_missing_app_env_stops_startup(monkeypatch):
+    monkeypatch.delenv("APP_ENV")
+    with startup_error("APP_ENV: Field required"):
+        create_app()
+
+
+def test_missing_auth_mode_stops_startup(monkeypatch):
+    monkeypatch.delenv("AUTH_MODE")
+    with startup_error("AUTH_MODE: Field required"):
+        create_app()
+
+
+def test_missing_issuer_and_audience_stop_startup(monkeypatch):
+    monkeypatch.delenv("AUTH_ISSUER")
+    monkeypatch.delenv("AUTH_AUDIENCE")
+    with startup_error("AUTH_ISSUER: Field required; AUTH_AUDIENCE: Field required"):
+        create_app()
+
+
+@pytest.mark.parametrize("value", ["staging", "Production", "prod", ""])
+def test_misspelled_app_env_value_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("APP_ENV", value)
+    with startup_error("APP_ENV"):
+        create_app()
+
+
+@pytest.mark.parametrize("value", ["Dev", "cognitoo", "none", ""])
+def test_misspelled_auth_mode_value_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("AUTH_MODE", value)
+    with startup_error("AUTH_MODE"):
+        create_app()
+
+
+def test_misspelled_env_var_counts_as_missing(monkeypatch):
+    # The environment holds many unrelated variables, so a typo there cannot be
+    # rejected by name; the real key is then missing, and that stops startup.
+    monkeypatch.delenv("APP_ENV")
+    monkeypatch.setenv("APP_ENVV", "production")
+    with startup_error("APP_ENV: Field required"):
+        create_app()
+
+
+def test_misspelled_auth_key_in_env_file_stops_startup(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
-    env_file.write_text("APP_ENVV=dev\n")
+    env_file.write_text("AUTH_MOD=cognito\n")
     monkeypatch.setattr(config, "ENV_FILE", env_file)
-    with pytest.raises(RuntimeError, match=r"^Invalid settings\. APP_ENVV"):
-        get_settings()
+    with startup_error("AUTH_MOD: Extra inputs are not permitted"):
+        create_app()
 
 
-def test_invalid_app_env_stops_startup(monkeypatch):
-    monkeypatch.setenv("APP_ENV", "staging")
-    with pytest.raises(RuntimeError, match=r"^Invalid settings\. APP_ENV"):
-        get_settings()
+def test_production_with_dev_auth_mode_refuses_to_start(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("DEV_JWT_SECRET")
+    with startup_error("APP_ENV=production does not allow AUTH_MODE=dev"):
+        create_app()
+
+
+@pytest.mark.parametrize("secret", [DEV_SECRET, ""])
+def test_production_with_dev_secret_set_refuses_to_start(cognito_env, monkeypatch, secret):
+    monkeypatch.setenv("DEV_JWT_SECRET", secret)
+    with startup_error("DEV_JWT_SECRET must not be set when APP_ENV=production"):
+        create_app()
+
+
+def test_dev_mode_requires_dev_secret(monkeypatch):
+    monkeypatch.delenv("DEV_JWT_SECRET")
+    with startup_error("DEV_JWT_SECRET is required when AUTH_MODE=dev"):
+        create_app()
+
+
+def test_dev_secret_too_short_stops_startup(monkeypatch):
+    monkeypatch.setenv("DEV_JWT_SECRET", "x" * 31)
+    with startup_error("DEV_JWT_SECRET must be at least 32 characters"):
+        create_app()
+
+
+def test_cognito_mode_requires_https_issuer(cognito_env, monkeypatch):
+    monkeypatch.setenv("AUTH_ISSUER", "http://cognito-idp.us-east-1.amazonaws.com/us-east-1_TEST")
+    with startup_error("AUTH_ISSUER must start with https://"):
+        create_app()
+
+
+def test_production_with_cognito_starts(cognito_env):
+    app = create_app()
+    assert app.state.settings.app_env == "production"
+    assert app.state.settings.dev_jwt_secret is None
+    assert app.state.jwks_client is not None
+
+
+def test_dev_env_with_cognito_starts_and_keeps_dev_secret_unused(cognito_env, monkeypatch):
+    set_env(monkeypatch, APP_ENV="dev", DEV_JWT_SECRET=DEV_SECRET)
+    assert create_app().state.settings.auth_mode == "cognito"
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"APP_ENV": "production", "AUTH_MODE": "cognito"},  # secret forbidden in production
+        {"APP_ENV": "dev", "AUTH_MODE": "dev"},  # secret too short (value below)
+        {"APP_ENV": "dev", "AUTH_MODE": "dev", "DEV_TOKEN_TTL_MINUTES": "soon"},  # other error
+    ],
+)
+def test_settings_error_never_contains_secret(monkeypatch, env, capsys):
+    clear_settings_env(monkeypatch)
+    secret = "Sup3r-S3cret-Value"  # below 32 characters
+    if env["APP_ENV"] == "production":
+        secret = secret * 3
+    set_env(monkeypatch, AUTH_ISSUER="https://issuer.example", AUTH_AUDIENCE="aud", **env)
+    monkeypatch.setenv("DEV_JWT_SECRET", secret)
+    with pytest.raises(RuntimeError) as excinfo:
+        create_app()
+    assert "Sup3r" not in str(excinfo.value)
+    assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__
+    assert "Sup3r" not in capsys.readouterr().err
+
+
+def test_settings_error_never_contains_secret_from_env_file_typo(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DEV_JWT_SECRETT=Sup3r-S3cret-Value-0123456789abcdef\n")
+    monkeypatch.setattr(config, "ENV_FILE", env_file)
+    with startup_error("DEV_JWT_SECRETT: Extra inputs are not permitted") as excinfo:
+        create_app()
+    assert "Sup3r" not in str(excinfo.value)

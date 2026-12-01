@@ -1,23 +1,57 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).parent / ".env"
+
+DEV_SECRET_MIN_LENGTH = 32
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
-    app_env: Literal["dev", "production"] = "dev"
+    # No defaults: a missing or misspelled key stops startup instead of falling back.
+    app_env: Literal["dev", "production"]
+    auth_mode: Literal["dev", "cognito"]
+    auth_issuer: str = Field(min_length=1)
+    auth_audience: str = Field(min_length=1)
+    dev_jwt_secret: SecretStr | None = None
+    dev_token_ttl_minutes: int = Field(60, gt=0)
+    auth_leeway_seconds: int = Field(30, ge=0)
+    auth_jwks_timeout_seconds: float = Field(5, gt=0)
+
+    @model_validator(mode="after")
+    def check_auth(self) -> "Settings":
+        # NFR8: production never runs with the dev login or its signing key.
+        if self.app_env == "production" and self.auth_mode == "dev":
+            raise ValueError("APP_ENV=production does not allow AUTH_MODE=dev")
+        if self.app_env == "production" and self.dev_jwt_secret is not None:
+            raise ValueError("DEV_JWT_SECRET must not be set when APP_ENV=production")
+        if self.auth_mode == "dev":
+            if self.dev_jwt_secret is None:
+                raise ValueError("DEV_JWT_SECRET is required when AUTH_MODE=dev")
+            if len(self.dev_jwt_secret.get_secret_value()) < DEV_SECRET_MIN_LENGTH:
+                raise ValueError(
+                    f"DEV_JWT_SECRET must be at least {DEV_SECRET_MIN_LENGTH} characters"
+                )
+        if self.auth_mode == "cognito" and not self.auth_issuer.startswith("https://"):
+            raise ValueError("AUTH_ISSUER must start with https:// when AUTH_MODE=cognito")
+        return self
+
+    @property
+    def jwks_url(self) -> str:
+        return f"{self.auth_issuer}/.well-known/jwks.json"
 
 
 def get_settings() -> Settings:
     try:
         return Settings(_env_file=ENV_FILE)
     except ValidationError as exc:
+        # Only the key name and pydantic's message, never the input value (it may be a secret).
         problems = "; ".join(
-            f"{str(err['loc'][0]).upper()}: {err['msg']}" for err in exc.errors() if err["loc"]
+            f"{str(err['loc'][0]).upper()}: {err['msg']}" if err["loc"] else err["msg"]
+            for err in exc.errors()
         )
         raise RuntimeError(f"Invalid settings. {problems}") from None

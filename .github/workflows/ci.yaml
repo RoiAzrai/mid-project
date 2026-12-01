@@ -52,6 +52,18 @@ jobs:
           name: coverage-${{ matrix.project }}
           path: services/${{ matrix.project }}/htmlcov/
 
+  # auth.py is copied into each service, not shared as a package. The copies must not drift.
+  auth-copies:
+    name: auth.py copies identical
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fail if the auth.py copies differ
+        run: |
+          cmp services/appointments-service/auth.py services/records-service/auth.py
+          cmp services/appointments-service/auth.py services/ai-service/auth.py
+
   audit-selftest:
     name: audit self-test
     runs-on: ubuntu-latest
@@ -100,7 +112,7 @@ jobs:
   all-passed:
     name: all checks passed
     if: always()
-    needs: [test, audit-selftest, audit]
+    needs: [test, auth-copies, audit-selftest, audit]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any job did not succeed
