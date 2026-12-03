@@ -16,7 +16,7 @@
 | Pre-session brief for the therapist, every sentence with a source (RAG) | Give mental-health advice or diagnosis |
 | Recording upload (both sides consented) → transcript → draft summary the therapist edits and approves | Answer patient messages that are not about scheduling (forwarded to the therapist) |
 | Patient books or cancels in slots the therapist published, through a chat with an AI agent | Choose a slot for the patient (the patient always picks) |
-| Therapist publishes selected summaries to the patient | Payments, multi-therapist clinics, real WhatsApp/SMS, in-app recording |
+| Therapist publishes selected written notes and approved summaries to the patient | Payments, multi-therapist clinics, real WhatsApp/SMS, in-app recording |
 
 **Scope for 2 weeks:** MVP = login with 2 roles, patient profile, notes, brief (RAG), booking (form + agent), recording pipeline, therapist alerts, CI/CD. Bonus (only if time remains): MCP server, SNS/SQS/EventBridge Scheduler.
 
@@ -24,7 +24,7 @@
 
 **Therapist:** log in → today's schedule and alerts → open patient → profile + brief (each sentence links to its source note) → after the session add a note, PDF or recording → recording is transcribed → draft summary → edit and approve → optionally publish to the patient.
 
-**Patient:** log in → chat: "which days suit you?" → agent lists published free slots → patient picks → agent asks "confirm?" → booked only after the patient confirms. The patient sees only published summaries and can withdraw recording consent (effects in FR4).
+**Patient:** log in → chat: "which days suit you?" → agent lists published free slots → patient picks → agent asks "confirm?" → booked only after the patient confirms. The patient sees only published written notes and summaries and can withdraw recording consent (effects in FR4).
 
 **Safety rules (enforced before any tool call):**
 1. A first node classifies each message: *scheduling / distress / other*.
@@ -41,7 +41,7 @@ flowchart LR
   FE -->|HTTP| RC[records-service]
   FE -->|HTTP| AI[ai-service]
   AI -->|HTTP| AP
-  AI -->|HTTP + service secret| RC
+  AI -->|"HTTP: user token; secret on /internal only"| RC
   LAM[transcribe-lambda] -->|HTTPS + service secret| AI
   RC -->|manages files, issues presigned URLs| S3[(S3)]
   AI -->|presigned GET, PDF only| S3
@@ -58,7 +58,7 @@ flowchart LR
 | `ai-service` | Brief (RAG), transcript → draft summary, scheduling agent (LangGraph). The only service that calls the LLM | Chroma vector store; Langfuse traces |
 | `mcp-server` (bonus) | Read-only tools for Claude Desktop: `patients_not_seen(weeks)`, `todays_appointments()`, `get_brief(patient_id)`. Therapist token, same permission checks. Demo runs locally | none |
 
-**Service-to-service auth:** Lambda → ai-service and ai-service → records-service each use a separate secret, accepted only on the endpoint(s) that caller needs. A missing or wrong secret returns 401. Secrets are kept in AWS Secrets Manager.
+**Service-to-service auth:** when a user starts the action, ai-service forwards the user's token to records-service. Lambda → ai-service uses its own secret. ai-service → records-service uses a separate secret only for `/internal` endpoints that write with no user (for example saving a draft). Each secret is accepted only on the endpoint(s) that caller needs. A missing or wrong secret returns 401 Unauthorized (client error). Secrets are kept in AWS Secrets Manager.
 
 **AI components**
 - **Brief (fixed pipeline, not an agent):** when a brief is requested, ai-service pulls the patient's notes from records-service and indexes only new or changed ones. Deleted notes are removed from the index; unapproved AI drafts are never indexed. PDF text is extracted in ai-service via a short-lived presigned download URL from records-service. Notes are chunked, embedded and stored with `patient_id`, date, source. Every search is filtered by `patient_id`, with a minimum-similarity threshold; below it the brief says "not enough information". NFR4 is checked with indexing included. Embedding: Titan Text Embeddings V2 (switch to Cohere Multilingual if the Hebrew test is weak). Vector store: Chroma.
@@ -73,12 +73,12 @@ flowchart LR
 | FR1 | Login with two roles: therapist, patient |
 | FR2 | Therapist manages patients and their profile |
 | FR3 | Therapist adds a written note, a PDF, or a recording |
-| FR4 | Recording upload is rejected unless both sides consented. On consent withdrawal: block new uploads, stop in-progress processing, delete audio files; approved summaries stay |
+| FR4 | The patient grants only the patient side of recording consent; the therapist sets only the therapist side. Audio upload is rejected unless both sides consented. On consent withdrawal: block new uploads, stop in-progress processing, delete audio files and unapproved drafts; approved summaries stay |
 | FR5 | Recording → transcript → draft summary; the therapist edits and approves |
 | FR6 | Brief per patient, each sentence with a source |
 | FR7 | Therapist publishes free slots a week ahead |
 | FR8 | Patient books and cancels through the agent or a form; no double booking |
-| FR9 | Therapist publishes a summary to the patient |
+| FR9 | Therapist publishes an approved written note or summary to the patient. PDF and audio files are never published |
 | FR10 | Therapist sees alerts (distress, forwarded messages) on their screen |
 
 | ID | Non-functional requirement |
@@ -99,10 +99,12 @@ flowchart LR
 |---|---|---|
 | `Patients` | PK `therapist_id`, SK `patient_id` | fake name, treatment_approaches, focus_topics, index_event, consent {patient, therapist} |
 | `Appointments` | PK `therapist_id`, SK `start_time`; GSI on `patient_id` | patient_id, status (free, booked, cancelled), published |
-| `Notes` | PK `patient_id`, SK `created_at#note_id` | type (written, pdf, audio), text or `s3_key`, status (uploaded, transcribing, ready), homework, published |
+| `Notes` | PK `patient_id`, SK `created_at#note_id` | type (written, pdf, audio), text or `s3_key`, status (uploaded, transcribing, draft, approved), homework, published |
 | `Alerts` | proposed at M6 | type (distress, forwarded); owned by records-service |
 
 Relations: a therapist has many patients; a patient has many appointments and notes. Booking is a conditional write ("only if free"); a conflict returns 409 Conflict. Files live in S3; DynamoDB holds metadata and the S3 key. DynamoDB is chosen for the flexible fields per note type and to learn it.
+
+**Note status:** a written note is created as `approved`. A PDF note goes `uploaded` → `approved` when the therapist approves it (the file must exist). An audio note goes `uploaded` → `transcribing` → `draft` → `approved`.
 
 ## 7. Cloud architecture
 
