@@ -27,3 +27,13 @@ htmlcov/
 .idea/
 .vscode/*
 !.vscode/launch.json
+
+# Node and Next.js
+node_modules/
+.next/
+coverage/
+next-env.d.ts
+*.tsbuildinfo
+
+# Local Compose overrides must never be committed.
+docker-compose.override.yml

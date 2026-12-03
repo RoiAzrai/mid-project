@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+
+import { loadConfig } from "./config";
+
+const SECRET = "s".repeat(32);
+
+const DEV = {
+  APP_ENV: "dev",
+  AUTH_MODE: "dev",
+  AUTH_ISSUER: "therabrief-dev",
+  AUTH_AUDIENCE: "therabrief-dev",
+  DEV_JWT_SECRET: SECRET,
+  RECORDS_URL: "http://records:8002",
+  APPOINTMENTS_URL: "http://appointments:8001",
+  COOKIE_SECURE: "false",
+};
+
+describe("production guard (NFR8)", () => {
+  it("refuses to start when APP_ENV is missing", () => {
+    expect(() => loadConfig({ ...DEV, APP_ENV: undefined })).toThrow(/APP_ENV: must be dev or production/);
+  });
+
+  it("refuses to start when AUTH_MODE is missing", () => {
+    expect(() => loadConfig({ ...DEV, AUTH_MODE: undefined })).toThrow(/AUTH_MODE: must be dev or cognito/);
+  });
+
+  it("refuses APP_ENV=production with AUTH_MODE=dev", () => {
+    expect(() => loadConfig({ ...DEV, APP_ENV: "production" })).toThrow(
+      /APP_ENV=production does not allow AUTH_MODE=dev/,
+    );
+  });
+
+  it("refuses APP_ENV=production with DEV_JWT_SECRET set", () => {
+    expect(() => loadConfig({ ...DEV, APP_ENV: "production", AUTH_MODE: "cognito" })).toThrow(
+      /DEV_JWT_SECRET must not be set when APP_ENV=production/,
+    );
+  });
+
+  it("refuses AUTH_MODE=dev with a secret shorter than 32 characters", () => {
+    expect(() => loadConfig({ ...DEV, DEV_JWT_SECRET: "s".repeat(31) })).toThrow(
+      /DEV_JWT_SECRET must be at least 32 characters/,
+    );
+  });
+
+  it("refuses AUTH_MODE=dev with no secret", () => {
+    expect(() => loadConfig({ ...DEV, DEV_JWT_SECRET: undefined })).toThrow(
+      /DEV_JWT_SECRET must be at least 32 characters/,
+    );
+  });
+
+  it("refuses AUTH_MODE=cognito until M8 builds it", () => {
+    expect(() => loadConfig({ ...DEV, AUTH_MODE: "cognito", DEV_JWT_SECRET: undefined })).toThrow(
+      /AUTH_MODE=cognito is not supported until M8/,
+    );
+  });
+
+  it("never puts the secret in the refusal message", () => {
+    const secret = "do-not-print-me";
+    let message = "";
+    try {
+      loadConfig({ ...DEV, DEV_JWT_SECRET: secret });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("DEV_JWT_SECRET");
+    expect(message).not.toContain(secret);
+  });
+});
+
+describe("settings", () => {
+  it("reads the contract variables and applies the defaults", () => {
+    expect(loadConfig(DEV)).toEqual({
+      ...DEV,
+      COOKIE_SECURE: false,
+      DEV_TOKEN_TTL_MINUTES: 60,
+      SERVICE_TIMEOUT_SECONDS: 10,
+      APP_TIME_ZONE: "Asia/Jerusalem",
+    });
+  });
+
+  it.each(["AUTH_ISSUER", "AUTH_AUDIENCE", "RECORDS_URL", "APPOINTMENTS_URL", "COOKIE_SECURE"])(
+    "refuses to start without %s",
+    (key) => {
+      expect(() => loadConfig({ ...DEV, [key]: undefined })).toThrow(new RegExp(key));
+    },
+  );
+
+  it.each([
+    ["RECORDS_URL", "records:8002"],
+    ["COOKIE_SECURE", "yes"],
+    ["DEV_TOKEN_TTL_MINUTES", "0"],
+    ["SERVICE_TIMEOUT_SECONDS", "soon"],
+  ])("refuses an invalid %s", (key, value) => {
+    expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
+  });
+});

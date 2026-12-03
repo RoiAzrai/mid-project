@@ -1,0 +1,50 @@
+# Deploy contract: docs/build-plan.md, "M4.1 contracts". Only the frontend is published.
+name: therabrief
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 10s
+
+services:
+  records:
+    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}records:${IMAGE_TAG:-local}
+    build: ./services/records-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8002"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+
+  appointments:
+    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}appointments:${IMAGE_TAG:-local}
+    build: ./services/appointments-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8001"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+
+  ai:
+    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}ai:${IMAGE_TAG:-local}
+    build: ./services/ai-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8003"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+
+  frontend:
+    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}frontend:${IMAGE_TAG:-local}
+    build: ./services/frontend
+    env_file: ${APP_ENV_FILE:-.env}
+    ports: ["80:3000"]
+    depends_on:
+      records:
+        condition: service_healthy
+      appointments:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
