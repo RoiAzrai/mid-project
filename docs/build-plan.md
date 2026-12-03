@@ -31,12 +31,62 @@ The spec itself is updated in a separate PR.
 - The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.
 - M8 requirements: the app client must not have write access to `custom:patient_id` or `custom:therapist_id`; self sign-up is disabled; all claim names are checked on a real token.
 - Open, not yet decided:
-  - (a) M5: ai-service forwards the therapist's token for user-started reads; the ai → records secret is used only for `/internal` writes with no user.
-  - (b) M2, needs a spec PR: note status `uploaded` → `transcribing` → `draft` → `approved`; only `approved` is indexed or published.
   - (c) M3: the agent forwards the patient's token to appointments-service.
-  - (d) M2: a malformed JSON body returns 422 before auth runs (FastAPI parses the body before dependencies). Decide before the first endpoint with a body.
-  - (e) M2 done-criteria must include therapist-owns-patient checks, with tests: `require_patient_access` currently lets any therapist through.
   - (f) M8: an unknown kid no longer triggers a JWKS refetch, so a newly rotated Cognito key may get 401 for up to 300 s (the JWKS cache lifespan). Revisit with real Cognito.
+- Closed:
+  - (a) Decided in M2: ai-service forwards the user's token for user-started calls. The ai → records secret is used only for `/internal` writes with no user (M7).
+  - (b) Closed: the note statuses are in the spec (PR #5).
+  - (d) Decided in M2: accepted as a known limit (see M2).
+  - (e) Done in M2: therapist-owns-patient checks, with tests.
+
+## M2 approved decisions
+
+**Scope.** In: patients, notes (written, PDF, audio upload), consent, publish, presigned upload POST, therapist-owns-patient check. Out: PATCH patient, delete note, patient deletion, note editing, download URLs, pagination, alerts, `/internal` endpoints, any service secret, real AWS calls, file deletion on consent withdrawal, middleware for auth order.
+
+**Endpoints** (`{p}` = `/patients/{patient_id}`). Every route also returns 401, and 503 (JWKS), as in M1. "Owner" is the therapist who owns the patient.
+
+| Route | Who | Success | Errors |
+|---|---|---|---|
+| `POST /patients` | therapist | 201 | 403, 422 |
+| `GET /patients` | therapist, own patients only | 200 | 403 |
+| `GET {p}` | owner | 200 | 403 |
+| `GET {p}/consent` | owner or that patient | 200 | 403 |
+| `PUT {p}/consent` `{consent: bool}` | the patient sets only the patient side, the owner only the therapist side; a side field in the body is rejected | 200 | 403, 422 |
+| `POST {p}/notes` (written, created as `approved`) | owner | 201 | 403, 422 |
+| `POST {p}/notes/upload` (PDF or audio; returns the note and a presigned POST form) | owner; audio needs both consents | 201 | 403, 409, 422 |
+| `GET {p}/notes` | owner sees all; the patient sees only published | 200 | 403 |
+| `GET {p}/notes/{note_id}` | owner | 200 | 403, 404 |
+| `POST {p}/notes/{note_id}/approve` (PDF only; the S3 file must exist) | owner | 200 | 403, 404, 409 |
+| `PUT {p}/notes/{note_id}/publish` `{published: bool}` (only an approved written note; PDF and audio never) | owner | 200 | 403, 404, 409 |
+
+**Data.**
+
+- `Patients`: PK `therapist_id`, SK `patient_id` (server UUID); fake `display_name`, `treatment_approaches`, `focus_topics`, `index_event`, `consent` {patient, therapist, each with `updated_at`}. Consent lives on the patient item.
+- `Notes`: PK `patient_id`, SK `created_at#note_id`; type, status, text, homework, `s3_key`, published (default false), `updated_at`. The URL note id is `<timestamp>-<random>`, mapped to the SK.
+- Status in M2: written = `approved`; PDF = `uploaded`, then `approved`; audio stays `uploaded` (it cannot be approved or published).
+- S3 keys: `audio/{patient_id}/{note_id}.{ext}`, `pdf/{patient_id}/{note_id}.pdf`. The client file name is never used.
+- Uploads: presigned POST (exact key, content type, maximum size), TTL 300 s. An audio note is written in a DynamoDB transaction that requires both consents to be true.
+- Consent withdrawal in M2 only sets the flag and blocks new audio uploads.
+
+**Access.** One dependency in `access.py`, used by every `{p}` route. Therapist: `GetItem(token.therapist_id, patient_id)` must find the patient. Patient: the path id equals the token's `patient_id`, and the same `GetItem` finds it. Otherwise 403; an unknown and another therapist's patient look the same. Another patient's note id gives 404. `auth.py` is unchanged.
+
+**Known limit.** A malformed or unparsable JSON body is rejected by FastAPI before auth runs. No middleware.
+
+**Deferred.**
+
+- M4: real DynamoDB and S3 through the EC2 role (M2 uses moto in tests only).
+- M4 checklist:
+  - Create the tables with the `sk` attribute (the `Notes` sort key).
+  - The role needs `s3:ListBucket`: without it a missing file returns 500, not 409.
+  - Allow the transaction's condition check in IAM.
+  - Set bucket CORS.
+  - Verify the S3 upload policy (size and content type) against real S3: moto does not prove it.
+- M5: delete note (needed for "deleted notes leave the index"). Only approved notes are indexed: a PDF only after it is approved, never while `uploaded`.
+- M5: store the file's ETag when a PDF is approved, because an issued upload form stays valid for 300 s and could overwrite the PDF after approval.
+- M7: delete files and drafts on consent withdrawal, stop running jobs, re-check consent for a late upload, `/internal` endpoints with the service secret.
+- M7 decision: how an approved audio summary is published (it becomes a written note, or the publish rule widens). The M2 rule stays: only approved written notes.
+- Known limit: an issued upload form stays valid for 300 s, also after withdrawal (M7 re-check).
+- Open, M6: alerts raised from the patient chat need their own auth decision.
 
 ## Stack
 
@@ -53,8 +103,8 @@ One PR per milestone, tests first. API contracts, data keys and AI parameters (c
 | ID | Milestone | Key tests | Status |
 |---|---|---|---|
 | M0 | Scaffold: three FastAPI services with `config.py` and `GET /health`, transcribe-lambda stub, `.gitignore`, CI on every PR (uv sync --locked, pytest with 85% gate, coverage upload, audit gate). | Health test per service; handler stub test. | Done (PR #2, merge 3fb2a14) |
-| M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | In review |
-| M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | Not started |
+| M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | Done (PR #4, merge 6e70a12) |
+| M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | In review |
 | M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | Not started |
 | M4 | Frontend skeleton (login, schedule, profile, notes, booking form) plus a minimal EC2 deploy with CD (health checks, rollback). | Playwright smoke test. | Not started |
 | M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Not started |

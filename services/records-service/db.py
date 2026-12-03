@@ -1,0 +1,126 @@
+"""DynamoDB access for the Patients and Notes tables."""
+
+import logging
+from datetime import UTC, datetime
+
+import boto3
+from fastapi import HTTPException
+
+from config import Settings
+
+# botocore's DEBUG log prints request and response bodies, which hold patient text.
+logging.getLogger("botocore").setLevel(logging.INFO)
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+class Database:
+    def __init__(self, settings: Settings):
+        # The resource's client takes plain Python values and, unlike a Table, is thread-safe.
+        self.client = boto3.resource("dynamodb", region_name=settings.aws_region).meta.client
+        self._patients = settings.patients_table
+        self._notes = settings.notes_table
+
+    # --- patients: PK therapist_id, SK patient_id ---------------------------------------
+
+    def put_patient(self, item: dict) -> None:
+        self.client.put_item(TableName=self._patients, Item=item)
+
+    def get_patient(self, therapist_id: str, patient_id: str) -> dict | None:
+        key = {"therapist_id": therapist_id, "patient_id": patient_id}
+        return self._get(self._patients, key)
+
+    def list_patients(self, therapist_id: str) -> list[dict]:
+        return self._query(self._patients, "therapist_id", therapist_id)
+
+    def set_consent(self, therapist_id: str, patient_id: str, side: str, granted: bool) -> dict:
+        """Writes one side only and returns the whole consent."""
+        response = self.client.update_item(
+            TableName=self._patients,
+            Key={"therapist_id": therapist_id, "patient_id": patient_id},
+            UpdateExpression="SET #consent.#side = :value",
+            ConditionExpression="attribute_exists(patient_id)",
+            ExpressionAttributeNames={"#consent": "consent", "#side": side},
+            ExpressionAttributeValues={":value": {"granted": granted, "updated_at": utc_now()}},
+            ReturnValues="ALL_NEW",
+        )
+        return response["Attributes"]["consent"]
+
+    # --- notes: PK patient_id, SK created_at#note_id (attribute "sk") --------------------
+
+    def put_note(self, item: dict) -> None:
+        self.client.put_item(TableName=self._notes, Item=item)
+
+    def put_audio_note(self, therapist_id: str, item: dict) -> bool:
+        """Writes the note only if both sides consent at the moment of the write."""
+        both_consented = {
+            "TableName": self._patients,
+            "Key": {"therapist_id": therapist_id, "patient_id": item["patient_id"]},
+            "ConditionExpression": "#consent.#patient.#granted = :yes"
+            " AND #consent.#therapist.#granted = :yes",
+            "ExpressionAttributeNames": {
+                "#consent": "consent",
+                "#patient": "patient",
+                "#therapist": "therapist",
+                "#granted": "granted",
+            },
+            "ExpressionAttributeValues": {":yes": True},
+        }
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {"ConditionCheck": both_consented},
+                    {"Put": {"TableName": self._notes, "Item": item}},
+                ]
+            )
+        except self.client.exceptions.TransactionCanceledException as exc:
+            codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
+            if codes[0] == "ConditionalCheckFailed":
+                return False
+            # Only conflicts (and "None" for the untouched item): the caller can simply retry.
+            if set(codes) - {"None"} == {"TransactionConflict"}:
+                raise HTTPException(409, "The upload collided with another change, try again") from None
+            raise
+        return True
+
+    def get_note(self, patient_id: str, sk: str) -> dict | None:
+        return self._get(self._notes, {"patient_id": patient_id, "sk": sk})
+
+    def list_notes(self, patient_id: str) -> list[dict]:
+        return self._query(self._notes, "patient_id", patient_id)
+
+    def update_note(self, patient_id: str, sk: str, field: str, value: str | bool) -> dict:
+        response = self.client.update_item(
+            TableName=self._notes,
+            Key={"patient_id": patient_id, "sk": sk},
+            UpdateExpression="SET #field = :value, updated_at = :now",
+            ConditionExpression="attribute_exists(sk)",
+            ExpressionAttributeNames={"#field": field},
+            ExpressionAttributeValues={":value": value, ":now": utc_now()},
+            ReturnValues="ALL_NEW",
+        )
+        return response["Attributes"]
+
+    # --- shared -------------------------------------------------------------------------
+
+    # Reads are strongly consistent: a withdrawal or unpublish applies to the next request.
+    def _get(self, table: str, key: dict) -> dict | None:
+        return self.client.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item")
+
+    def _query(self, table: str, partition_key: str, value: str) -> list[dict]:
+        query = {
+            "TableName": table,
+            "KeyConditionExpression": "#pk = :pk",
+            "ExpressionAttributeNames": {"#pk": partition_key},
+            "ExpressionAttributeValues": {":pk": value},
+            "ConsistentRead": True,
+        }
+        items: list[dict] = []
+        while True:
+            page = self.client.query(**query)
+            items += page["Items"]
+            if "LastEvaluatedKey" not in page:
+                return items
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

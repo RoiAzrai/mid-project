@@ -8,12 +8,15 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
+import boto3
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from moto import mock_aws
 
 import config
 from auth import Principal, require_patient_access, require_role
@@ -27,10 +30,42 @@ SETTING_KEYS = (
     "DEV_TOKEN_TTL_MINUTES",
     "AUTH_LEEWAY_SECONDS",
     "AUTH_JWKS_TIMEOUT_SECONDS",
+    "AWS_REGION",
+    "PATIENTS_TABLE",
+    "NOTES_TABLE",
+    "FILES_BUCKET",
+    "UPLOAD_URL_TTL_SECONDS",
+    "MAX_PDF_BYTES",
+    "MAX_AUDIO_BYTES",
+)
+
+AWS_ENV = {
+    "AWS_REGION": "us-east-1",
+    "PATIENTS_TABLE": "test-patients",
+    "NOTES_TABLE": "test-notes",
+    "FILES_BUCKET": "test-files",
+}
+# Fake credentials and no profile or config file: a call that escaped moto could not sign in.
+FAKE_AWS_CREDENTIALS = {
+    "AWS_ACCESS_KEY_ID": "testing",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "AWS_SESSION_TOKEN": "testing",
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+    "AWS_CONFIG_FILE": os.devnull,
+    "AWS_EC2_METADATA_DISABLED": "true",
+}
+AWS_OVERRIDES = (
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL_DYNAMODB",
+    "AWS_ENDPOINT_URL_S3",
 )
 
 DEV_SECRET = "test-only-dev-secret-0123456789abcdef"
 DEV_ENV = {
+    **AWS_ENV,
     "APP_ENV": "dev",
     "AUTH_MODE": "dev",
     "AUTH_ISSUER": "therabrief-dev",
@@ -39,6 +74,7 @@ DEV_ENV = {
 }
 COGNITO_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TEST"
 COGNITO_ENV = {
+    **AWS_ENV,
     "APP_ENV": "production",
     "AUTH_MODE": "cognito",
     "AUTH_ISSUER": COGNITO_ISSUER,
@@ -51,6 +87,9 @@ KID = "test-kid-1"
 # these again for every test.
 config.ENV_FILE = Path(__file__).parent / "no-such.env"
 os.environ.update(DEV_ENV)
+os.environ.update(FAKE_AWS_CREDENTIALS)
+for _name in AWS_OVERRIDES:
+    os.environ.pop(_name, None)
 
 
 def clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,6 +105,43 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in DEV_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "no-such.env")
+
+
+@pytest.fixture(autouse=True)
+def aws(monkeypatch: pytest.MonkeyPatch):
+    """Every test runs inside moto with empty tables and an empty bucket."""
+    for key, value in FAKE_AWS_CREDENTIALS.items():
+        monkeypatch.setenv(key, value)
+    for name in AWS_OVERRIDES:
+        monkeypatch.delenv(name, raising=False)
+    key_before_moto = os.environ["AWS_ACCESS_KEY_ID"]
+    with mock_aws():
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_ENV["AWS_REGION"])
+        for table, partition_key, sort_key in (
+            (AWS_ENV["PATIENTS_TABLE"], "therapist_id", "patient_id"),
+            (AWS_ENV["NOTES_TABLE"], "patient_id", "sk"),
+        ):
+            dynamodb.create_table(
+                TableName=table,
+                KeySchema=[
+                    {"AttributeName": partition_key, "KeyType": "HASH"},
+                    {"AttributeName": sort_key, "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": partition_key, "AttributeType": "S"},
+                    {"AttributeName": sort_key, "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+        s3 = boto3.client("s3", region_name=AWS_ENV["AWS_REGION"])
+        s3.create_bucket(Bucket=AWS_ENV["FILES_BUCKET"])
+        yield SimpleNamespace(
+            patients=dynamodb.Table(AWS_ENV["PATIENTS_TABLE"]),
+            notes=dynamodb.Table(AWS_ENV["NOTES_TABLE"]),
+            s3=s3,
+            bucket=AWS_ENV["FILES_BUCKET"],
+            key_before_moto=key_before_moto,
+        )
 
 
 @pytest.fixture
@@ -191,3 +267,95 @@ def cognito_claims(**overrides) -> dict:
 
 def cognito_token(rsa_key, kid: str = KID, **overrides) -> str:
     return jwt.encode(cognito_claims(**overrides), rsa_key, algorithm="RS256", headers={"kid": kid})
+
+
+# --- records-service helpers ------------------------------------------------------------
+
+
+def therapist(therapist_id: str = "dev-t1") -> dict[str, str]:
+    return bearer(
+        dev_token(
+            sub=therapist_id,
+            **{"cognito:groups": ["therapist"], "custom:patient_id": None, "custom:therapist_id": None},
+        )
+    )
+
+
+def patient(patient_id: str, therapist_id: str = "dev-t1") -> dict[str, str]:
+    return bearer(
+        dev_token(
+            sub=f"user-{patient_id}",
+            **{"custom:patient_id": patient_id, "custom:therapist_id": therapist_id},
+        )
+    )
+
+
+PROFILE = {
+    "display_name": "Fake Dana",
+    "treatment_approaches": ["CBT"],
+    "focus_topics": ["sleep"],
+    "index_event": "synthetic event",
+}
+
+
+def create_patient(client: TestClient, therapist_id: str = "dev-t1", **overrides) -> str:
+    response = client.post("/patients", json={**PROFILE, **overrides}, headers=therapist(therapist_id))
+    assert response.status_code == 201, response.text
+    return response.json()["patient_id"]
+
+
+def set_consent(client: TestClient, patient_id: str, headers: dict, consent: bool = True):
+    return client.put(f"/patients/{patient_id}/consent", json={"consent": consent}, headers=headers)
+
+
+def grant_both(client: TestClient, patient_id: str) -> None:
+    assert set_consent(client, patient_id, patient(patient_id)).status_code == 200
+    assert set_consent(client, patient_id, therapist()).status_code == 200
+
+
+def written_note(client: TestClient, patient_id: str, text: str = "synthetic note") -> str:
+    response = client.post(f"/patients/{patient_id}/notes", json={"text": text}, headers=therapist())
+    assert response.status_code == 201, response.text
+    return response.json()["note_id"]
+
+
+def upload(client: TestClient, patient_id: str, kind: str, content_type: str, headers: dict | None = None):
+    return client.post(
+        f"/patients/{patient_id}/notes/upload",
+        json={"type": kind, "content_type": content_type},
+        headers=headers or therapist(),
+    )
+
+
+def pdf_note(client: TestClient, patient_id: str) -> dict:
+    response = upload(client, patient_id, "pdf", "application/pdf")
+    assert response.status_code == 201, response.text
+    return response.json()["note"]
+
+
+def audio_note(client: TestClient, patient_id: str) -> dict:
+    grant_both(client, patient_id)
+    response = upload(client, patient_id, "audio", "audio/mpeg")
+    assert response.status_code == 201, response.text
+    return response.json()["note"]
+
+
+def publish(client: TestClient, patient_id: str, note_id: str, published: bool = True):
+    return client.put(
+        f"/patients/{patient_id}/notes/{note_id}/publish",
+        json={"published": published},
+        headers=therapist(),
+    )
+
+
+def approve(client: TestClient, patient_id: str, note_id: str):
+    return client.post(f"/patients/{patient_id}/notes/{note_id}/approve", headers=therapist())
+
+
+def put_file(aws, s3_key: str) -> None:
+    """Stands in for the browser using the presigned form."""
+    aws.s3.put_object(Bucket=aws.bucket, Key=s3_key, Body=b"%PDF-1.4 synthetic")
+
+
+def stored_notes(aws) -> list[dict]:
+    return aws.notes.scan()["Items"]
