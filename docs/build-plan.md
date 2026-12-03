@@ -31,11 +31,11 @@ The spec itself is updated in a separate PR.
 - The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.
 - M8 requirements: the app client must not have write access to `custom:patient_id` or `custom:therapist_id`; self sign-up is disabled; all claim names are checked on a real token.
 - Open, not yet decided:
-  - (c) M3: the agent forwards the patient's token to appointments-service.
   - (f) M8: an unknown kid no longer triggers a JWKS refetch, so a newly rotated Cognito key may get 401 for up to 300 s (the JWKS cache lifespan). Revisit with real Cognito.
 - Closed:
   - (a) Decided in M2: ai-service forwards the user's token for user-started calls. The ai → records secret is used only for `/internal` writes with no user (M7).
   - (b) Closed: the note statuses are in the spec (PR #5).
+  - (c) Decided in M3: the M6 agent forwards the patient's `Authorization` header unchanged to appointments-service (same issuer and audience, no service secret).
   - (d) Decided in M2: accepted as a known limit (see M2).
   - (e) Done in M2: therapist-owns-patient checks, with tests.
 
@@ -88,6 +88,54 @@ The spec itself is updated in a separate PR.
 - Known limit: an issued upload form stays valid for 300 s, also after withdrawal (M7 re-check).
 - Open, M6: alerts raised from the patient chat need their own auth decision.
 
+## M3 approved decisions
+
+**Scope.** In: publish slots, list slots, book, cancel, the patient's appointments. Out: recurring or bulk publishing, slot editing or deletion, a therapist booking for a patient, pagination, notice periods, notifications, any service secret, `/internal` routes, real AWS calls. `auth.py` is unchanged.
+
+**Endpoints.** `slot_id` is the UTC start time (for example `2026-12-10T07:00:00Z`). `therapist_id` and `patient_id` come only from the token, never from the path, query or body. Every route also returns 401, and 503 (JWKS), as in M1.
+
+| Route | Who | Success | Errors |
+|---|---|---|---|
+| `POST /slots` `{start_time, published=true}` | therapist | 201 | 403, 409 (exists or overlaps a slot that is not cancelled), 422 (no offset, in the past, seconds not 0, extra field) |
+| `GET /slots?from=&to=` | the therapist sees all own slots; the patient sees only their therapist's published, free, future slots | 200 | 403, 422 |
+| `PUT /slots/{slot_id}/publish` `{published: bool}` | therapist | 200 | 403, 404, 409 (not free), 422 |
+| `POST /slots/{slot_id}/cancel` (withdraw the slot) | therapist | 200 | 403, 404, 409 (already cancelled or started) |
+| `POST /slots/{slot_id}/booking` (no body) | patient | 201 | 403, 404 (missing, unpublished or another therapist's), 409 (not free or started) |
+| `DELETE /slots/{slot_id}/booking` | the patient who booked | 200 | 403 (another patient's), 404, 409 (not booked or started) |
+| `GET /patients/{patient_id}/appointments` | that patient only | 200 | 403 |
+
+A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on their own appointments). The therapist also sees `status`, `published`, `patient_id`. There is no "available days" route.
+
+**Data and time.**
+
+- `Appointments`: PK `therapist_id`, SK `start_time` (strings). A GSI on `patient_id` (PK) and `start_time` (SK), projection ALL; free slots have no `patient_id`. Attributes: `end_time`, `status` (free, booked, cancelled), `published`, `patient_id`, `created_at`, `updated_at`.
+- Input must have an offset; times are stored as UTC `YYYY-MM-DDTHH:MM:SSZ`.
+- Every slot is `SLOT_MINUTES` long (default 50). Publishing a time that overlaps a slot that is not cancelled returns 409. A cancelled slot's time may be published again (it overwrites the old item).
+- "A week ahead" (FR7) is a UI default only: the server only requires a future time.
+
+**Booking.** One `UpdateItem` on (token `therapist_id`, `slot_id`) with the condition: the item exists, `status` = free, `published` = true, `start_time` > now. It sets `status` = booked and `patient_id` from the token. A second booking, also a repeat by the same patient, gets 409. A patient may hold several bookings. A missing, unpublished or another therapist's slot is 404, indistinguishable.
+
+**Cancel.** A patient cancels their own booking: the slot becomes free again, `patient_id` is removed, and it can be booked again. Cancelling another patient's booking is 403. A therapist cancels an own free or booked slot: `status` = cancelled (a booked patient sees it as cancelled). Nothing changes once a slot has started (409). There is no minimum notice.
+
+**Permissions.** A patient's scope is `custom:therapist_id` from the token (the partition key); a patient token missing either id gets 403 on every route; the appointments path uses `require_patient_access`. Index results are filtered by `therapist_id`. The M6 agent forwards the patient's `Authorization` header unchanged: same issuer and audience, no service secret.
+
+**Known limits.**
+
+- The overlap check is a read and then a write, so two simultaneous publishes of overlapping times could both pass. (Two publishes of the same start time cannot: the write is conditional.)
+- The patient's appointment list (GSI) is eventually consistent; booking and cancelling check the base table.
+- moto does not prove behavior under real concurrency.
+- As in M2, a malformed or unparsable JSON body is rejected by FastAPI before auth runs.
+- Republishing a cancelled time overwrites the old item, so a patient whose booking was cancelled by the therapist no longer sees it in their list; there are no notifications in the MVP.
+
+**Deferred.**
+
+- M4 checklist for appointments:
+  - Create the table with the keys and the GSI above, on-demand billing.
+  - Grant the EC2 role only `GetItem`, `PutItem`, `UpdateItem` and `Query` on the table and `Query` on the index ARN (no `Scan`, no `DeleteItem`).
+  - Confirm encryption at rest (NFR3).
+  - Set the new `.env` keys, with the same auth issuer and audience as the other services.
+  - On real DynamoDB, send two parallel bookings for one slot (one 201, one 409) and check that the GSI catches up after booking and cancelling.
+
 ## Stack
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
@@ -104,8 +152,8 @@ One PR per milestone, tests first. API contracts, data keys and AI parameters (c
 |---|---|---|---|
 | M0 | Scaffold: three FastAPI services with `config.py` and `GET /health`, transcribe-lambda stub, `.gitignore`, CI on every PR (uv sync --locked, pytest with 85% gate, coverage upload, audit gate). | Health test per service; handler stub test. | Done (PR #2, merge 3fb2a14) |
 | M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | Done (PR #4, merge 6e70a12) |
-| M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | In review |
-| M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | Not started |
+| M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | Done (PR #6, merge 80d35ee) |
+| M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | In review |
 | M4 | Frontend skeleton (login, schedule, profile, notes, booking form) plus a minimal EC2 deploy with CD (health checks, rollback). | Playwright smoke test. | Not started |
 | M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Not started |
 | M6 | LangGraph scheduling agent, plus patient chat UI and therapist alerts UI. | Distress = no tool call, no AI reply, alert; other = forwarded; unpublished slot refused; no booking without confirmation; handover after 6 turns; `patient_id` only from the token; failure fallback (decision 5). | Not started |
