@@ -1,5 +1,5 @@
 import pytest
-from conftest import DEV_ENV, DEV_SECRET, clear_settings_env
+from conftest import AWS_ENV, DEV_ENV, DEV_SECRET, clear_settings_env
 
 import config
 from main import create_app
@@ -138,7 +138,7 @@ def test_settings_error_never_contains_secret(monkeypatch, env, capsys):
     secret = "Sup3r-S3cret-Value"  # below 32 characters
     if env["APP_ENV"] == "production":
         secret = secret * 3
-    set_env(monkeypatch, AUTH_ISSUER="https://issuer.example", AUTH_AUDIENCE="aud", **env)
+    set_env(monkeypatch, AUTH_ISSUER="https://issuer.example", AUTH_AUDIENCE="aud", **AWS_ENV, **env)
     monkeypatch.setenv("DEV_JWT_SECRET", secret)
     with pytest.raises(RuntimeError) as excinfo:
         create_app()
@@ -154,3 +154,29 @@ def test_settings_error_never_contains_secret_from_env_file_typo(tmp_path, monke
     with startup_error("DEV_JWT_SECRETT: Extra inputs are not permitted") as excinfo:
         create_app()
     assert "Sup3r" not in str(excinfo.value)
+
+
+def test_appointments_settings_defaults():
+    settings = create_app().state.settings
+    assert settings.aws_region == "us-east-1"
+    assert settings.appointments_table == "test-appointments"
+    assert settings.appointments_patient_index == "test-patient-index"
+    assert settings.slot_minutes == 50
+
+
+@pytest.mark.parametrize("key", sorted(AWS_ENV))
+@pytest.mark.parametrize("value", [None, ""])
+def test_missing_or_empty_aws_setting_stops_startup(monkeypatch, key, value):
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
+@pytest.mark.parametrize("value", ["0", "-50", "long"])
+def test_invalid_slot_minutes_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("SLOT_MINUTES", value)
+    with startup_error("SLOT_MINUTES"):
+        create_app()

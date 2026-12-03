@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     dev_token_ttl_minutes: int = Field(60, gt=0)
     auth_leeway_seconds: int = Field(30, ge=0)
     auth_jwks_timeout_seconds: float = Field(5, gt=0)
+    # AWS credentials are never settings: they come from the environment or the EC2 role.
+    aws_region: str = Field(min_length=1)
+    appointments_table: str = Field(min_length=1)
+    appointments_patient_index: str = Field(min_length=1)
+    slot_minutes: int = Field(50, gt=0)
 
     @model_validator(mode="after")
     def check_auth(self) -> "Settings":
