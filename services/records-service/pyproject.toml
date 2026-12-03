@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "TheraBrief records-service."
 requires-python = ">=3.12"
 dependencies = [
+    "boto3~=1.44",
     "fastapi~=0.115",
     "pydantic-settings~=2.6",
     "pyjwt[crypto]~=2.10",
@@ -16,6 +17,7 @@ package = false
 [dependency-groups]
 dev = [
     "httpx~=0.28",
+    "moto[dynamodb,s3]~=5.2",
     "pytest~=9.2",
     "pytest-cov>=7.1.0",
     "pytest-randomly>=5.1.0",

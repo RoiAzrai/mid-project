@@ -1,5 +1,5 @@
 import pytest
-from conftest import DEV_ENV, DEV_SECRET, clear_settings_env
+from conftest import AWS_ENV, DEV_ENV, DEV_SECRET, clear_settings_env
 
 import config
 from main import create_app
@@ -138,7 +138,7 @@ def test_settings_error_never_contains_secret(monkeypatch, env, capsys):
     secret = "Sup3r-S3cret-Value"  # below 32 characters
     if env["APP_ENV"] == "production":
         secret = secret * 3
-    set_env(monkeypatch, AUTH_ISSUER="https://issuer.example", AUTH_AUDIENCE="aud", **env)
+    set_env(monkeypatch, AUTH_ISSUER="https://issuer.example", AUTH_AUDIENCE="aud", **AWS_ENV, **env)
     monkeypatch.setenv("DEV_JWT_SECRET", secret)
     with pytest.raises(RuntimeError) as excinfo:
         create_app()
@@ -154,3 +154,30 @@ def test_settings_error_never_contains_secret_from_env_file_typo(tmp_path, monke
     with startup_error("DEV_JWT_SECRETT: Extra inputs are not permitted") as excinfo:
         create_app()
     assert "Sup3r" not in str(excinfo.value)
+
+
+def test_records_settings_defaults():
+    settings = create_app().state.settings
+    assert (settings.aws_region, settings.files_bucket) == ("us-east-1", "test-files")
+    assert (settings.patients_table, settings.notes_table) == ("test-patients", "test-notes")
+    assert settings.upload_url_ttl_seconds == 300
+    assert settings.max_pdf_bytes == 10 * 1024 * 1024
+    assert settings.max_audio_bytes == 100 * 1024 * 1024
+
+
+@pytest.mark.parametrize("key", sorted(AWS_ENV))
+@pytest.mark.parametrize("value", [None, ""])
+def test_missing_or_empty_aws_setting_stops_startup(monkeypatch, key, value):
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
+@pytest.mark.parametrize("key", ["UPLOAD_URL_TTL_SECONDS", "MAX_PDF_BYTES", "MAX_AUDIO_BYTES"])
+def test_non_positive_upload_limit_stops_startup(monkeypatch, key):
+    monkeypatch.setenv(key, "0")
+    with startup_error(key):
+        create_app()

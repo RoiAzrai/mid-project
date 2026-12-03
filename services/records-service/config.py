@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     dev_token_ttl_minutes: int = Field(60, gt=0)
     auth_leeway_seconds: int = Field(30, ge=0)
     auth_jwks_timeout_seconds: float = Field(5, gt=0)
+    # AWS credentials are never settings: they come from the environment or the EC2 role.
+    aws_region: str = Field(min_length=1)
+    patients_table: str = Field(min_length=1)
+    notes_table: str = Field(min_length=1)
+    files_bucket: str = Field(min_length=1)
+    upload_url_ttl_seconds: int = Field(300, gt=0)
+    max_pdf_bytes: int = Field(10 * 1024 * 1024, gt=0)
+    max_audio_bytes: int = Field(100 * 1024 * 1024, gt=0)
 
     @model_validator(mode="after")
     def check_auth(self) -> "Settings":
