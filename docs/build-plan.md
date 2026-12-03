@@ -30,6 +30,7 @@ The spec itself is updated in a separate PR.
 - Full Cognito verification (RS256, JWKS) is built and tested in M1, with a local key and no network.
 - The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.
 - M8 requirements: the app client must not have write access to `custom:patient_id` or `custom:therapist_id`; self sign-up is disabled; all claim names are checked on a real token.
+- M8 requirements added in M4: Cognito login in the frontend (replaces the dev login and the dev-token deploy check); HTTPS and a domain, needed for the Cognito login, and for the Lambda if M7 returns.
 - Open, not yet decided:
   - (f) M8: an unknown kid no longer triggers a JWKS refetch, so a newly rotated Cognito key may get 401 for up to 300 s (the JWKS cache lifespan). Revisit with real Cognito.
 - Closed:
@@ -136,6 +137,167 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
   - Set the new `.env` keys, with the same auth issuer and audience as the other services.
   - On real DynamoDB, send two parallel bookings for one slot (one 201, one 409) and check that the GSI catches up after booking and cancelling.
 
+## M4 approved decisions
+
+1. M4 is two PRs: M4a (deploy and CD) and M4b (UI). This overrides "one PR per milestone" for M4 only.
+2. The app is served over plain HTTP on port 80, allowed only from the owner's IP (`/32`). HTTPS and a domain are needed in M8: the Cognito login needs HTTPS, and so does the Lambda if M7 returns.
+3. The dev login is signed by the Next server with `DEV_JWT_SECRET`. The frontend refuses to start in production, with a named test (NFR8).
+4. Frontend quality rule: tests for the server-side logic (including the production guard), and `npm audit` fails on critical only. No 85% coverage gate for the frontend.
+5. The DynamoDB tables, the S3 bucket (encryption, CORS) and the Secrets Manager secret move from M8 to M4. M8 only verifies them.
+6. The plan assumes M7 (recordings) is cut; it returns only if time remains. M6 is done only if time permits. M5 must include Langfuse.
+
+**Known limits.**
+
+- Plain HTTP: the dev token and the app data cross the network unencrypted. Accepted until M8, with synthetic data and one allowed IP.
+- All containers can use the one EC2 instance role, so "only records-service manages S3" is enforced by code, not by IAM.
+- A PDF can be uploaded and approved but not opened from the UI (no download URL endpoint).
+
+## M4.1 contracts
+
+### Frontend routes
+
+The browser talks only to the Next server, which calls the services with `Authorization: Bearer <token>`. The one exception is the file upload, which the browser posts straight to S3. R = records-service, A = appointments-service, `{p}` = `/patients/{patient_id}`. The services get no CORS and no code changes. ai-service is deployed but no screen calls it in M4.
+
+| Screen (UI path) | Who | Service endpoints |
+|---|---|---|
+| Dev login `/login` | anyone allowed in | R `GET /patients` (to list the patients) |
+| Schedule `/therapist/schedule` | therapist | A `GET /slots?from=&to=`, `POST /slots`, `PUT /slots/{slot_id}/publish`, `POST /slots/{slot_id}/cancel`; R `GET /patients` (names of booked patients) |
+| Patients `/therapist/patients` | therapist | R `GET /patients`, `POST /patients` |
+| Profile `/therapist/patients/[id]` | therapist | R `GET {p}`, `GET {p}/consent`, `PUT {p}/consent` |
+| Notes `/therapist/patients/[id]/notes` | therapist | R `GET {p}/notes`, `GET {p}/notes/{note_id}`, `POST {p}/notes`, `POST {p}/notes/upload` (PDF only), `POST {p}/notes/{note_id}/approve`, `PUT {p}/notes/{note_id}/publish`; browser: presigned `POST` to S3 |
+| Booking `/patient/booking` | patient | A `GET /slots`, `POST /slots/{slot_id}/booking`, `DELETE /slots/{slot_id}/booking`, `GET {p}/appointments` |
+| My notes `/patient/notes` | patient | R `GET {p}/notes` (published only) |
+| Consent `/patient/consent` | patient | R `GET {p}/consent`, `PUT {p}/consent` |
+
+Needs an endpoint that does not exist (left out of M4):
+
+| Wanted on screen | Missing |
+|---|---|
+| Open an uploaded PDF (Notes) | download URL |
+| Edit a profile (Profile) | `PATCH {p}` |
+| Delete or edit a note (Notes) | delete (M5), editing |
+| Patient's own name (patient screens) | `GET {p}` is therapist only |
+| Alerts (Schedule) | alerts (M6) |
+| Brief (Profile) | brief (M5) |
+
+- Times are shown and entered in `APP_TIME_ZONE` and sent to the services as ISO 8601 with an offset.
+- After booking or cancelling, the UI uses the write's response: the appointment list comes from the GSI and may lag.
+- Audio upload and summaries have no M4 screen.
+
+### Dev login
+
+| Item | Contract |
+|---|---|
+| Algorithm | HS256 with `DEV_JWT_SECRET`, signed on the Next server only |
+| Claims, all tokens | `iss` = `AUTH_ISSUER`, `aud` = `AUTH_AUDIENCE`, `sub`, `iat`, `exp`, `token_use` = `id`, `cognito:groups` = one role |
+| Therapist | `sub` = the therapist id typed on the login screen; group `therapist` |
+| Patient | `sub` = `dev-<patient_id>`; group `patient`; `custom:patient_id`, `custom:therapist_id` |
+| Lifetime | `exp` = `iat` + `DEV_TOKEN_TTL_MINUTES` (default 60). No refresh |
+| Patient list | The login screen takes a therapist id. The server signs a therapist token for it and calls R `GET /patients`. Only a patient id from that list can be signed in |
+| Session | Cookie holding the token: `HttpOnly`, `SameSite=Lax`, `Path=/`, max age = token lifetime, `Secure` from `COOKIE_SECURE`. Logout clears it; a 401 from a service returns the user to `/login` |
+| Permissions | Enforced by the services (NFR1). The UI reads the role from the token only to choose screens |
+| Production guard | At server startup (not at build, not at first request) the frontend refuses to start if `APP_ENV` or `AUTH_MODE` is missing; if `APP_ENV=production` with `AUTH_MODE=dev`; if `APP_ENV=production` with `DEV_JWT_SECRET` set; if `AUTH_MODE=dev` with a secret shorter than 32 characters. `AUTH_MODE=cognito` is refused too until M8 builds it |
+| Named tests | One for each refusal above |
+
+Anyone who can reach the app can sign in as any therapist or patient. The `/32` rule is the only barrier.
+
+### Environment variables
+
+`APP_ENV`, `AUTH_MODE`, `AUTH_ISSUER`, `AUTH_AUDIENCE` and `DEV_JWT_SECRET` have the same value in all four containers that use them. The services read them in `config.py`; the frontend reads its variables in one config module, validated with zod. Every key is added to that project's `.env.example`. AWS credentials are never variables: they come from the instance role.
+
+| Variable | records | appointments | ai | frontend | Value on EC2 (default) |
+|---|:-:|:-:|:-:|:-:|---|
+| `APP_ENV` | ✓ | ✓ | ✓ | ✓ | `dev` (required) |
+| `AUTH_MODE` | ✓ | ✓ | ✓ | ✓ | `dev` (required) |
+| `AUTH_ISSUER` | ✓ | ✓ | ✓ | ✓ | `therabrief-dev` (required) |
+| `AUTH_AUDIENCE` | ✓ | ✓ | ✓ | ✓ | `therabrief-dev` (required) |
+| `DEV_JWT_SECRET` | ✓ | ✓ | ✓ | ✓ | secret (required in dev) |
+| `DEV_TOKEN_TTL_MINUTES` | ✓ | ✓ | ✓ | ✓ | (60) |
+| `AUTH_LEEWAY_SECONDS` | ✓ | ✓ | ✓ | | (30) |
+| `AUTH_JWKS_TIMEOUT_SECONDS` | ✓ | ✓ | ✓ | | (5) |
+| `AWS_REGION` | ✓ | ✓ | | | `us-east-1` (required) |
+| `PATIENTS_TABLE` | ✓ | | | | `therabrief-patients` (required) |
+| `NOTES_TABLE` | ✓ | | | | `therabrief-notes` (required) |
+| `FILES_BUCKET` | ✓ | | | | set by the AWS script (required) |
+| `UPLOAD_URL_TTL_SECONDS` | ✓ | | | | (300) |
+| `MAX_PDF_BYTES` | ✓ | | | | (10485760) |
+| `MAX_AUDIO_BYTES` | ✓ | | | | (104857600) |
+| `APPOINTMENTS_TABLE` | | ✓ | | | `therabrief-appointments` (required) |
+| `APPOINTMENTS_PATIENT_INDEX` | | ✓ | | | `patient-index` (required) |
+| `SLOT_MINUTES` | | ✓ | | | (50) |
+| `RECORDS_URL` | | | | ✓ | `http://records:8002` (required) |
+| `APPOINTMENTS_URL` | | | | ✓ | `http://appointments:8001` (required) |
+| `SERVICE_TIMEOUT_SECONDS` | | | | ✓ | (10) |
+| `COOKIE_SECURE` | | | | ✓ | `false` (required) |
+| `APP_TIME_ZONE` | | | | ✓ | (`Asia/Jerusalem`) |
+
+Deploy settings, not container variables:
+
+| Where | Names |
+|---|---|
+| GitHub Actions variables | `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REGISTRY`, `EC2_INSTANCE_ID` |
+| Compose on the instance | `ECR_REGISTRY`, `IMAGE_TAG` (commit SHA) |
+
+### Deploy
+
+One EC2 instance in us-east-1 (`t3.small` with swap, Elastic IP) running Docker Compose. No reverse proxy in M4. The instance metadata hop limit is 2, so containers can get role credentials.
+
+| Container | Port | Reachable from | Container health check |
+|---|---|---|---|
+| `frontend` | host 80 → container 3000 | owner's `/32` only | `GET /login` |
+| `records` | 8002 | Compose network only | `GET /health` |
+| `appointments` | 8001 | Compose network only | `GET /health` |
+| `ai` | 8003 | Compose network only | `GET /health` |
+
+| Topic | Contract |
+|---|---|
+| Inbound | Port 80 from the owner's `/32`. No port 22; shell access through SSM |
+| CD | On merge to `main`: run the tests, then GitHub Actions (OIDC role limited to this repo's `main`) builds the images, pushes them to ECR tagged with the full commit SHA, and deploys with SSM Run Command |
+| Deploy check | Run on the instance after `docker compose up --wait`: all containers healthy, then with a therapist dev token for the id `deploy-check`, R `GET /patients` and A `GET /slots` both return 200. The token is never printed. `/health` alone does not pass a deploy |
+| Rollback | The instance keeps the last SHA that passed. A failed check redeploys it and fails the workflow. A manual workflow run takes any earlier SHA. Data is not rolled back; the first deploy has nothing to roll back to |
+| Secrets | `DEV_JWT_SECRET` lives in Secrets Manager. The deploy script on the instance reads it and writes a root-only env file (mode 600) outside the repo. Never in git, images, GitHub, logs or command output |
+| AWS setup | Idempotent AWS CLI scripts in `deploy/`, run by the owner, documented in `deploy/README.md` |
+
+Instance role:
+
+| Target | Allowed |
+|---|---|
+| `Patients` table | `GetItem`, `PutItem`, `UpdateItem`, `Query`, `ConditionCheckItem` |
+| `Notes` table | `GetItem`, `PutItem`, `UpdateItem`, `Query` |
+| `Appointments` table | `GetItem`, `PutItem`, `UpdateItem`, `Query` |
+| `Appointments` patient index | `Query` |
+| Bucket objects `audio/*`, `pdf/*` | `s3:PutObject`, `s3:GetObject` |
+| Bucket | `s3:ListBucket` |
+| Platform | SSM managed instance core, ECR pull, `secretsmanager:GetSecretValue` on the one secret |
+
+### Sub-steps
+
+Checklist items, from the M2 and M3 "M4 checklist":
+
+| Item | Meaning |
+|---|---|
+| R1 | Create the tables with the `sk` attribute on `Notes` |
+| R2 | `s3:ListBucket`: a missing file returns 409, not 500 |
+| R3 | The transaction's condition check is allowed in IAM |
+| R4 | Bucket CORS |
+| R5 | The S3 upload policy (size, content type) holds on real S3 |
+| A1 | `Appointments` table with its keys and GSI, on-demand billing |
+| A2 | Role limited to `GetItem`, `PutItem`, `UpdateItem`, `Query`, and `Query` on the index |
+| A3 | Encryption at rest confirmed (NFR3) |
+| A4 | New `.env` keys set, same issuer and audience in all services |
+| A5 | Real DynamoDB: parallel bookings give one 201 and one 409; the GSI catches up after booking and cancelling |
+
+| Step | PR | Work | Sets up | Closes (proven) |
+|---|---|---|---|---|
+| M4.2 | M4a | Dockerfiles, `.dockerignore`, Compose, frontend placeholder with the production guard and its tests, frontend CI job with `npm audit` | | |
+| M4.3 | M4a | AWS scripts (tables, bucket with encryption and CORS, secret, ECR, roles, security group, EC2) and first deploy, run by the owner | R2, R3, R4 | R1, A1, A2, A3, A4 |
+| M4.4 | M4a | CD workflow, deploy check, rollback; merge M4a | | |
+| M4.5 | M4b | Frontend screens and dev login, Hebrew right-to-left, tests first | | |
+| M4.6 | M4b | Playwright smoke test: in CI against moto in server mode, and by hand from the owner's machine against EC2 (with a PDF upload) | | R4 |
+| M4.7 | M4b | Verification script run on the instance, results in `deploy/README.md`; merge M4b | | R2, R3, R5, A5 |
+
+R5 covers rejection of: too large, empty, wrong content type, changed key, expired form. A2 includes checking that `Scan` and `DeleteItem` are denied.
+
 ## Stack
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
@@ -146,18 +308,30 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 
 ## Milestones
 
-One PR per milestone, tests first. API contracts, data keys and AI parameters (chunk size, threshold, JSON schema, graph nodes, Langfuse fields) are proposed at the start of the milestone that needs them and implemented only after approval.
+One PR per milestone (M4 has two, see its decisions), tests first. API contracts, data keys and AI parameters (chunk size, threshold, JSON schema, graph nodes, Langfuse fields) are proposed at the start of the milestone that needs them and implemented only after approval.
 
 | ID | Milestone | Key tests | Status |
 |---|---|---|---|
 | M0 | Scaffold: three FastAPI services with `config.py` and `GET /health`, transcribe-lambda stub, `.gitignore`, CI on every PR (uv sync --locked, pytest with 85% gate, coverage upload, audit gate). | Health test per service; handler stub test. | Done (PR #2, merge 3fb2a14) |
 | M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | Done (PR #4, merge 6e70a12) |
 | M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | Done (PR #6, merge 80d35ee) |
-| M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | In review |
-| M4 | Frontend skeleton (login, schedule, profile, notes, booking form) plus a minimal EC2 deploy with CD (health checks, rollback). | Playwright smoke test. | Not started |
-| M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Not started |
-| M6 | LangGraph scheduling agent, plus patient chat UI and therapist alerts UI. | Distress = no tool call, no AI reply, alert; other = forwarded; unpublished slot refused; no booking without confirmation; handover after 6 turns; `patient_id` only from the token; failure fallback (decision 5). | Not started |
-| M7 | Local recording pipeline (Lambda handler, fake transcript, callback, draft, approve, publish), plus recording and summary UI. | Handler with moto; callback auth; status changes; consent withdrawal. | Not started |
-| M8 | AWS wiring (Cognito, DynamoDB, S3 encryption, Secrets Manager, Lambda, Transcribe, EventBridge, Bedrock model ID from env, CloudWatch), verified in us-east-1 with a manual checklist. CI never calls AWS. | Manual checklist. | Not started |
+| M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | Done (PR #7, merge 110d46b) |
+| M4 | Two PRs. M4a: minimal EC2 deploy with CD (health checks, rollback), DynamoDB tables, S3 bucket, secret. M4b: frontend skeleton (login, schedule, profile, notes, booking form). | Playwright smoke test; frontend production guard. | Not started |
+| M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, Langfuse tracing (required), plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Not started |
+| M6 | Only if time permits. LangGraph scheduling agent, plus patient chat UI and therapist alerts UI. | Distress = no tool call, no AI reply, alert; other = forwarded; unpublished slot refused; no booking without confirmation; handover after 6 turns; `patient_id` only from the token; failure fallback (decision 5). | Not started |
+| M7 | Local recording pipeline (Lambda handler, fake transcript, callback, draft, approve, publish), plus recording and summary UI. | Handler with moto; callback auth; status changes; consent withdrawal. | Cut; returns only if time remains |
+| M8 | AWS wiring (Cognito, Cognito login in the frontend (replaces the dev login and the dev-token deploy check), HTTPS and a domain (needed for the Cognito login, and for the Lambda if M7 returns), Bedrock model ID from env, CloudWatch; Lambda, Transcribe and EventBridge only if M7 returns). Verifies the DynamoDB tables, S3 bucket (encryption, CORS) and Secrets Manager secret created in M4. Verified in us-east-1 with a manual checklist. CI never calls AWS. | Manual checklist. | Not started |
 | M9 | End-to-end on staging, manual Hebrew evaluation, README, demo script. | E2E flow on staging; manual Hebrew evaluation. | Not started |
 | Bonus | Only after M9: MCP server, then SNS/SQS/Scheduler. | | Not started |
+
+## Deviations from docs/spec.md if M7 and M6 are cut
+
+`docs/spec.md` will be updated once, after M5, when the cut is final.
+
+| Cut | Spec section | FR / decision | Not delivered | Spec §8 test not delivered |
+|---|---|---|---|---|
+| M7 | §2, §3 | FR3 (recording), FR5 | The recording pipeline: transcript, draft summary, edit and approve, and its UI | none listed in §8 |
+| M7 | §5 | FR4 effects, decision 9 | On consent withdrawal, nothing stops processing or deletes audio files and drafts. The consent gate on upload stays: the API still accepts audio with both consents | Consent withdrawn: FR4 effects; approved summaries kept |
+| M6 | §2, §3 | FR8 (agent), decisions 4–6 | The scheduling agent, its safety rules and the 6-turn cap. Booking by form stays | Distress message to the agent; classification or alert save fails; agent asked to book an unpublished slot |
+| M6 | §3, §6 | FR10, decision 4 | Therapist alerts and the `Alerts` table | covered by the distress test above |
+| Frontend (M4, not a cut) | §8 | decision 10 | The 85% coverage gate does not apply to the frontend (M4 decision 4). It still applies to the Python projects | The named tests for safety and permission rules stay |
