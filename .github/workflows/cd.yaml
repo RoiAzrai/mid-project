@@ -1,0 +1,108 @@
+name: cd
+
+# M4.4 (docs/m4.4-plan.md): deploys main to the EC2 instance. Tests (ci.yaml), then the 4 images are
+# built and pushed to ECR tagged with the full commit SHA, then deployed with SSM Run Command. The deploy
+# check and the rollback to the last good release run on the instance (deploy/instance-deploy.sh).
+# Never triggered by pull requests; the OIDC role also trusts only refs/heads/main.
+# Off until the repository variable CD_ENABLED is "true": runs are then skipped and stay green.
+# Manual rollback: Run workflow on main with the full SHA of an earlier commit on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full 40-character SHA of a commit on main to deploy (manual rollback). Empty: the head of main."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# One deploy at a time, never cancelled halfway; a newer run waits.
+concurrency:
+  group: cd-main
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Is CD switched on and set up?
+        id: check
+        env:
+          CD_ENABLED: ${{ vars.CD_ENABLED }}
+          DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          DEPLOY_REGION: ${{ vars.AWS_REGION }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: bash deploy/cd-check.sh gate
+
+  # The build plan's "run the tests" before a deploy. Skipped for a manual rollback to an earlier SHA,
+  # which passed them when it was merged.
+  ci:
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true' && !inputs.sha
+    uses: ./.github/workflows/ci.yaml
+
+  deploy:
+    name: build, push, deploy
+    needs: [gate, ci]
+    if: >-
+      !cancelled() && needs.gate.outputs.enabled == 'true' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && inputs.sha))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The commit is on main
+        run: bash deploy/cd-check.sh on-main "$DEPLOY_SHA"
+
+      - name: AWS credentials (OIDC role therabrief-github-deploy)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: therabrief-cd
+          mask-aws-account-id: true
+
+      # The logs are public. The account ID is masked before anything can print it, and deploy.env
+      # lives outside the checkout, so push-images.sh still sees a clean tree.
+      - name: Deploy settings
+        env:
+          DEPLOY_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$account"
+          {
+            cat deploy/deploy.ci.env
+            printf 'AWS_REGION=%s\nEXPECTED_ACCOUNT_ID=%s\n' "$DEPLOY_REGION" "$account"
+          } >"$RUNNER_TEMP/deploy.env"
+          echo "DEPLOY_ENV=$RUNNER_TEMP/deploy.env" >>"$GITHUB_ENV"
+
+      - name: Build and push the 4 images (linux/amd64, tagged with the full SHA)
+        run: bash deploy/push-images.sh
+
+      - name: Deploy with SSM (deploy check, rollback on failure)
+        run: bash deploy/ssm-deploy.sh "$DEPLOY_SHA" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+
+      - name: Summary
+        if: always()
+        run: bash deploy/cd-check.sh summary "$DEPLOY_SHA" "$RUNNER_TEMP/deploy.log" >>"$GITHUB_STEP_SUMMARY"
