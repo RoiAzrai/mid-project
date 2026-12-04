@@ -7,8 +7,18 @@ x-healthcheck: &healthcheck
   retries: 6
   start_period: 10s
 
+# Every service: comes back after a crash or a reboot, and its logs cannot fill the disk.
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   records:
+    <<: *runtime
     image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}records:${IMAGE_TAG:-local}
     build: ./services/records-service
     env_file: ${APP_ENV_FILE:-.env}
@@ -18,6 +28,7 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
 
   appointments:
+    <<: *runtime
     image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}appointments:${IMAGE_TAG:-local}
     build: ./services/appointments-service
     env_file: ${APP_ENV_FILE:-.env}
@@ -27,6 +38,7 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
 
   ai:
+    <<: *runtime
     image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}ai:${IMAGE_TAG:-local}
     build: ./services/ai-service
     env_file: ${APP_ENV_FILE:-.env}
@@ -36,6 +48,7 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
 
   frontend:
+    <<: *runtime
     image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}frontend:${IMAGE_TAG:-local}
     build: ./services/frontend
     env_file: ${APP_ENV_FILE:-.env}

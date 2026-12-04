@@ -13,6 +13,8 @@ venv/
 .env.*
 !.env.example
 .claude/settings.local.json
+# Real AWS deploy settings (account ID). Only deploy/deploy.env.example is committed.
+deploy/deploy.env
 
 # Tools and test output
 .pytest_cache/

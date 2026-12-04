@@ -137,11 +137,26 @@ jobs:
       - name: Audit dependencies
         run: npm audit --audit-level=critical
 
+  # The AWS setup scripts, against a fake aws: no AWS call and no credentials.
+  deploy-scripts:
+    name: deploy scripts / dry run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck is preinstalled on the Ubuntu runners. -x follows lib.sh through the
+      # "# shellcheck source=lib.sh" directives, found next to each script (SCRIPTDIR).
+      - name: shellcheck
+        run: shellcheck --version && shellcheck -x -P SCRIPTDIR deploy/*.sh deploy/tests/*.sh
+
+      - name: Run the deploy script tests
+        run: bash deploy/tests/test_dry_run.sh
+
   # One stable check name for branch protection, whatever the matrix contains.
   all-passed:
     name: all checks passed
     if: always()
-    needs: [test, auth-copies, audit-selftest, audit, frontend]
+    needs: [test, auth-copies, audit-selftest, audit, frontend, deploy-scripts]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any job did not succeed
