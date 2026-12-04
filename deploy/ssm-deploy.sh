@@ -14,7 +14,7 @@ check_identity
 instance=$(instance_ids running)
 if [[ -z $instance ]]; then
   is_dry || die "no running $INSTANCE_NAME instance: run 50-ec2.sh first"
-  instance=i-DRYRUN
+  instance="i-DRYRUN"
 fi
 [[ $instance != *[[:space:]]* ]] || die "more than one running $INSTANCE_NAME instance: $instance"
 

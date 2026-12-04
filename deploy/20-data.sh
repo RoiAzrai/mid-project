@@ -12,7 +12,7 @@ load_eip
 cors_ip=$EIP_IP
 if [[ -z $cors_ip ]]; then
   is_dry || die "no Elastic IP found: run 10-network.sh first (it is the CORS origin)"
-  cors_ip=EIP-DRYRUN
+  cors_ip="EIP-DRYRUN"
 fi
 
 # --- DynamoDB: pay per request, default AWS-owned encryption key, no deletion protection ---

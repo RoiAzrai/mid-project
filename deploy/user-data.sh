@@ -12,7 +12,7 @@ dnf install -y docker amazon-ecr-credential-helper
 systemctl enable --now docker
 
 # Docker Compose plugin, pinned by version and checked against its sha256.
-plugin_dir=/usr/local/lib/docker/cli-plugins
+plugin_dir="/usr/local/lib/docker/cli-plugins"
 mkdir -p "$plugin_dir"
 curl -fsSL --retry 3 -o /tmp/docker-compose \
   "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"

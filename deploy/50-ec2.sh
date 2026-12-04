@@ -17,7 +17,7 @@ else
   sg=$(sg_id)
   if [[ -z $sg ]]; then
     is_dry || die "security group $SG_NAME not found: run 10-network.sh first"
-    sg=sg-DRYRUN
+    sg="sg-DRYRUN"
   fi
   vpc=$(default_vpc_id)
   [[ -n $vpc ]] || die "there is no default VPC in $AWS_REGION"
@@ -50,14 +50,14 @@ else
     --user-data "file://$user_data" \
     --tag-specifications "$(ec2_tags instance "$INSTANCE_NAME")" "$(ec2_tags volume "$INSTANCE_NAME")" \
     --query 'Instances[0].InstanceId' --output text)
-  if is_dry; then instance=i-DRYRUN; fi
+  if is_dry; then instance="i-DRYRUN"; fi
   run aws ec2 wait instance-running --instance-ids "$instance"
 fi
 
 load_eip
 if [[ -z $EIP_ALLOC ]]; then
   is_dry || die "Elastic IP $EIP_NAME not found: run 10-network.sh first"
-  EIP_ALLOC=eipalloc-DRYRUN
+  EIP_ALLOC="eipalloc-DRYRUN"
 fi
 if [[ $EIP_INSTANCE == "$instance" ]]; then
   info "Elastic IP already attached to $instance"

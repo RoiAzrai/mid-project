@@ -14,25 +14,25 @@ DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$DEPLOY_DIR/.." && pwd)"
 
 # Fixed names. They must match deploy/iam/*.json and deploy/app.env.ec2 (tests/test_dry_run.sh checks).
-readonly REQUIRED_REGION=us-east-1
+readonly REQUIRED_REGION="us-east-1"
 readonly PROJECT=therabrief
-readonly SG_NAME=therabrief-web
-readonly EIP_NAME=therabrief-eip
-readonly INSTANCE_NAME=therabrief-app
-readonly ROLE_NAME=therabrief-ec2
-readonly PROFILE_NAME=therabrief-ec2
-readonly ROLE_POLICY_NAME=therabrief-ec2-app
+readonly SG_NAME="therabrief-web"
+readonly EIP_NAME="therabrief-eip"
+readonly INSTANCE_NAME="therabrief-app"
+readonly ROLE_NAME="therabrief-ec2"
+readonly PROFILE_NAME="therabrief-ec2"
+readonly ROLE_POLICY_NAME="therabrief-ec2-app"
 readonly SSM_CORE_POLICY_ARN=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-readonly PATIENTS_TABLE=therabrief-patients
-readonly NOTES_TABLE=therabrief-notes
-readonly APPOINTMENTS_TABLE=therabrief-appointments
-readonly APPOINTMENTS_INDEX=patient-index
+readonly PATIENTS_TABLE="therabrief-patients"
+readonly NOTES_TABLE="therabrief-notes"
+readonly APPOINTMENTS_TABLE="therabrief-appointments"
+readonly APPOINTMENTS_INDEX="patient-index"
 readonly -a TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE")
 readonly -a REPOS=(records appointments ai frontend)
-readonly SECRET_NAME=therabrief/dev/dev-jwt-secret
-readonly BUCKET_PREFIX=therabrief-files
+readonly SECRET_NAME="therabrief/dev/dev-jwt-secret"
+readonly BUCKET_PREFIX="therabrief-files"
 readonly PORT_FORWARD_LOCAL_PORT=8080
-readonly AMI_PARAM=resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+readonly AMI_PARAM="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 
 info() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }

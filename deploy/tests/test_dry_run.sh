@@ -133,10 +133,10 @@ check "IAM JSON has no 12-digit account id" bash -c "! grep -Eq '[0-9]{12}' '$DE
 # shellcheck disable=SC2016
 check "app.env.ec2 table names match lib.sh" bash -c '
   for key in PATIENTS_TABLE NOTES_TABLE APPOINTMENTS_TABLE; do
-    lib=$(sed -n "s/^readonly $key=//p" "$1/lib.sh"); env=$(sed -n "s/^$key=//p" "$1/app.env.ec2")
+    lib=$(sed -n "s/^readonly $key=//p" "$1/lib.sh" | tr -d "\""); env=$(sed -n "s/^$key=//p" "$1/app.env.ec2")
     [ -n "$lib" ] && [ "$lib" = "$env" ] || exit 1
   done
-  [ "$(sed -n "s/^readonly APPOINTMENTS_INDEX=//p" "$1/lib.sh")" = "$(sed -n "s/^APPOINTMENTS_PATIENT_INDEX=//p" "$1/app.env.ec2")" ]' _ "$DEPLOY"
+  [ "$(sed -n "s/^readonly APPOINTMENTS_INDEX=//p" "$1/lib.sh" | tr -d "\"")" = "$(sed -n "s/^APPOINTMENTS_PATIENT_INDEX=//p" "$1/app.env.ec2")" ]' _ "$DEPLOY"
 check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET)=' '$DEPLOY/app.env.ec2'"
 
 # --- 2. Identity guard: wrong account, root, wrong user, wrong region all stop before any change --

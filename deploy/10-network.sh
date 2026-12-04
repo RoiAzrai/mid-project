@@ -23,7 +23,7 @@ else
   sg=$(run aws ec2 create-security-group --group-name "$SG_NAME" \
     --description "TheraBrief web: port 80 from the owner only" --vpc-id "$vpc" \
     --tag-specifications "$(ec2_tags security-group "$SG_NAME")" --query GroupId --output text)
-  if is_dry; then sg=sg-DRYRUN; fi
+  if is_dry; then sg="sg-DRYRUN"; fi
 fi
 
 # Outbound: TCP 443 only. A new group allows all traffic out; that rule (and any other) is removed.
