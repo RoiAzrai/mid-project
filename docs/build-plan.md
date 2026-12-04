@@ -146,6 +146,11 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 5. The DynamoDB tables, the S3 bucket (encryption, CORS) and the Secrets Manager secret move from M8 to M4. M8 only verifies them.
 6. The plan assumes M7 (recordings) is cut; it returns only if time remains. M6 is done only if time permits. M5 must include Langfuse.
 
+**M4b decisions** (plan: `docs/m4.5-plan.md`).
+
+7. Frontend styling: CSS Modules plus one `globals.css`. No Tailwind or shadcn (this replaces them in the Stack below).
+8. Local runs without AWS: moto in server mode, with `AWS_ENDPOINT_URL` as a shell variable (never a service `.env` key). Setup in `scripts/local/`.
+
 **Known limits.**
 
 - Plain HTTP: the dev token and the app data cross the network unencrypted. Accepted until M8, with synthetic data and one allowed IP.
@@ -303,7 +308,7 @@ R5 covers rejection of: too large, empty, wrong content type, changed key, expir
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
 - `transcribe-lambda`: plain Python 3.12 handler.
-- `frontend` (M4): Next.js, React, shadcn, Tailwind, zod, server-only; vitest and Playwright. Versions match AgroPilot.
+- `frontend` (M4): Next.js, React, CSS Modules (M4b decision 7), zod; vitest and Playwright. Versions match AgroPilot.
 - Services never import each other's code; they talk over HTTP only. A small `auth.py` is copied into each service that needs it. All settings come from `config.py` / `.env`. `.env` is never committed.
 - Local ports: appointments 8001, records 8002, ai 8003.
 

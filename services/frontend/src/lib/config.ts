@@ -47,3 +47,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   return result.data;
 }
+
+// The running server's settings. Startup already refused invalid ones (instrumentation.ts).
+export function getConfig(): Config {
+  return loadConfig(process.env);
+}
