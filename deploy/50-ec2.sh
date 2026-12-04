@@ -6,6 +6,15 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
+for key in INSTANCE_TYPE VOLUME_GB SWAP_MB COMPOSE_VERSION COMPOSE_SHA256; do
+  [[ -n ${!key:-} ]] || die "$key is not set in $DEPLOY_ENV"
+done
+for key in VOLUME_GB SWAP_MB; do
+  [[ ${!key} =~ ^[0-9]+$ ]] || die "$key must be a whole number"
+done
+[[ $COMPOSE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like 2.0.0"
+[[ $COMPOSE_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "COMPOSE_SHA256 must be 64 lowercase hex characters"
+
 check_identity
 
 existing=$(instance_ids pending,running,stopping,stopped)

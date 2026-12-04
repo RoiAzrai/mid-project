@@ -16,6 +16,10 @@ if [[ -z $instance ]]; then
   is_dry || die "no running $INSTANCE_NAME instance: run 50-ec2.sh first"
   instance="i-DRYRUN"
 fi
+# The CD workflow's logs are public: GitHub hides the instance id from here on.
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  for id in $instance; do echo "::add-mask::$id"; done
+fi
 [[ $instance != *[[:space:]]* ]] || die "more than one running $INSTANCE_NAME instance: $instance"
 
 work=$(mktemp -d)

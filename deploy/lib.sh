@@ -33,6 +33,11 @@ readonly SECRET_NAME="therabrief/dev/dev-jwt-secret"
 readonly BUCKET_PREFIX="therabrief-files"
 readonly PORT_FORWARD_LOCAL_PORT=8080
 readonly AMI_PARAM="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+# GitHub Actions CD (M4.4). Must match deploy/iam/github-*.json and deploy/deploy.ci.env.
+readonly GITHUB_ROLE_NAME="therabrief-github-deploy"
+readonly GITHUB_POLICY_NAME="therabrief-github-deploy"
+readonly OIDC_HOST="token.actions.githubusercontent.com"
+readonly OIDC_AUDIENCE="sts.amazonaws.com"
 
 info() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }
@@ -46,11 +51,13 @@ DEPLOY_ENV="${DEPLOY_ENV:-$DEPLOY_DIR/deploy.env}"
 source "$DEPLOY_ENV"
 DRY_RUN="${DRY_RUN:-0}"
 
-for _key in EXPECTED_ACCOUNT_ID EXPECTED_USER_ARN_SUFFIX AWS_REGION INSTANCE_TYPE VOLUME_GB SWAP_MB \
-  COMPOSE_VERSION COMPOSE_SHA256 DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
+# The EC2 settings (INSTANCE_TYPE, VOLUME_GB, SWAP_MB, COMPOSE_*) are checked by 50-ec2.sh, their only
+# user, so the CD workflow's deploy/deploy.ci.env needs none of them.
+for _key in EXPECTED_ACCOUNT_ID EXPECTED_USER_ARN_SUFFIX AWS_REGION \
+  DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
   [[ -n ${!_key:-} ]] || die "$_key is not set in $DEPLOY_ENV"
 done
-for _key in VOLUME_GB SWAP_MB DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
+for _key in DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
   [[ ${!_key} =~ ^[0-9]+$ ]] || die "$_key must be a whole number"
 done
 unset _key
@@ -58,13 +65,12 @@ unset _key
 [[ $EXPECTED_ACCOUNT_ID =~ ^[0-9]{12}$ ]] || die "EXPECTED_ACCOUNT_ID must be 12 digits"
 [[ $AWS_REGION == "$REQUIRED_REGION" ]] || die "AWS_REGION must be $REQUIRED_REGION"
 [[ $EXPECTED_USER_ARN_SUFFIX == :* ]] || die "EXPECTED_USER_ARN_SUFFIX must start with ':' (for example :user/roi)"
-[[ $COMPOSE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like 2.0.0"
-[[ $COMPOSE_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "COMPOSE_SHA256 must be 64 lowercase hex characters"
 
 # The CLI reads the region from here, so a different profile region cannot be used by mistake.
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" AWS_PAGER=""
 BUCKET="$BUCKET_PREFIX-$EXPECTED_ACCOUNT_ID-$AWS_REGION"
 ECR_REGISTRY="$EXPECTED_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+OIDC_PROVIDER_ARN="arn:aws:iam::$EXPECTED_ACCOUNT_ID:oidc-provider/$OIDC_HOST"
 
 # --- Safety --------------------------------------------------------------------------------------
 # Every script calls this first: the right account, the right IAM user, never root.

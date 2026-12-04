@@ -62,7 +62,7 @@ for sg in $sgs; do
 done
 [[ -n $sgs ]] || info "no security group"
 
-# 3. IAM: instance profile, then the role's policies, then the role.
+# 3. IAM: instance profile, then the instance role's policies, then the role.
 if exists NoSuchEntity aws iam get-instance-profile --instance-profile-name "$PROFILE_NAME"; then
   info "found instance profile $PROFILE_NAME"
   roles=$(lookup aws iam get-instance-profile --instance-profile-name "$PROFILE_NAME" \
@@ -74,20 +74,41 @@ if exists NoSuchEntity aws iam get-instance-profile --instance-profile-name "$PR
 else
   info "no instance profile"
 fi
-if exists NoSuchEntity aws iam get-role --role-name "$ROLE_NAME"; then
-  info "found role $ROLE_NAME"
-  inline=$(lookup aws iam list-role-policies --role-name "$ROLE_NAME" --query PolicyNames --output text)
+# delete_role NAME: its inline and attached policies first, then the role.
+delete_role() {
+  local role=$1 inline attached policy arn
+  if ! exists NoSuchEntity aws iam get-role --role-name "$role"; then
+    info "no role $role"
+    return
+  fi
+  info "found role $role"
+  inline=$(lookup aws iam list-role-policies --role-name "$role" --query PolicyNames --output text)
   for policy in $inline; do
-    run aws iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$policy"
+    run aws iam delete-role-policy --role-name "$role" --policy-name "$policy"
   done
-  attached=$(lookup aws iam list-attached-role-policies --role-name "$ROLE_NAME" \
+  attached=$(lookup aws iam list-attached-role-policies --role-name "$role" \
     --query 'AttachedPolicies[].PolicyArn' --output text)
   for arn in $attached; do
-    run aws iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "$arn"
+    run aws iam detach-role-policy --role-name "$role" --policy-arn "$arn"
   done
-  run aws iam delete-role --role-name "$ROLE_NAME"
+  run aws iam delete-role --role-name "$role"
+}
+delete_role "$ROLE_NAME"
+
+# 3b. GitHub CD (M4.4): the deploy role, then the OIDC provider, but only if it is tagged as ours.
+# An account has one provider per URL, and another project may use it: an untagged one stays.
+delete_role "$GITHUB_ROLE_NAME"
+if exists NoSuchEntity aws iam get-open-id-connect-provider --open-id-connect-provider-arn "$OIDC_PROVIDER_ARN"; then
+  owner=$(lookup aws iam get-open-id-connect-provider --open-id-connect-provider-arn "$OIDC_PROVIDER_ARN" \
+    --query "Tags[?Key=='Project'].Value | [0]" --output text)
+  if [[ $owner == "$PROJECT" ]]; then
+    info "found OIDC provider $OIDC_HOST"
+    run aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "$OIDC_PROVIDER_ARN"
+  else
+    info "OIDC provider $OIDC_HOST is not tagged Project=$PROJECT: left in place"
+  fi
 else
-  info "no role"
+  info "no OIDC provider"
 fi
 
 # 4. ECR repositories, with their images.

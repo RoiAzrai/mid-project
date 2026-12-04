@@ -89,6 +89,15 @@
       "Condition": { "ArnEquals": { "iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" } }
     },
     {
+      "Sid": "IamGithubOidcProvider",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider", "iam:GetOpenIDConnectProvider", "iam:TagOpenIDConnectProvider",
+        "iam:AddClientIDToOpenIDConnectProvider", "iam:DeleteOpenIDConnectProvider"
+      ],
+      "Resource": "arn:aws:iam::ACCT:oidc-provider/token.actions.githubusercontent.com"
+    },
+    {
       "Sid": "DynamoOwnTables",
       "Effect": "Allow",
       "Action": [
