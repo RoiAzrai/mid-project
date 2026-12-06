@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
-for key in INSTANCE_TYPE VOLUME_GB SWAP_MB COMPOSE_VERSION COMPOSE_SHA256; do
+for key in INSTANCE_TYPE VOLUME_GB SWAP_MB COMPOSE_VERSION COMPOSE_SHA256 BUILDX_VERSION BUILDX_SHA256; do
   [[ -n ${!key:-} ]] || die "$key is not set in $DEPLOY_ENV"
 done
 for key in VOLUME_GB SWAP_MB; do
@@ -14,6 +14,8 @@ for key in VOLUME_GB SWAP_MB; do
 done
 [[ $COMPOSE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like 2.0.0"
 [[ $COMPOSE_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "COMPOSE_SHA256 must be 64 lowercase hex characters"
+[[ $BUILDX_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "BUILDX_VERSION must look like 0.0.0"
+[[ $BUILDX_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "BUILDX_SHA256 must be 64 lowercase hex characters"
 
 check_identity
 
@@ -39,12 +41,13 @@ else
     missing=1
   fi
 
-  # The Compose plugin version and its sha256 come from deploy.env.
+  # The Compose and buildx plugin versions and their sha256 come from deploy.env.
   user_data=$(mktemp)
   trap 'rm -f "$user_data"' EXIT
   sed -e "s/__COMPOSE_VERSION__/$COMPOSE_VERSION/" -e "s/__COMPOSE_SHA256__/$COMPOSE_SHA256/" \
+    -e "s/__BUILDX_VERSION__/$BUILDX_VERSION/" -e "s/__BUILDX_SHA256__/$BUILDX_SHA256/" \
     -e "s/__SWAP_MB__/$SWAP_MB/" "$DEPLOY_DIR/user-data.sh" >"$user_data"
-  if grep -Eq '__(COMPOSE_VERSION|COMPOSE_SHA256|SWAP_MB)__' "$user_data"; then die "a placeholder is left in user-data.sh"; fi
+  if grep -Eq '__(COMPOSE_VERSION|COMPOSE_SHA256|BUILDX_VERSION|BUILDX_SHA256|SWAP_MB)__' "$user_data"; then die "a placeholder is left in user-data.sh"; fi
 
   info "launching $INSTANCE_NAME ($INSTANCE_TYPE)"
   instance=$(NO_EC2_CHECK=$missing run aws ec2 run-instances \

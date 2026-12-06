@@ -52,7 +52,7 @@ DEPLOY_ENV="${DEPLOY_ENV:-$DEPLOY_DIR/deploy.env}"
 source "$DEPLOY_ENV"
 DRY_RUN="${DRY_RUN:-1}"
 
-# The EC2 settings (INSTANCE_TYPE, VOLUME_GB, SWAP_MB, COMPOSE_*) are checked by 50-ec2.sh, their only
+# The EC2 settings (INSTANCE_TYPE, VOLUME_GB, SWAP_MB, COMPOSE_*, BUILDX_*) are checked by 50-ec2.sh, their only
 # user, so the CD workflow's deploy/deploy.ci.env needs none of them.
 for _key in EXPECTED_ACCOUNT_ID EXPECTED_USER_ARN_SUFFIX AWS_REGION \
   DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
@@ -70,7 +70,6 @@ unset _key
 # The CLI reads the region from here, so a different profile region cannot be used by mistake.
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" AWS_PAGER=""
 BUCKET="$BUCKET_PREFIX-$EXPECTED_ACCOUNT_ID-$AWS_REGION"
-ECR_REGISTRY="$EXPECTED_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
 OIDC_PROVIDER_ARN="arn:aws:iam::$EXPECTED_ACCOUNT_ID:oidc-provider/$OIDC_HOST"
 
 # --- Safety --------------------------------------------------------------------------------------

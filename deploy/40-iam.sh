@@ -21,7 +21,7 @@ if exists NoSuchEntity aws iam get-role --role-name "$ROLE_NAME"; then
 else
   info "creating role $ROLE_NAME"
   run aws iam create-role --role-name "$ROLE_NAME" \
-    --description "TheraBrief EC2 instance: app data, ECR pull, the dev secret, SSM" \
+    --description "TheraBrief EC2 instance: app data, the dev secret, SSM" \
     --assume-role-policy-document "file://$DEPLOY_DIR/iam/instance-trust.json" \
     --tags "Key=Project,Value=$PROJECT" "Key=Name,Value=$ROLE_NAME" --query Role.RoleName --output text
 fi

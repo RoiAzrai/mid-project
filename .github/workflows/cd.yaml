@@ -1,8 +1,9 @@
 name: cd
 
-# M4.4 (docs/m4.4-plan.md): deploys main to the EC2 instance. Tests (ci.yaml), then the 4 images are
-# built and pushed to ECR tagged with the full commit SHA, then deployed with SSM Run Command. The deploy
-# check and the rollback to the last good release run on the instance (deploy/instance-deploy.sh).
+# M4.4 (docs/m4.4-plan.md): deploys main to the EC2 instance. Tests (ci.yaml), then SSM Run Command. There
+# is no registry: the instance fetches the exact commit from the public repository and builds the 4 images
+# itself. The build, the deploy check and the rollback to the last good release all run on the instance
+# (deploy/instance-deploy.sh); this workflow never builds or pushes an image.
 # Never triggered by pull requests; the OIDC role also trusts only refs/heads/main.
 # Off until the repository variable CD_ENABLED is "true": runs are then skipped and stay green.
 # Manual rollback: Run workflow on main with the full SHA of an earlier commit on main.
@@ -53,7 +54,7 @@ jobs:
     uses: ./.github/workflows/ci.yaml
 
   deploy:
-    name: build, push, deploy
+    name: deploy
     needs: [gate, ci]
     if: >-
       !cancelled() && needs.gate.outputs.enabled == 'true' &&
@@ -85,8 +86,7 @@ jobs:
           role-session-name: therabrief-cd
           mask-aws-account-id: true
 
-      # The logs are public. The account ID is masked before anything can print it, and deploy.env
-      # lives outside the checkout, so push-images.sh still sees a clean tree.
+      # The logs are public. The account ID is masked before anything can print it.
       - name: Deploy settings
         env:
           DEPLOY_REGION: ${{ vars.AWS_REGION }}
@@ -99,10 +99,7 @@ jobs:
           } >"$RUNNER_TEMP/deploy.env"
           echo "DEPLOY_ENV=$RUNNER_TEMP/deploy.env" >>"$GITHUB_ENV"
 
-      - name: Build and push the 4 images (linux/amd64, tagged with the full SHA)
-        run: bash deploy/push-images.sh
-
-      - name: Deploy with SSM (deploy check, rollback on failure)
+      - name: Deploy with SSM (build on the instance, deploy check, rollback on failure)
         run: bash deploy/ssm-deploy.sh "$DEPLOY_SHA" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
 
       - name: Summary

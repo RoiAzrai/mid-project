@@ -29,12 +29,10 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | 0 | `deploy/00-preflight.sh` | Read-only: AWS CLI v2, session-manager-plugin, Docker, identity, region, default VPC | free |
 | 1 | `deploy/10-network.sh <your IP>` | Security group `therabrief-web` (port 80 from your `/32`, outbound 443 only, no port 22) and Elastic IP `therabrief-eip` | 💰 EIP |
 | 2 | `deploy/20-data.sh` | 3 DynamoDB tables, S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
-| 3 | `deploy/30-ecr.sh` | 4 ECR repositories: tags can't be overwritten, scan on push, lifecycle rule | 💰 once images are pushed |
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile | free |
-| 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (ECR push to the 4 repos, SSM Run Command on the `therabrief` instance). **Ask the instructor first** whether OIDC is allowed | free |
+| 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
 | 5 | `deploy/50-ec2.sh` | Instance `therabrief-app` (`t3.small`, 20 GB encrypted gp3, IMDSv2, `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
 | any time | `deploy/set-my-ip.sh [IP]` | Port 80 open to this IP only. No IP: detects yours and asks | free |
-| any time | `deploy/push-images.sh` | Builds the 4 images (`linux/amd64`) at a clean `HEAD` and pushes them tagged with the full SHA | 💰 ECR storage |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
 | last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
 
@@ -45,7 +43,6 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
    ```bash
    DRY_RUN=1 deploy/10-network.sh <your IP>
    DRY_RUN=1 deploy/20-data.sh
-   DRY_RUN=1 deploy/30-ecr.sh
    DRY_RUN=1 deploy/40-iam.sh
    DRY_RUN=1 deploy/45-github-oidc.sh
    DRY_RUN=1 deploy/50-ec2.sh
@@ -57,7 +54,7 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
    aws ssm describe-instance-information --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text
    aws ssm start-session --target <instance-id>     # then: sudo cloud-init status --wait   (must say: done)
    ```
-5. From a clean tree: `DRY_RUN=0 deploy/push-images.sh`, then `DRY_RUN=0 deploy/ssm-deploy.sh $(git rev-parse HEAD)`.
+5. `DRY_RUN=0 deploy/ssm-deploy.sh <full SHA>`. The instance fetches that commit from GitHub (it must be on `DEPLOY_BRANCH` there, so push it first) and builds the images itself.
 6. From home, open `http://<EIP>/login`.
 
 `<instance-id>`:
@@ -72,7 +69,7 @@ On every push to `main` (and by hand), `.github/workflows/cd.yaml`:
 
 1. **gate**: `deploy/cd-check.sh gate`. If the repository variable `CD_ENABLED` is not `true`, the run is skipped with a notice and stays green. If it is `true` but the secret or the region is missing, the run fails.
 2. **ci**: the full `ci.yaml`, as a reusable workflow.
-3. **deploy**: checks the commit is on `main`, assumes `therabrief-github-deploy` through OIDC (session `therabrief-cd`, which is what `deploy/deploy.ci.env` expects), writes `deploy.env` to `$RUNNER_TEMP`, then runs `deploy/push-images.sh` and `deploy/ssm-deploy.sh <SHA>`. The run summary says: deployed, rolled back, or rollback failed.
+3. **deploy**: checks the commit is on `main`, assumes `therabrief-github-deploy` through OIDC (session `therabrief-cd`, which is what `deploy/deploy.ci.env` expects), writes `deploy.env` to `$RUNNER_TEMP`, then runs `deploy/ssm-deploy.sh <SHA>`: the instance fetches that commit from the public repository and builds the images itself (the workflow builds and pushes nothing). The run summary says: deployed, rolled back, or rollback failed.
 
 The logs are public. The role ARN is a secret, the account ID is masked before anything runs, and `ssm-deploy.sh` masks the instance ID. Only the region is a plain variable.
 

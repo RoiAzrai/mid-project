@@ -8,7 +8,7 @@
         "ec2:DescribeInstances", "ec2:DescribeInstanceStatus", "ec2:DescribeImages", "ec2:DescribeSecurityGroups",
         "ec2:DescribeSecurityGroupRules", "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeAddresses",
         "ec2:DescribeVolumes", "ssm:DescribeInstanceInformation", "ssm:GetCommandInvocation",
-        "ssm:ListCommandInvocations", "ecr:GetAuthorizationToken"
+        "ssm:ListCommandInvocations"
       ],
       "Resource": "*",
       "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
@@ -132,23 +132,6 @@
         "secretsmanager:TagResource", "secretsmanager:DeleteSecret"
       ],
       "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/*"
-    },
-    {
-      "Sid": "EcrOwnReposAndPush",
-      "Effect": "Allow",
-      "Action": [
-        "ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:DeleteRepository", "ecr:TagResource",
-        "ecr:PutLifecyclePolicy", "ecr:GetLifecyclePolicy", "ecr:PutImageTagMutability",
-        "ecr:PutImageScanningConfiguration", "ecr:DescribeImages", "ecr:ListImages", "ecr:BatchGetImage",
-        "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload",
-        "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
-      ],
-      "Resource": [
-        "arn:aws:ecr:us-east-1:ACCT:repository/records",
-        "arn:aws:ecr:us-east-1:ACCT:repository/appointments",
-        "arn:aws:ecr:us-east-1:ACCT:repository/ai",
-        "arn:aws:ecr:us-east-1:ACCT:repository/frontend"
-      ]
     },
     {
       "Sid": "SsmOnOwnInstance",

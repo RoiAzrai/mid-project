@@ -26,6 +26,11 @@ cat >"$TMP/bin/aws" <<'FAKE'
 # Fake aws: logs its arguments, answers from canned data, never contacts AWS.
 printf '%s\n' "$*" >>"$FAKE_LOG"
 state=${FAKE_STATE:-empty}
+# run-instances: keep the user data it was given, so the tests can read what the instance would run.
+if [[ "$1 ${2:-}" == "ec2 run-instances" ]]; then
+  prev=""
+  for arg in "$@"; do [[ $prev == --user-data ]] && cp "${arg#file://}" "$FAKE_DIR/user-data.out"; prev=$arg; done
+fi
 if [[ " $* " == *" --dry-run "* ]]; then
   echo "An error occurred (DryRunOperation) when calling the operation: Request would have succeeded, but DryRun flag is set." >&2
   exit 254
@@ -37,7 +42,7 @@ for arg in "$@"; do
   [[ $prev == --parameters ]] && params=${arg#file://}
   prev=$arg
 done
-have() { [[ $state == existing ]]; }
+have() { [[ $state == existing || $state == noinstance ]]; }
 case "$1 ${2:-}" in
   "--version "*) echo "aws-cli/2.99.0 Python/3.12 Linux/6 exe/x86_64" ;;
   "sts get-caller-identity")
@@ -55,7 +60,7 @@ case "$1 ${2:-}" in
     if ! have; then echo None
     elif [[ $query == *'Addresses[0]'* ]]; then printf 'eipalloc-0fake\t198.51.100.7\teipassoc-0fake\ti-0fake\n'
     else echo eipalloc-0fake; fi ;;
-  "ec2 describe-instances") if have; then echo i-0fake; fi ;;
+  "ec2 describe-instances") if [[ $state == existing ]]; then echo i-0fake; fi ;;
   "ec2 describe-volumes") if have; then echo vol-0fake; fi ;;
   "dynamodb describe-table") have || missing ResourceNotFoundException ;;
   "s3api head-bucket")
@@ -66,8 +71,6 @@ case "$1 ${2:-}" in
     elif [[ ! -f $FAKE_DIR/listed ]]; then : >"$FAKE_DIR/listed"; echo '{"Objects":[{"Key":"pdf/x","VersionId":"null"}],"Quiet":true}'
     else echo '{"Objects":[],"Quiet":true}'; fi ;;
   "secretsmanager describe-secret") have || missing ResourceNotFoundException ;;
-  "ecr describe-repositories") have || missing RepositoryNotFoundException ;;
-  "ecr describe-images") missing ImageNotFoundException ;;
   "iam get-role") have || missing NoSuchEntity ;;
   "iam get-instance-profile") if have; then echo therabrief-ec2; else missing NoSuchEntity; fi ;;
   "iam get-open-id-connect-provider")
@@ -145,11 +148,13 @@ write_env() {
 EXPECTED_ACCOUNT_ID=$ACCT
 EXPECTED_USER_ARN_SUFFIX=:user/roi
 AWS_REGION=${1:-us-east-1}
-INSTANCE_TYPE=t3.small
-VOLUME_GB=20
+INSTANCE_TYPE=t3.xlarge
+VOLUME_GB=30
 SWAP_MB=2048
 COMPOSE_VERSION=2.0.0
 COMPOSE_SHA256=$(printf '%064d' 0)
+BUILDX_VERSION=0.0.1
+BUILDX_SHA256=$(printf '%064d' 1)
 DEPLOY_WAIT_SECONDS=180
 DEPLOY_CHECK_TIMEOUT_SECONDS=10
 SSM_DEPLOY_TIMEOUT_SECONDS=1200
@@ -239,13 +244,15 @@ check "github policy: SendCommand only on the tagged instance with AWS-RunShellS
      (["arn:aws:ec2:us-east-1:ACCT:instance/*"], {"StringEquals": {"ssm:resourceTag/Project": "therabrief"}}),
      (["arn:aws:ssm:us-east-1::document/AWS-RunShellScript"], None)]
    and all(listify(s["Action"]) == ["ssm:SendCommand"] for s in st if "ssm:SendCommand" in listify(s["Action"]))'
-check "github policy: resource * only for the 3 calls that need it, in us-east-1" json_check "$GH_POLICY" \
-  'all(sorted(listify(s["Action"])) == ["ec2:DescribeInstances", "ecr:GetAuthorizationToken", "ssm:GetCommandInvocation"]
+check "github policy: resource * only for the 2 calls that need it, in us-east-1" json_check "$GH_POLICY" \
+  'all(sorted(listify(s["Action"])) == ["ec2:DescribeInstances", "ssm:GetCommandInvocation"]
        and s["Condition"] == {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}
        for s in st if "*" in listify(s["Resource"]))'
-check "github policy: ECR only on the 4 repositories" json_check "$GH_POLICY" \
-  'all(r in ["arn:aws:ecr:us-east-1:ACCT:repository/" + n for n in ("records", "appointments", "ai", "frontend")]
-       for s in st for r in listify(s["Resource"]) if r.startswith("arn:aws:ecr"))'
+check "github policy: only ec2:DescribeInstances, ssm:SendCommand and ssm:GetCommandInvocation" json_check "$GH_POLICY" \
+  'sorted(set(actions)) == ["ec2:DescribeInstances", "ssm:GetCommandInvocation", "ssm:SendCommand"]'
+for f in "$DEPLOY"/iam/*.json; do
+  check "no ecr: action in any IAM policy file: iam/$(basename "$f")" bash -c "! grep -Eiq '\"ecr:|arn:aws:ecr|\\<ecr\\>' '$f'"
+done
 # shellcheck disable=SC2016
 check "deploy.ci.env settings match deploy.env.example" bash -c '
   for key in DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS REPO_URL DEPLOY_BRANCH \
@@ -256,10 +263,12 @@ check "deploy.ci.env settings match deploy.env.example" bash -c '
 check "deploy.ci.env deploys main only" grep -qx 'DEPLOY_BRANCH=main' "$DEPLOY/deploy.ci.env"
 check "docker-compose.yml names its images without a registry" bash -c "
   [ \"\$(grep -cE '^    image: (records|appointments|ai|frontend):\\\$\\{IMAGE_TAG:-local\\}$' '$REPO/docker-compose.yml')\" -eq 4 ] &&
-  ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml'"
+  ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml' && ! grep -q 'ECR_REGISTRY' '$REPO/.env.example'"
 check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
 
 # --- 1b. Workflows (grep: actionlint is not on the runners) ----------------------------------------
+# Names of the deleted ECR scripts, built from parts so this file never contains them itself.
+gone_a="30-""ecr"; gone_b="push-""images"
 CD="$REPO/.github/workflows/cd.yaml"
 CI="$REPO/.github/workflows/ci.yaml"
 check "cd.yaml never runs on pull requests" bash -c "! grep -q 'pull_request' '$CD'"
@@ -283,7 +292,8 @@ check "cd.yaml role-session-name matches deploy.ci.env" grep -Eq "^ +role-sessio
 check "cd.yaml sets DRY_RUN=0" bash -c '
   deploy=$(grep -n "^  deploy:" "$1" | cut -d: -f1)
   [ -n "$deploy" ] && sed -n "$((deploy + 1)),\$p" "$1" | grep -Eq "^      DRY_RUN: \"0\"$"' _ "$CD"
-check "cd.yaml uses the deploy scripts" bash -c "grep -q 'deploy/push-images.sh' '$CD' && grep -q 'deploy/ssm-deploy.sh' '$CD'"
+check "cd.yaml uses ssm-deploy.sh" grep -q 'deploy/ssm-deploy.sh' "$CD"
+check "the CD workflow never builds or pushes" bash -c "! grep -v '^ *#' '$CD' | grep -Eiq 'docker|buildx|compose build|$gone_b|\\<ecr\\>'"
 # shellcheck disable=SC2016 # $0 and RLENGTH belong to awk, not to this script
 check "cd.yaml: no \${{ }} expression inside a run: script" awk '
   /^[[:space:]]*(- )?run:/ { match($0, /^[[:space:]]*/); ind = RLENGTH; inrun = 1; if ($0 ~ /\$\{\{/) bad = 1; next }
@@ -313,8 +323,8 @@ check "every script that calls aws checks the identity" bash -c '
     case $(basename "$f") in lib.sh | instance-deploy.sh | user-data.sh | cd-check.sh) continue ;; esac
     grep -Eq "^ *check_identity$" "$f" || { echo "no check_identity: $f"; exit 1; }
   done' _ "$DEPLOY"
-for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "30-ecr.sh" "40-iam.sh" "45-github-oidc.sh" \
-  "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "push-images.sh" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
+for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "40-iam.sh" "45-github-oidc.sh" \
+  "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
   "99-teardown.sh --yes $ACCT"; do
   read -r script args <<<"$spec"
   # shellcheck disable=SC2086 # $args is a list of words on purpose
@@ -362,11 +372,6 @@ for want in "AttributeName=sk,AttributeType=S" "patient-index" "PAY_PER_REQUEST"
 done
 check "20-data never shows a secret value on a command line" bash -c "! grep -E 'secret-string [^f]' '$TMP/out'"
 
-deploy 30-ecr.sh empty 1
-check "30-ecr dry run: no change made" log_has_no_changes
-check "30-ecr prints 4 create-repository" [ "$(grep -c 'create-repository' "$TMP/out")" -eq 4 ]
-check "30-ecr makes tags immutable" out_has "IMMUTABLE"
-
 deploy 40-iam.sh empty 1
 check "40-iam dry run: no change made" log_has_no_changes
 for want in create-role put-role-policy "attach-role-policy" "AmazonSSMManagedInstanceCore" \
@@ -392,7 +397,7 @@ for want in run-instances "HttpTokens=required" "HttpPutResponseHopLimit=2" "Enc
 done
 
 # --- 4. Everything exists, DRY_RUN=1: the scripts are idempotent ---------------------------------
-for s in 10-network.sh 20-data.sh 30-ecr.sh 40-iam.sh 45-github-oidc.sh 50-ec2.sh; do
+for s in 10-network.sh 20-data.sh 40-iam.sh 45-github-oidc.sh 50-ec2.sh; do
   if [[ $s == 10-network.sh ]]; then deploy "$s" existing 1 203.0.113.9; else deploy "$s" existing 1; fi
   check "$s re-run: exit 0" grep -q ' done' "$TMP/out"
   check "$s re-run: no change made" log_has_no_changes
@@ -410,9 +415,39 @@ FAKE_OIDC_CLIENTS=other.example deploy 45-github-oidc.sh existing 1
 check "45-github-oidc adds the sts.amazonaws.com audience when it is missing" \
   out_has "add-client-id-to-open-id-connect-provider"
 
-grep -v '^COMPOSE_VERSION=' "$TMP/deploy.env" >"$TMP/no-ec2.env"
-DEPLOY_ENV="$TMP/no-ec2.env" deploy 50-ec2.sh existing 1
-check "50-ec2 still requires the EC2 settings" bash -c "grep -q 'COMPOSE_VERSION is not set' '$TMP/out' && [ ! -s '$TMP/log' ]"
+# The user data the instance would run: every placeholder is filled, and a missing or badly formed
+# plugin setting stops 50-ec2.sh before any AWS call (fail closed).
+rm -f "$TMP/user-data.out"
+deploy 50-ec2.sh noinstance 1
+check "no placeholder left in user-data" bash -c "[ -s '$TMP/user-data.out' ] && ! grep -Eq '__[A-Z0-9_]+__' '$TMP/user-data.out'"
+check "user-data gets the Compose and buildx versions and checksums" bash -c "
+  grep -qx 'COMPOSE_VERSION=\"2.0.0\"' '$TMP/user-data.out' && grep -qx 'COMPOSE_SHA256=\"$(printf '%064d' 0)\"' '$TMP/user-data.out' &&
+  grep -qx 'BUILDX_VERSION=\"0.0.1\"' '$TMP/user-data.out' && grep -qx 'BUILDX_SHA256=\"$(printf '%064d' 1)\"' '$TMP/user-data.out'"
+check "50-ec2 launches the instance type and disk from the settings" bash -c "
+  grep -q 'run-instances' '$TMP/log' && grep -q -- '--instance-type t3.xlarge' '$TMP/log' && grep -q 'VolumeSize=30,VolumeType=gp3' '$TMP/log'"
+check "every placeholder of user-data.sh is filled by 50-ec2.sh" bash -c "
+  for p in \$(grep -o '__[A-Z0-9_]*__' '$DEPLOY/user-data.sh' | sort -u); do grep -q \"\$p\" '$DEPLOY/50-ec2.sh' || exit 1; done"
+for key in COMPOSE_VERSION COMPOSE_SHA256 BUILDX_VERSION BUILDX_SHA256; do
+  grep -v "^$key=" "$TMP/deploy.env" >"$TMP/no-ec2.env"
+  DEPLOY_ENV="$TMP/no-ec2.env" deploy 50-ec2.sh empty 1
+  check "50-ec2 requires $key (fails closed, no AWS call)" bash -c "grep -q '$key is not set' '$TMP/out' && [ ! -s '$TMP/log' ]"
+done
+for bad in "BUILDX_VERSION=v0.1.0" "BUILDX_VERSION=0.1" "BUILDX_SHA256=abc" "BUILDX_SHA256=$(printf 'G%.0s' {1..64})" \
+  "COMPOSE_SHA256=abc"; do
+  grep -v "^${bad%%=*}=" "$TMP/deploy.env" >"$TMP/bad-ec2.env"
+  printf '%s\n' "$bad" >>"$TMP/bad-ec2.env"
+  DEPLOY_ENV="$TMP/bad-ec2.env" deploy 50-ec2.sh empty 1
+  check "50-ec2 refuses $bad (fails closed, no AWS call)" bash -c "grep -q 'ERROR' '$TMP/out' && [ ! -s '$TMP/log' ]"
+done
+UD="$DEPLOY/user-data.sh"
+check "user-data checks both plugins against their sha256 and stops on a mismatch" bash -c "
+  grep -q '^set -euo pipefail' '$UD' && [ \"\$(grep -c 'sha256sum -c -' '$UD')\" -eq 2 ] &&
+  grep -q 'COMPOSE_SHA256}  /tmp/docker-compose' '$UD' && grep -q 'BUILDX_SHA256}  /tmp/docker-buildx' '$UD'"
+check "git is installed in user-data" grep -Eq '^dnf install -y docker git$' "$UD"
+check "the ECR credential helper is gone from user-data" bash -c "
+  ! grep -Eiq '\\<ecr\\>|ecr-login|amazon-ecr|credsStore|credential' '$UD' && ! grep -q '/root/.docker/config.json' '$UD'"
+check "the deleted scripts are not referenced anywhere in deploy/" bash -c "
+  ! grep -rEn '$gone_a|$gone_b' '$DEPLOY' && [ ! -e '$DEPLOY/$gone_a.sh' ] && [ ! -e '$DEPLOY/$gone_b.sh' ]"
 
 deploy set-my-ip.sh existing 1 203.0.113.50
 check "set-my-ip replaces the old port-80 rule" bash -c "grep -q 'revoke-security-group-ingress.*sgr-0in80' '$TMP/out' && grep -q 'CidrIp=203.0.113.50/32' '$TMP/out'"
@@ -463,8 +498,6 @@ check "ssm-deploy prints no mask command outside GitHub Actions" bash -c "! grep
 CD_ARN="arn:aws:sts::$ACCT:assumed-role/therabrief-github-deploy/therabrief-cd"
 FAKE_ARN=$CD_ARN DEPLOY_ENV="$TMP/ci.env" deploy ssm-deploy.sh existing 0 "$SHA"
 check "the CD session is accepted with the CI settings" bash -c "grep -q 'identity ok' '$TMP/out' && grep -q '^ssm send-command' '$TMP/log'"
-FAKE_ARN=$CD_ARN DEPLOY_ENV="$TMP/ci.env" deploy push-images.sh existing 1
-check "push-images runs with the CI settings" out_has "images pushed"
 for arn in "arn:aws:sts::$ACCT:assumed-role/therabrief-github-deploy/other-session" \
   "arn:aws:sts::$ACCT:assumed-role/other-role/therabrief-cd" "arn:aws:iam::$ACCT:user/roi"; do
   FAKE_ARN=$arn DEPLOY_ENV="$TMP/ci.env" deploy ssm-deploy.sh existing 0 "$SHA"
