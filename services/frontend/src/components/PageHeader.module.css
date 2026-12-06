@@ -1,0 +1,23 @@
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s4);
+  padding-block-end: var(--s5);
+  margin-block-end: var(--s5);
+  border-block-end: 1px solid var(--rule);
+}
+
+.text {
+  display: grid;
+  gap: var(--s1);
+}
+
+.context {
+  font-size: var(--text-lg);
+  color: var(--stone);
+}
+
+.action {
+  margin-inline-start: auto;
+}

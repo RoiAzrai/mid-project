@@ -1,29 +1,101 @@
-// Dev login rules (M4.1 "Dev login"). Signing and the cookie are in session.ts.
-import type { PatientIdentity, TherapistIdentity } from "./tokens";
+// One login for every user (M4.1 "Dev login"): the role and the ids come from the user record.
+// M8: the same authenticate() calls Cognito instead of reading the users file.
+import { getConfig } from "./config";
+import { DevUsersError, findUser, normalizeUsername } from "./dev-users";
+import { DUMMY_HASH, verifyPassword } from "./passwords";
+import type { Identity } from "./tokens";
 
-// What a therapist may type as an id. It becomes the token's sub and the DynamoDB partition key.
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+export type AuthResult = { ok: true; identity: Identity } | { ok: false; reason: "invalid" | "locked" | "unavailable" };
 
-function cleanId(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const id = raw.trim();
-  return ID.test(id) ? id : null;
+type Attempts = { failures: number[]; lockedUntil: number };
+type Limiter = Map<string, Attempts>;
+
+type Options = {
+  usersFile: string;
+  maxFailures: number;
+  lockMs: number;
+  failureDelayMs: number;
+  limiter?: Limiter;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  verify?: (password: string, stored: string) => Promise<boolean>;
+};
+
+const LIMITER_MAX_ENTRIES = 10_000;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function createAuthenticator({
+  usersFile,
+  maxFailures,
+  lockMs,
+  failureDelayMs,
+  limiter = new Map(),
+  now = Date.now,
+  sleep = wait,
+  verify = verifyPassword,
+}: Options) {
+  // Counted per username as typed, whether or not it exists: the lock reveals nothing.
+  function recordFailure(key: string): boolean {
+    const time = now();
+    const attempts = limiter.get(key) ?? { failures: [], lockedUntil: 0 };
+    attempts.failures = [...attempts.failures.filter((at) => at > time - lockMs), time];
+    if (attempts.failures.length >= maxFailures) {
+      attempts.lockedUntil = time + lockMs;
+      attempts.failures = [];
+    }
+    if (!limiter.has(key) && limiter.size >= LIMITER_MAX_ENTRIES) limiter.clear();
+    limiter.set(key, attempts);
+    return attempts.lockedUntil > time;
+  }
+
+  async function fail(key: string): Promise<AuthResult> {
+    const locked = recordFailure(key);
+    await sleep(failureDelayMs);
+    return { ok: false, reason: locked ? "locked" : "invalid" };
+  }
+
+  return async function authenticate(username: string, password: string): Promise<AuthResult> {
+    const key = normalizeUsername(username);
+    if (!key || !password) return { ok: false, reason: "invalid" };
+
+    if ((limiter.get(key)?.lockedUntil ?? 0) > now()) {
+      await sleep(failureDelayMs);
+      return { ok: false, reason: "locked" };
+    }
+
+    let user;
+    try {
+      user = await findUser(usersFile, key);
+    } catch (error) {
+      if (!(error instanceof DevUsersError)) throw error;
+      console.error(`login: ${error.message}`); // never the username
+      return { ok: false, reason: "unavailable" };
+    }
+
+    // An unknown user costs the same scrypt check as a known one.
+    const matches = await verify(password, user?.password ?? DUMMY_HASH);
+    if (!user || !matches) return fail(key);
+
+    limiter.delete(key);
+    const identity: Identity =
+      user.role === "therapist"
+        ? { role: "therapist", therapistId: user.therapist_id }
+        : { role: "patient", therapistId: user.therapist_id, patientId: user.patient_id! };
+    return { ok: true, identity };
+  };
 }
 
-export function therapistIdentity(raw: unknown): TherapistIdentity | null {
-  const therapistId = cleanId(raw);
-  return therapistId ? { role: "therapist", therapistId } : null;
-}
+// One limiter for the whole server process. A restart clears it (accepted for dev login).
+const sharedLimiter: Limiter = new Map();
 
-/** Only a patient id from the therapist's own list (records-service GET /patients) can be signed in. */
-export async function patientIdentity(
-  rawTherapistId: unknown,
-  rawPatientId: unknown,
-  listPatients: (therapistId: string) => Promise<{ patient_id: string }[]>,
-): Promise<PatientIdentity | null> {
-  const therapist = therapistIdentity(rawTherapistId);
-  if (!therapist || typeof rawPatientId !== "string" || rawPatientId === "") return null;
-  const patients = await listPatients(therapist.therapistId);
-  if (!patients.some((patient) => patient.patient_id === rawPatientId)) return null;
-  return { role: "patient", therapistId: therapist.therapistId, patientId: rawPatientId };
+export function authenticate(username: string, password: string): Promise<AuthResult> {
+  const config = getConfig();
+  return createAuthenticator({
+    usersFile: config.DEV_USERS_FILE ?? "",
+    maxFailures: config.LOGIN_MAX_FAILURES,
+    lockMs: config.LOGIN_LOCK_MINUTES * 60_000,
+    failureDelayMs: config.LOGIN_FAILURE_DELAY_MS,
+    limiter: sharedLimiter,
+  })(username, password);
 }

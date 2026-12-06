@@ -148,7 +148,8 @@ deploy() {
 out_has() { grep -Fq -- "$1" "$TMP/out"; }
 # A call that changes something, run for real (EC2 --dry-run probes are allowed).
 MUTATING='^[a-z0-9]+ (create|put|delete|attach|detach|add|remove|update|terminate|release|authorize|revoke|run|allocate|associate|disassociate|send|tag|start|stop)-'
-log_has_no_changes() { ! grep -v -- ' --dry-run' "$TMP/log" | grep -Eq "$MUTATING"; }
+# Process substitution, not a pipe: with pipefail, grep -q exiting early could fail the pipe (SC2337).
+log_has_no_changes() { ! grep -Eq "$MUTATING" < <(grep -v -- ' --dry-run' "$TMP/log"); }
 
 # --- 1. Static checks ----------------------------------------------------------------------------
 check "the fake aws is the one on PATH" [ "$(command -v aws)" = "$TMP/bin/aws" ]

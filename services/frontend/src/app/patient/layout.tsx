@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 
 import { AppShell } from "../../components/AppShell";
+import { EmergencyLine } from "../../components/EmergencyLine";
 import { requireSession } from "../../lib/session";
 
 const LINKS = [
-  { href: "/patient/booking", text: "קביעת תור" },
+  { href: "/patient/booking", text: "התורים שלי" },
   { href: "/patient/notes", text: "הסיכומים שלי" },
 ];
 
@@ -12,7 +13,7 @@ const LINKS = [
 export default async function PatientLayout({ children }: { children: ReactNode }) {
   await requireSession("patient");
   return (
-    <AppShell label="ניווט מטופל/ת" links={LINKS} greeting="שלום!">
+    <AppShell label="ניווט מטופל/ת" links={LINKS} user="שלום" footer={<EmergencyLine />}>
       {children}
     </AppShell>
   );

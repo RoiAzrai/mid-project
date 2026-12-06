@@ -10,6 +10,9 @@ export const TEST_ENV = {
   RECORDS_URL: "http://records.test:8002",
   APPOINTMENTS_URL: "http://appointments.test:8001",
   COOKIE_SECURE: "false",
+  // Tests that read users point this at their own temporary file.
+  DEV_USERS_FILE: "/nonexistent/therabrief-test-users.json",
+  LOGIN_FAILURE_DELAY_MS: "0",
 } as const;
 
 export const TEST_TOKEN_SETTINGS = {

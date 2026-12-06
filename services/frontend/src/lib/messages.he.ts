@@ -2,7 +2,7 @@
 // the cases that need it (for example a 409 when a slot was just taken).
 import type { ApiErrorKind } from "./api/client";
 
-export const LOGIN_ERRORS = ["invalid-id", "patient-not-in-list"] as const;
+export const LOGIN_ERRORS = ["missing-credentials", "invalid-credentials", "locked", "login-unavailable"] as const;
 type LoginError = (typeof LOGIN_ERRORS)[number];
 export type MessageKey = ApiErrorKind | LoginError | "expired";
 
@@ -17,8 +17,11 @@ const MESSAGES: Record<MessageKey, string> = {
   timeout: "השירות לא הגיב בזמן. נסו שוב.",
   unavailable: "השירות אינו זמין כרגע. נסו שוב בעוד רגע.",
   "bad-response": "התקבלה תשובה לא צפויה מהשירות.",
-  "invalid-id": "מזהה לא תקין: אותיות באנגלית, ספרות, מקף או קו תחתון, עד 64 תווים.",
-  "patient-not-in-list": "המטופל/ת לא נמצא/ה ברשימת המטופלים של המטפל/ת.",
+  "missing-credentials": "יש למלא שם משתמש וסיסמה.",
+  // The same text for a wrong password and an unknown user: it never tells which.
+  "invalid-credentials": "שם המשתמש או הסיסמה שגויים.",
+  locked: "יותר מדי ניסיונות כניסה. המתינו כמה דקות ונסו שוב.",
+  "login-unavailable": "הכניסה אינה זמינה כרגע. נסו שוב בעוד רגע.",
 };
 
 const GENERIC = "אירעה שגיאה. נסו שוב.";

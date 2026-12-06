@@ -45,12 +45,21 @@ COGNITO_ENV = {
     "AUTH_AUDIENCE": "test-app-client-id",
 }
 KID = "test-kid-1"
+# scripts/local/env.sh points AWS clients at a local moto. Tests never inherit that.
+AWS_ENDPOINT_OVERRIDES = (
+    "AWS_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL_DYNAMODB",
+    "AWS_ENDPOINT_URL_S3",
+    "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+)
 
 # main.py builds its app at import time, and test modules import main. Give that
 # import a valid dev config and no .env file. The autouse fixture below clears
 # these again for every test.
 config.ENV_FILE = Path(__file__).parent / "no-such.env"
 os.environ.update(DEV_ENV)
+for _name in AWS_ENDPOINT_OVERRIDES:
+    os.environ.pop(_name, None)
 
 
 def clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,6 +74,8 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clear_settings_env(monkeypatch)
     for key, value in DEV_ENV.items():
         monkeypatch.setenv(key, value)
+    for name in AWS_ENDPOINT_OVERRIDES:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "no-such.env")
 
 

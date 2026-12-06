@@ -1,6 +1,6 @@
-// Placeholder: this screen is built in M4.5 step 2.
+// Placeholder: this screen is built in M4.5 step 2b.
 import { Placeholder } from "../../../components/Placeholder";
 
 export default function Page() {
-  return <Placeholder title="לוח זמנים" />;
+  return <Placeholder title="יומן" />;
 }

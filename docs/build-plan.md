@@ -150,6 +150,7 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 
 7. Frontend styling: CSS Modules plus one `globals.css`. No Tailwind or shadcn (this replaces them in the Stack below).
 8. Local runs without AWS: moto in server mode, with `AWS_ENDPOINT_URL` as a shell variable (never a service `.env` key). Setup in `scripts/local/`.
+9. One login screen (username and password) for every user, with dev users in a file and scrypt hashes; every patient is a login, created with the patient. Design and journeys: `docs/m4.5-design.md`. M4.7 adds `DEV_USERS_FILE` and its volume on EC2.
 
 **Known limits.**
 
@@ -165,9 +166,9 @@ The browser talks only to the Next server, which calls the services with `Author
 
 | Screen (UI path) | Who | Service endpoints |
 |---|---|---|
-| Dev login `/login` | anyone allowed in | R `GET /patients` (to list the patients) |
+| Login `/login` | everyone (one form) | none (users file on the Next server, see "Dev login") |
 | Schedule `/therapist/schedule` | therapist | A `GET /slots?from=&to=`, `POST /slots`, `PUT /slots/{slot_id}/publish`, `POST /slots/{slot_id}/cancel`; R `GET /patients` (names of booked patients) |
-| Patients `/therapist/patients` | therapist | R `GET /patients`, `POST /patients` |
+| Patients `/therapist/patients` | therapist | R `GET /patients`, `POST /patients`; creating a patient also creates its login (users file) |
 | Profile `/therapist/patients/[id]` | therapist | R `GET {p}`, `GET {p}/consent`, `PUT {p}/consent` |
 | Notes `/therapist/patients/[id]/notes` | therapist | R `GET {p}/notes`, `GET {p}/notes/{note_id}`, `POST {p}/notes`, `POST {p}/notes/upload` (PDF only), `POST {p}/notes/{note_id}/approve`, `PUT {p}/notes/{note_id}/publish`; browser: presigned `POST` to S3 |
 | Booking `/patient/booking` | patient | A `GET /slots`, `POST /slots/{slot_id}/booking`, `DELETE /slots/{slot_id}/booking`, `GET {p}/appointments` |
@@ -195,16 +196,33 @@ Needs an endpoint that does not exist (left out of M4):
 |---|---|
 | Algorithm | HS256 with `DEV_JWT_SECRET`, signed on the Next server only |
 | Claims, all tokens | `iss` = `AUTH_ISSUER`, `aud` = `AUTH_AUDIENCE`, `sub`, `iat`, `exp`, `token_use` = `id`, `cognito:groups` = one role |
-| Therapist | `sub` = the therapist id typed on the login screen; group `therapist` |
-| Patient | `sub` = `dev-<patient_id>`; group `patient`; `custom:patient_id`, `custom:therapist_id` |
+| Login screen | One form, username and password, for every user. The role and the ids come from the user record; there is no role picker (M4b, `docs/m4.5-design.md`) |
+| User store | JSON file at `DEV_USERS_FILE` with scrypt hashes (`node:crypto`, N=16384, r=8, p=1), written only by the Next server and `npm run seed:local`. Gitignored, mode 600, never in git or images. On EC2 a Docker volume (M4.7) |
+| Therapist | `sub` = `therapist_id` from the user record; group `therapist` |
+| Patient | `sub` = `dev-<patient_id>`; group `patient`; `custom:patient_id`, `custom:therapist_id`, all from the user record |
 | Lifetime | `exp` = `iat` + `DEV_TOKEN_TTL_MINUTES` (default 60). No refresh |
-| Patient list | The login screen takes a therapist id. The server signs a therapist token for it and calls R `GET /patients`. Only a patient id from that list can be signed in |
+| Patient logins | Every patient is a login. Adding a patient creates the record (R `POST /patients`) and a login with a generated username (`p-` plus 6 characters) and a temporary password, shown to the therapist once. The patient list shows usernames, never passwords. A forced password change comes in M8 |
+| Failures | A wrong password and an unknown user get the same message; an unknown user is still checked against a dummy hash; each failure waits `LOGIN_FAILURE_DELAY_MS` (400). `LOGIN_MAX_FAILURES` (5) failures lock that username, existing or not, for `LOGIN_LOCK_MINUTES` (15). In memory; a restart clears it |
 | Session | Cookie holding the token: `HttpOnly`, `SameSite=Lax`, `Path=/`, max age = token lifetime, `Secure` from `COOKIE_SECURE`. Logout clears it; a 401 from a service returns the user to `/login` |
 | Permissions | Enforced by the services (NFR1). The UI reads the role from the token only to choose screens |
-| Production guard | At server startup (not at build, not at first request) the frontend refuses to start if `APP_ENV` or `AUTH_MODE` is missing; if `APP_ENV=production` with `AUTH_MODE=dev`; if `APP_ENV=production` with `DEV_JWT_SECRET` set; if `AUTH_MODE=dev` with a secret shorter than 32 characters. `AUTH_MODE=cognito` is refused too until M8 builds it |
+| Production guard | At server startup (not at build, not at first request) the frontend refuses to start if `APP_ENV` or `AUTH_MODE` is missing; if `APP_ENV=production` with `AUTH_MODE=dev`; if `APP_ENV=production` with `DEV_JWT_SECRET` or `DEV_USERS_FILE` set; if `AUTH_MODE=dev` with a secret shorter than 32 characters or without `DEV_USERS_FILE`. `AUTH_MODE=cognito` is refused too until M8 builds it |
 | Named tests | One for each refusal above |
 
-Anyone who can reach the app can sign in as any therapist or patient. The `/32` rule is the only barrier.
+Only users in the users file can sign in. The dev login is still not production security (plain HTTP, an in-memory rate limit, no forced password change): the `/32` rule stays.
+
+M8 (Cognito) keeps the same form; `authenticate()` switches on `AUTH_MODE`:
+
+| Piece | Dev (M4) | Cognito (M8) |
+|---|---|---|
+| Credentials check | Users file and scrypt | `InitiateAuth` with `USER_PASSWORD_AUTH`, plain `fetch` to the Cognito endpoint (no signing, no new package) |
+| Token in the cookie | HS256, signed by Next | The Cognito ID token; the services already verify RS256 against the user pool's JWKS |
+| Proxy | Checks HS256 | Checks RS256 with `node:crypto` and cached keys |
+| Role and ids | User record | `cognito:groups`, `custom:patient_id`, `custom:therapist_id` |
+| Creating a patient's login | Written to the users file | `AdminCreateUser` (signed AWS call): recommended in records-service, which already has boto3. Contract change in M8 |
+| Temporary password | Stays valid | Cognito forces `NEW_PASSWORD_REQUIRED`: M8 adds a "בחירת סיסמה חדשה" screen |
+| Usernames in the patient list | Users file | `ListUsers` cannot filter by custom attributes: the patient record should store `login_username` (M8 spec change) |
+| Lockout | Our in-memory limiter | Cognito's own lockout (ours may stay) |
+| Transport | HTTP and the `/32` rule | HTTPS required |
 
 ### Environment variables
 
@@ -234,6 +252,8 @@ Anyone who can reach the app can sign in as any therapist or patient. The `/32` 
 | `APPOINTMENTS_URL` | | | | ✓ | `http://appointments:8001` (required) |
 | `SERVICE_TIMEOUT_SECONDS` | | | | ✓ | (10) |
 | `COOKIE_SECURE` | | | | ✓ | `false` (required) |
+| `DEV_USERS_FILE` | | | | ✓ | path on the users volume (required in dev, M4.7) |
+| `LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`, `LOGIN_FAILURE_DELAY_MS` | | | | ✓ | (5, 15, 400) |
 | `APP_TIME_ZONE` | | | | ✓ | (`Asia/Jerusalem`) |
 
 Deploy settings, not container variables:

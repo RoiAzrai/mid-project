@@ -1,39 +1,36 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { logout } from "../app/login/actions";
-import styles from "./ui.module.css";
+import { Button } from "./Button";
+import { DevBand } from "./DevBand";
+import { NavLinks, type NavLink } from "./NavLinks";
+import styles from "./Shell.module.css";
 
 type Props = {
   label: string;
-  links: { href: string; text: string }[];
-  greeting: ReactNode;
+  links: NavLink[];
+  user: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
 };
 
-/** The frame of every signed-in screen: navigation, who is signed in, logout. */
-export function AppShell({ label, links, greeting, children }: Props) {
+/** The frame of every signed-in screen: who is signed in, navigation, logout. */
+export function AppShell({ label, links, user, footer, children }: Props) {
   return (
-    <>
-      <header className={styles.header}>
+    <div className={styles.page}>
+      <DevBand />
+      <header className={styles.bar}>
         <span className={styles.brand}>TheraBrief</span>
-        <nav aria-label={label}>
-          <ul className={styles.links}>
-            {links.map((link) => (
-              <li key={link.href}>
-                <Link href={link.href}>{link.text}</Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <span className={styles.greeting}>{greeting}</span>
+        <NavLinks label={label} links={links} />
+        <span className={styles.user}>{user}</span>
         <form action={logout}>
-          <button type="submit" className="secondary">
+          <Button type="submit" variant="quiet">
             יציאה
-          </button>
+          </Button>
         </form>
       </header>
       <main className={styles.main}>{children}</main>
-    </>
+      {footer && <footer className={styles.footer}>{footer}</footer>}
+    </div>
   );
 }

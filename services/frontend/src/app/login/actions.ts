@@ -2,33 +2,31 @@
 
 import { redirect } from "next/navigation";
 
-import { ApiError } from "../../lib/api/client";
-import { listPatients } from "../../lib/api/records";
-import { patientIdentity, therapistIdentity } from "../../lib/login";
+import { authenticate } from "../../lib/login";
+import type { MessageKey } from "../../lib/messages.he";
 import { HOME } from "../../lib/routes";
-import { endSession, startSession, therapistToken } from "../../lib/session";
-import type { PatientIdentity } from "../../lib/tokens";
+import { endSession, startSession } from "../../lib/session";
 
-export async function loginTherapist(form: FormData): Promise<void> {
-  const identity = therapistIdentity(form.get("therapist_id"));
-  if (!identity) redirect("/login?error=invalid-id");
-  await startSession(identity);
-  redirect(HOME.therapist);
-}
+export type LoginState = { error?: MessageKey; username?: string };
 
-export async function loginPatient(form: FormData): Promise<void> {
-  let identity: PatientIdentity | null;
-  try {
-    identity = await patientIdentity(form.get("therapist_id"), form.get("patient_id"), (therapistId) =>
-      listPatients(therapistToken(therapistId)),
-    );
-  } catch (error) {
-    if (error instanceof ApiError) redirect(`/login?error=${error.kind}`);
-    throw error;
-  }
-  if (!identity) redirect("/login?error=patient-not-in-list");
-  await startSession(identity);
-  redirect(HOME.patient);
+const ERROR_BY_REASON = {
+  invalid: "invalid-credentials",
+  locked: "locked",
+  unavailable: "login-unavailable",
+} as const;
+
+/** One form for every user: the role comes from the user record. */
+export async function login(_previous: LoginState, form: FormData): Promise<LoginState> {
+  const username = String(form.get("username") ?? "").trim();
+  const password = String(form.get("password") ?? "");
+  if (!username || !password) return { error: "missing-credentials", username };
+
+  const result = await authenticate(username, password);
+  // The typed username goes back to the form; the password never does.
+  if (!result.ok) return { error: ERROR_BY_REASON[result.reason], username };
+
+  await startSession(result.identity);
+  redirect(HOME[result.identity.role]);
 }
 
 export async function logout(): Promise<void> {

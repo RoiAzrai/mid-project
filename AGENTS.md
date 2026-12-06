@@ -74,9 +74,10 @@ TheraBrief gives a therapist a sourced pre-session brief (RAG) and lets patients
 | `records-service` | 8002 | Patients, notes, consent, publish flag, S3 files, therapist alerts. The only service that manages S3. |
 | `ai-service` | 8003 | Brief (RAG), transcript → draft summary, scheduling agent. The only service that calls the LLM. |
 | `transcribe-lambda` | none | Plain Python handler: S3 upload → Transcribe → callback to ai-service. |
-| `frontend` | 3000 | Next.js UI, Hebrew RTL. (M4, not built yet) |
+| `frontend` | 3000 | Next.js UI, Hebrew RTL. One login screen for every user; dev users (scrypt hashes) in the gitignored file at `DEV_USERS_FILE`. Calls records and appointments; the browser never sees a token or a service URL. |
 
 Run a service locally from its folder: `uv run uvicorn main:app --port <port>`.
+Run the whole app locally without AWS (moto, the two services, the frontend, demo logins): `scripts/local/README.md`.
 
 - Spec: `docs/spec.md`. Approved decisions that change it, and milestone status: `docs/build-plan.md`. Where they differ, the build plan wins.
 - Settings come from each service's `.env`, read with pydantic-settings in one `config.py`. Never hardcode URLs, timeouts, retries, secrets or keys.

@@ -29,6 +29,8 @@ ai-service isn't needed: no M4 screen calls it.
    ```
    This writes `services/records-service/.env`, `services/appointments-service/.env` and `services/frontend/.env` with one new random `DEV_JWT_SECRET` (mode 600, gitignored). It refuses to overwrite: if any of the three exists, it writes nothing.
 
+   Made your `.env` files before M4.5 step 2a? Add `DEV_USERS_FILE=.dev-users.json` to `services/frontend/.env` (the frontend refuses to start in dev without it).
+
 ## Every time
 
 From the repo root, in four terminals:
@@ -50,11 +52,17 @@ cd services/frontend && npm run seed:local && npm run dev
 
 Open **http://localhost:3000** (WSL2 forwards localhost to the Windows browser).
 
-- **Therapist:** under "כניסה כמטפל/ת", keep `therapist-demo`, then click "כניסה".
-- **Patient:** under "כניסה כמטופל/ת", keep `therapist-demo`, click "הצגת המטופלים", pick a patient, then click "כניסה".
-- **Logout:** the "יציאה" button at the top.
+There is one login screen for everyone. Type a username and password from the seed's output: `therapist-demo` opens the therapist's screens, a `p-…` username opens that patient's screens. Logout is "יציאה" at the top.
 
-`npm run seed:local` creates, for `therapist-demo`, 3 synthetic patients, 2 notes (1 published), and 6 slots over the next 3 days, one of them booked by the first patient. If the therapist already has patients, it does nothing. Pass another id with `npm run seed:local -- <therapist id>`. It refuses to run unless the settings are dev and the service URLs are localhost.
+`npm run seed:local`:
+- creates, for `therapist-demo`, 3 synthetic patients, 2 notes (1 published) and 6 slots over the next 3 days, one booked by the first patient (only if the therapist has no patients yet);
+- creates a login for the therapist and for every patient without one, and **prints the usernames and passwords** in your terminal. They're also kept in `services/frontend/.demo-credentials.txt` (mode 600, gitignored). The users file `services/frontend/.dev-users.json` holds only scrypt hashes.
+
+Run it again and it only adds logins that are missing. `npm run seed:local -- --reset` gives the therapist and all its patients new passwords. `npm run seed:local -- <therapist id>` works for another therapist. It refuses to run unless the settings are dev and the service URLs are localhost.
+
+moto keeps data in memory: after `moto.sh stop` the patients are gone, but the users file stays. Run `npm run seed:local` again: it creates new patients and logins for them; the old patient logins stay in the file, unused. Delete `.dev-users.json` and `.demo-credentials.txt` for a clean start.
+
+5 wrong passwords lock that username for 15 minutes. Restart `npm run dev` to clear the lock.
 
 Stop: Ctrl+C in terminals 2-4, then `scripts/local/moto.sh stop`.
 

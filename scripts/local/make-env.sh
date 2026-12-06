@@ -54,6 +54,7 @@ EOF
   echo "RECORDS_URL=http://localhost:8002"
   echo "APPOINTMENTS_URL=http://localhost:8001"
   echo "COOKIE_SECURE=false"
+  echo "DEV_USERS_FILE=.dev-users.json"
 } >"$FRONTEND"
 
 echo "make-env: wrote $RECORDS, $APPOINTMENTS and $FRONTEND (one shared secret, mode 600)."

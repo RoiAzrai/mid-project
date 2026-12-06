@@ -1,12 +1,25 @@
-// Synthetic demo data for the LOCAL stack (scripts/local/README.md), through the real service APIs.
-// Usage, from services/frontend: npm run seed:local [-- <therapist id>]   (default: therapist-demo)
+// Synthetic demo data and demo logins for the LOCAL stack (scripts/local/README.md).
+// Usage, from services/frontend:
+//   npm run seed:local                      therapist-demo, its patients, and a login for each
+//   npm run seed:local -- <therapist id>    another therapist
+//   npm run seed:local -- --reset           new passwords for the therapist and all its patients
+// Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only).
+// The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
 // It refuses to run unless the settings are dev and both service URLs point at this machine.
-import { signToken } from "../src/lib/tokens.ts";
-import { zonedToIso } from "../src/lib/time.ts";
+import { readFile, writeFile, chmod } from "node:fs/promises";
 
+import { addUser, readUsers, setPassword } from "../src/lib/dev-users.ts";
+import { hashPassword, newPassword, newUsername } from "../src/lib/passwords.ts";
+import { zonedToIso } from "../src/lib/time.ts";
+import { signToken } from "../src/lib/tokens.ts";
+
+const CREDENTIALS_FILE = ".demo-credentials.txt";
 const env = process.env;
-const therapistId = process.argv[2] ?? "therapist-demo";
+const args = process.argv.slice(2);
+const reset = args.includes("--reset");
+const therapistId = args.find((arg) => !arg.startsWith("--")) ?? "therapist-demo";
 const timeZone = env.APP_TIME_ZONE ?? "Asia/Jerusalem";
+const usersFile = env.DEV_USERS_FILE;
 
 function stop(message) {
   console.error(`seed:local: ${message}`);
@@ -23,14 +36,10 @@ const isLocal = (url) => {
 if (env.APP_ENV !== "dev" || env.AUTH_MODE !== "dev") stop("APP_ENV and AUTH_MODE must both be dev");
 if (!isLocal(env.RECORDS_URL) || !isLocal(env.APPOINTMENTS_URL)) stop("RECORDS_URL and APPOINTMENTS_URL must be localhost");
 if ((env.DEV_JWT_SECRET ?? "").length < 32) stop("DEV_JWT_SECRET is missing or shorter than 32 characters");
+if (!usersFile) stop("DEV_USERS_FILE is not set (see .env.example)");
 if (!/^[A-Za-z0-9_-]{1,64}$/.test(therapistId)) stop("invalid therapist id");
 
-const settings = {
-  issuer: env.AUTH_ISSUER,
-  audience: env.AUTH_AUDIENCE,
-  secret: env.DEV_JWT_SECRET,
-  ttlMinutes: 10,
-};
+const settings = { issuer: env.AUTH_ISSUER, audience: env.AUTH_AUDIENCE, secret: env.DEV_JWT_SECRET, ttlMinutes: 10 };
 const therapistToken = signToken({ role: "therapist", therapistId }, settings);
 
 async function call(base, path, token, method = "GET", body) {
@@ -45,6 +54,8 @@ async function call(base, path, token, method = "GET", body) {
 }
 const records = (path, method, body) => call(env.RECORDS_URL, path, therapistToken, method, body);
 const appointments = (path, method, body) => call(env.APPOINTMENTS_URL, path, therapistToken, method, body);
+
+// --- demo data: only when the therapist has no patients yet --------------------------------
 
 // Synthetic patients only: invented names and stories.
 const PATIENTS = [
@@ -68,46 +79,106 @@ const PATIENTS = [
   },
 ];
 
-const existing = await records("/patients");
-if (existing.length > 0) {
-  console.log(`seed:local: ${therapistId} already has ${existing.length} patients, nothing to do.`);
-  process.exit(0);
-}
+async function createDemoData() {
+  const created = [];
+  for (const patient of PATIENTS) created.push(await records("/patients", "POST", patient));
+  const [first] = created;
 
-const created = [];
-for (const patient of PATIENTS) created.push(await records("/patients", "POST", patient));
-const [first] = created;
+  const published = await records(`/patients/${first.patient_id}/notes`, "POST", {
+    text: "סיכום בדוי: שוחחנו על שגרת שינה ועל טכניקת נשימה לפני השינה.",
+    homework: "לתרגל נשימה 4-7-8 בכל ערב ולרשום ביומן שינה.",
+  });
+  await records(`/patients/${first.patient_id}/notes/${published.note_id}/publish`, "PUT", { published: true });
+  await records(`/patients/${first.patient_id}/notes`, "POST", {
+    text: "הערה פרטית בדויה של המטפל/ת: לבדוק בפגישה הבאה את יומן השינה.",
+    homework: null,
+  });
 
-const published = await records(`/patients/${first.patient_id}/notes`, "POST", {
-  text: "סיכום בדוי: שוחחנו על שגרת שינה ועל טכניקת נשימה לפני השינה.",
-  homework: "לתרגל נשימה 4-7-8 בכל ערב ולרשום ביומן שינה.",
-});
-await records(`/patients/${first.patient_id}/notes/${published.note_id}/publish`, "PUT", { published: true });
-await records(`/patients/${first.patient_id}/notes`, "POST", {
-  text: "הערה פרטית בדויה של המטפל/ת: לבדוק בפגישה הבאה את יומן השינה.",
-  homework: null,
-});
-
-// Six slots over the next three days, at 09:00 and 11:00 local time.
-const slots = [];
-for (let day = 1; day <= 3; day++) {
-  const date = new Date(Date.now() + day * 86_400_000).toLocaleDateString("en-CA", { timeZone });
-  for (const time of ["09:00", "11:00"]) {
-    const start = zonedToIso(date, time, timeZone);
-    try {
-      slots.push(await appointments("/slots", "POST", { start_time: start, published: true }));
-    } catch (error) {
-      if (error.status !== 409) throw error; // 409: a slot already exists at that time
+  // Six slots over the next three days, at 09:00 and 11:00 local time.
+  const slots = [];
+  for (let day = 1; day <= 3; day++) {
+    const date = new Date(Date.now() + day * 86_400_000).toLocaleDateString("en-CA", { timeZone });
+    for (const time of ["09:00", "11:00"]) {
+      try {
+        slots.push(await appointments("/slots", "POST", { start_time: zonedToIso(date, time, timeZone), published: true }));
+      } catch (error) {
+        if (error.status !== 409) throw error; // 409: a slot already exists at that time
+      }
     }
   }
+
+  // The first patient books the first slot, so the schedule shows a booked slot.
+  if (slots.length > 0) {
+    const patientToken = signToken({ role: "patient", therapistId, patientId: first.patient_id }, settings);
+    await call(env.APPOINTMENTS_URL, `/slots/${encodeURIComponent(slots[0].slot_id)}/booking`, patientToken, "POST");
+  }
+  console.log(`seed:local: ${created.length} patients, 2 notes (1 published), ${slots.length} slots (1 booked).`);
 }
 
-// The first patient books the first slot, so the schedule shows a booked slot.
-if (slots.length > 0) {
-  const patientToken = signToken({ role: "patient", therapistId, patientId: first.patient_id }, settings);
-  await call(env.APPOINTMENTS_URL, `/slots/${encodeURIComponent(slots[0].slot_id)}/booking`, patientToken, "POST");
+let patients = await records("/patients");
+if (patients.length === 0) {
+  await createDemoData();
+  patients = await records("/patients");
 }
 
-console.log(
-  `seed:local: ${therapistId}: ${created.length} patients, 2 notes (1 published), ${slots.length} slots (1 booked).`,
+// --- logins: the therapist, and every patient without one ----------------------------------
+
+const issued = []; // { username, password, who } issued in this run
+const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+const users = await readUsers(usersFile);
+const byUsername = new Map(users.map((user) => [user.username, user]));
+
+async function issue(user, who) {
+  const password = newPassword();
+  const hash = await hashPassword(password);
+  if (byUsername.has(user.username)) await setPassword(usersFile, user.username, hash);
+  else await addUser(usersFile, { ...user, password: hash, created_at: now });
+  byUsername.set(user.username, user);
+  issued.push({ username: user.username, password, who });
+}
+
+const therapistUser = byUsername.get(therapistId.toLowerCase());
+if (!therapistUser || reset) {
+  await issue({ username: therapistId.toLowerCase(), role: "therapist", therapist_id: therapistId }, "מטפל/ת");
+}
+
+for (const patient of patients) {
+  const login = users.find((user) => user.patient_id === patient.patient_id);
+  if (login && !reset) continue;
+  let username = login?.username ?? newUsername();
+  while (!login && byUsername.has(username)) username = newUsername();
+  await issue(
+    { username, role: "patient", therapist_id: therapistId, patient_id: patient.patient_id },
+    patient.display_name,
+  );
+}
+
+// --- credentials: merged into the gitignored file, then printed ----------------------------
+
+const known = new Map();
+try {
+  for (const line of (await readFile(CREDENTIALS_FILE, "utf8")).split("\n")) {
+    const [username, password, who] = line.split("\t");
+    if (username && password && !username.startsWith("#")) known.set(username, { username, password, who });
+  }
+} catch {
+  // no file yet
+}
+for (const entry of issued) known.set(entry.username, entry);
+const lines = [...known.values()].map((entry) => `${entry.username}\t${entry.password}\t${entry.who}`);
+await writeFile(
+  CREDENTIALS_FILE,
+  `# Demo logins for the LOCAL stack. Synthetic users. Never commit this file.\n${lines.join("\n")}\n`,
+  { mode: 0o600 },
 );
+await chmod(CREDENTIALS_FILE, 0o600);
+
+if (issued.length === 0) {
+  console.log(`seed:local: every user already has a login. Passwords from earlier runs are in ${CREDENTIALS_FILE}.`);
+  console.log("seed:local: run with -- --reset for new passwords.");
+} else {
+  console.log(`seed:local: new logins (also saved in services/frontend/${CREDENTIALS_FILE}):`);
+  console.log("");
+  for (const entry of issued) console.log(`  ${entry.username.padEnd(16)} ${entry.password}   ${entry.who}`);
+  console.log("");
+}

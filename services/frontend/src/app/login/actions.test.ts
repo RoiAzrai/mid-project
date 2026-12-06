@@ -1,7 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { addUser } from "../../lib/dev-users";
+import { hashPassword } from "../../lib/passwords";
 import { verifyToken } from "../../lib/tokens";
-import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../test/env";
+import { Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../test/env";
+
+// scrypt is slow on purpose (about 0.1 to 0.7 s per check, depending on the machine).
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 type Cookie = { name: string; value: string; [option: string]: unknown };
 const jar = new Map<string, Cookie>();
@@ -19,47 +27,62 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { loginPatient, loginTherapist, logout } = await import("./actions");
+const { login, logout } = await import("./actions");
 
-function form(fields: Record<string, string>): FormData {
-  const data = new FormData();
-  for (const [key, value] of Object.entries(fields)) data.set(key, value);
-  return data;
-}
+let dir: string;
+let usersFile: string;
 
-async function redirectOf(action: Promise<unknown>): Promise<string> {
-  const error = await action.then(
-    () => new Error("no redirect"),
-    (reason: unknown) => reason,
-  );
-  if (!(error instanceof Redirect)) throw error;
-  return error.url;
-}
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "tb-actions-"));
+  usersFile = join(dir, "users.json");
+  await addUser(usersFile, {
+    username: "therapist-demo",
+    role: "therapist",
+    therapist_id: "therapist-demo",
+    password: await hashPassword("tttt-tttt-tttt"),
+    created_at: "2026-12-04T10:00:00Z",
+  });
+  await addUser(usersFile, {
+    username: "p-k7m2qx",
+    role: "patient",
+    therapist_id: "therapist-demo",
+    patient_id: "patient-1",
+    password: await hashPassword("pppp-pppp-pppp"),
+    created_at: "2026-12-04T10:00:00Z",
+  });
+});
 
-const PATIENTS = [
-  {
-    patient_id: "p-1",
-    display_name: "מטופל בדוי",
-    treatment_approaches: [],
-    focus_topics: [],
-    index_event: null,
-    consent: { patient: { granted: false, updated_at: null }, therapist: { granted: false, updated_at: null } },
-  },
-];
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   jar.clear();
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
+  vi.stubEnv("DEV_USERS_FILE", usersFile);
 });
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
+afterEach(() => vi.unstubAllEnvs());
 
-describe("loginTherapist", () => {
-  it("sets the session cookie with the contract flags and opens the schedule", async () => {
-    expect(await redirectOf(loginTherapist(form({ therapist_id: "therapist-demo" })))).toBe("/therapist/schedule");
+function form(username: string, password: string): FormData {
+  const data = new FormData();
+  data.set("username", username);
+  data.set("password", password);
+  return data;
+}
+
+async function redirectOf(action: Promise<unknown>): Promise<string> {
+  const outcome = await action.then(
+    (value) => new Error(`no redirect: ${JSON.stringify(value)}`),
+    (reason: unknown) => reason,
+  );
+  if (!(outcome instanceof Redirect)) throw outcome;
+  return outcome.url;
+}
+
+describe("login (one form for every user)", () => {
+  it("opens the therapist's schedule, with the contract cookie flags", async () => {
+    expect(await redirectOf(login({}, form("therapist-demo", "tttt-tttt-tttt")))).toBe("/therapist/schedule");
     const cookie = jar.get("tb_session")!;
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/", maxAge: 3600, secure: false });
     expect(verifyToken(cookie.value, TEST_TOKEN_SETTINGS)).toMatchObject({
@@ -68,54 +91,44 @@ describe("loginTherapist", () => {
     });
   });
 
-  it("sets the Secure flag when COOKIE_SECURE=true", async () => {
-    vi.stubEnv("COOKIE_SECURE", "true");
-    await redirectOf(loginTherapist(form({ therapist_id: "therapist-demo" })));
-    expect(jar.get("tb_session")).toMatchObject({ secure: true });
-  });
-
-  it("refuses an invalid therapist id and sets no cookie", async () => {
-    expect(await redirectOf(loginTherapist(form({ therapist_id: "bad id" })))).toBe("/login?error=invalid-id");
-    expect(jar.size).toBe(0);
-  });
-});
-
-describe("loginPatient", () => {
-  it("signs in a patient from the therapist's list, after asking records-service with a therapist token", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(PATIENTS));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const url = await redirectOf(loginPatient(form({ therapist_id: "therapist-demo", patient_id: "p-1" })));
-
-    expect(url).toBe("/patient/booking");
-    const [requested, init] = fetchMock.mock.calls[0];
-    expect(requested).toBe("http://records.test:8002/patients");
-    const lookupToken = (init.headers as Record<string, string>).Authorization.replace("Bearer ", "");
-    expect(verifyToken(lookupToken, TEST_TOKEN_SETTINGS)).toMatchObject({ role: "therapist" });
+  it("opens the patient's booking, with both ids from the user record", async () => {
+    expect(await redirectOf(login({}, form("p-k7m2qx", "pppp-pppp-pppp")))).toBe("/patient/booking");
     expect(verifyToken(jar.get("tb_session")!.value, TEST_TOKEN_SETTINGS)).toMatchObject({
       role: "patient",
-      patientId: "p-1",
       therapistId: "therapist-demo",
+      patientId: "patient-1",
     });
   });
 
-  // Named permission test (M4.1 "Patient list"): a patient id not in the therapist's list cannot be signed.
-  it("cannot sign a patient id that is not in the therapist's list", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(PATIENTS)));
-
-    const url = await redirectOf(loginPatient(form({ therapist_id: "therapist-demo", patient_id: "p-other" })));
-
-    expect(url).toBe("/login?error=patient-not-in-list");
+  // Named: same error for a wrong password and an unknown user, and no cookie.
+  it("gives a wrong password and an unknown user the same answer", async () => {
+    const wrong = await login({}, form("therapist-demo", "wrong-wrong-wrong"));
+    const unknown = await login({}, form("p-nobody", "wrong-wrong-wrong"));
+    expect(wrong).toEqual({ error: "invalid-credentials", username: "therapist-demo" });
+    expect(unknown).toEqual({ error: "invalid-credentials", username: "p-nobody" });
     expect(jar.size).toBe(0);
   });
 
-  it("shows the service error and sets no cookie when records-service fails", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "x" }, 503)));
-
-    const url = await redirectOf(loginPatient(form({ therapist_id: "therapist-demo", patient_id: "p-1" })));
-
-    expect(url).toBe("/login?error=failed");
+  it("asks for both fields", async () => {
+    expect(await login({}, form("", ""))).toEqual({ error: "missing-credentials", username: "" });
+    expect(await login({}, form("therapist-demo", ""))).toEqual({
+      error: "missing-credentials",
+      username: "therapist-demo",
+    });
     expect(jar.size).toBe(0);
+  });
+
+  it("reports a locked username", async () => {
+    for (let i = 0; i < 4; i++) await login({}, form("p-locked", "wrong"));
+    expect(await login({}, form("p-locked", "wrong"))).toEqual({ error: "locked", username: "p-locked" });
+  });
+
+  it("reports the login as unavailable when the users file cannot be read", async () => {
+    vi.stubEnv("DEV_USERS_FILE", dir); // a folder, not a file
+    expect(await login({}, form("therapist-demo", "tttt-tttt-tttt"))).toEqual({
+      error: "login-unavailable",
+      username: "therapist-demo",
+    });
   });
 });
 
