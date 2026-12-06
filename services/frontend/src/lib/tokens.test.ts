@@ -13,6 +13,14 @@ const NOW = Date.UTC(2026, 11, 4, 10, 0, 0);
 const NOW_S = NOW / 1000;
 const THERAPIST = { role: "therapist", therapistId: "therapist-demo" } as const;
 const PATIENT = { role: "patient", therapistId: "therapist-demo", patientId: "p-1" } as const;
+// What every signed-in session carries (S1).
+const THERAPIST_NAMED = { ...THERAPIST, displayName: "ד״ר דנה דמו", previousLoginAt: null } as const;
+const PATIENT_NAMED = {
+  ...PATIENT,
+  displayName: "נועה דמו",
+  previousLoginAt: "2026-12-03T08:30:00Z",
+  therapistName: "ד״ר דנה דמו",
+} as const;
 
 function decode(part: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
@@ -54,6 +62,21 @@ describe("signToken (M4.1 dev login contract)", () => {
     });
   });
 
+  it("adds the name, the previous login and the therapist's name as claims, and nothing else", () => {
+    const claims = decode(signToken(PATIENT_NAMED, SETTINGS, NOW).split(".")[1]);
+    expect(claims).toMatchObject({
+      name: "נועה דמו",
+      "custom:previous_login_at": "2026-12-03T08:30:00Z",
+      "custom:therapist_name": "ד״ר דנה דמו",
+    });
+    expect(Object.keys(claims).sort()).toEqual(
+      [
+        "aud", "cognito:groups", "custom:patient_id", "custom:previous_login_at", "custom:therapist_id",
+        "custom:therapist_name", "exp", "iat", "iss", "name", "sub", "token_use",
+      ].sort(),
+    );
+  });
+
   it("sets exp to iat plus DEV_TOKEN_TTL_MINUTES", () => {
     const claims = decode(signToken(THERAPIST, { ...SETTINGS, ttlMinutes: 5 }, NOW).split(".")[1]);
     expect(claims.exp).toBe(NOW_S + 300);
@@ -68,13 +91,26 @@ describe("signToken (M4.1 dev login contract)", () => {
 
 describe("verifyToken", () => {
   it("reads back a therapist session", () => {
-    const token = signToken(THERAPIST, SETTINGS, NOW);
-    expect(verifyToken(token, SETTINGS, NOW)).toEqual({ ...THERAPIST, token, expiresAt: NOW_S + 3600 });
+    const token = signToken(THERAPIST_NAMED, SETTINGS, NOW);
+    expect(verifyToken(token, SETTINGS, NOW)).toEqual({ ...THERAPIST_NAMED, token, expiresAt: NOW_S + 3600 });
   });
 
-  it("reads back a patient session", () => {
-    const token = signToken(PATIENT, SETTINGS, NOW);
-    expect(verifyToken(token, SETTINGS, NOW)).toEqual({ ...PATIENT, token, expiresAt: NOW_S + 3600 });
+  it("reads back a patient session, with the previous login and the therapist's name", () => {
+    const token = signToken(PATIENT_NAMED, SETTINGS, NOW);
+    expect(verifyToken(token, SETTINGS, NOW)).toEqual({ ...PATIENT_NAMED, token, expiresAt: NOW_S + 3600 });
+  });
+
+  // Named: a screen never shows an id as a name, so a cookie with no name is no session.
+  it("refuses a token with no display name", () => {
+    expect(verifyToken(signToken(THERAPIST, SETTINGS, NOW), SETTINGS, NOW)).toBeNull();
+    const base = decode(signToken(THERAPIST_NAMED, SETTINGS, NOW).split(".")[1]);
+    expect(verifyToken(forge({ alg: "HS256", typ: "JWT" }, { ...base, name: "" }), SETTINGS, NOW)).toBeNull();
+  });
+
+  it("reads a previous login that is not a time as a first login", () => {
+    const base = decode(signToken(THERAPIST_NAMED, SETTINGS, NOW).split(".")[1]);
+    const token = forge({ alg: "HS256", typ: "JWT" }, { ...base, "custom:previous_login_at": "garbage" });
+    expect(verifyToken(token, SETTINGS, NOW)?.previousLoginAt).toBeNull();
   });
 
   it("refuses a missing or malformed token", () => {
@@ -117,7 +153,7 @@ describe("verifyToken", () => {
   });
 
   it("refuses a token with no role, two roles or a patient token without its ids", () => {
-    const base = decode(signToken(PATIENT, SETTINGS, NOW).split(".")[1]);
+    const base = decode(signToken(PATIENT_NAMED, SETTINGS, NOW).split(".")[1]);
     const header = { alg: "HS256", typ: "JWT" };
     expect(verifyToken(forge(header, { ...base, "cognito:groups": [] }), SETTINGS, NOW)).toBeNull();
     expect(

@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 
 import { ApiError } from "./api/client";
 import { getConfig } from "./config";
-import { SESSION_COOKIE, settingsFrom, signToken, verifyToken, type Identity, type Role, type Session } from "./tokens";
+import { SESSION_COOKIE, settingsFrom, signToken, verifyToken, type Identity, type Profile, type Role, type Session } from "./tokens";
 
-export async function startSession(identity: Identity): Promise<void> {
+export async function startSession(identity: Identity & Profile): Promise<void> {
   const config = getConfig();
   const jar = await cookies();
   jar.set({

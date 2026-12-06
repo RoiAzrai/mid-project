@@ -1,17 +1,19 @@
 // One login for every user (M4.1 "Dev login"): the role and the ids come from the user record.
 // M8: the same authenticate() calls Cognito instead of reading the users file.
 import { getConfig } from "./config";
-import { DevUsersError, findUser, normalizeUsername } from "./dev-users";
+import { DevUsersError, findTherapist, findUser, normalizeUsername } from "./dev-users";
+import { lastLoginPath, recordLogin } from "./last-login";
 import { DUMMY_HASH, verifyPassword } from "./passwords";
-import type { Identity } from "./tokens";
+import type { Identity, Profile } from "./tokens";
 
-export type AuthResult = { ok: true; identity: Identity } | { ok: false; reason: "invalid" | "locked" | "unavailable" };
+export type AuthResult = { ok: true; identity: Identity & Profile } | { ok: false; reason: "invalid" | "locked" | "unavailable" };
 
 type Attempts = { failures: number[]; lockedUntil: number };
 type Limiter = Map<string, Attempts>;
 
 type Options = {
   usersFile: string;
+  lastLoginFile?: string;
   maxFailures: number;
   lockMs: number;
   failureDelayMs: number;
@@ -27,6 +29,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 export function createAuthenticator({
   usersFile,
+  lastLoginFile = lastLoginPath(usersFile),
   maxFailures,
   lockMs,
   failureDelayMs,
@@ -78,10 +81,26 @@ export function createAuthenticator({
     if (!user || !matches) return fail(key);
 
     limiter.delete(key);
-    const identity: Identity =
+    let therapistName: string | undefined;
+    if (user.role === "patient") {
+      try {
+        therapistName = (await findTherapist(usersFile, user.therapist_id))?.display_name;
+      } catch (error) {
+        if (!(error instanceof DevUsersError)) throw error;
+      }
+    }
+    const previousLoginAt = await recordLogin(lastLoginFile, user.username, new Date(now()).toISOString().replace(/\.\d{3}Z$/, "Z"));
+    const profile = { displayName: user.display_name, previousLoginAt };
+    const identity =
       user.role === "therapist"
-        ? { role: "therapist", therapistId: user.therapist_id }
-        : { role: "patient", therapistId: user.therapist_id, patientId: user.patient_id! };
+        ? ({ role: "therapist", therapistId: user.therapist_id, ...profile } as const)
+        : ({
+            role: "patient",
+            therapistId: user.therapist_id,
+            patientId: user.patient_id!,
+            ...profile,
+            ...(therapistName ? { therapistName } : {}),
+          } as const);
     return { ok: true, identity };
   };
 }
@@ -93,6 +112,7 @@ export function authenticate(username: string, password: string): Promise<AuthRe
   const config = getConfig();
   return createAuthenticator({
     usersFile: config.DEV_USERS_FILE ?? "",
+    lastLoginFile: lastLoginPath(config.DEV_USERS_FILE ?? "", config.DEV_LAST_LOGIN_FILE),
     maxFailures: config.LOGIN_MAX_FAILURES,
     lockMs: config.LOGIN_LOCK_MINUTES * 60_000,
     failureDelayMs: config.LOGIN_FAILURE_DELAY_MS,

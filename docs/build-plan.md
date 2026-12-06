@@ -182,7 +182,7 @@ Needs an endpoint that does not exist (left out of M4):
 | Open an uploaded PDF (Notes) | download URL |
 | Edit a profile (Profile) | `PATCH {p}` |
 | Delete or edit a note (Notes) | delete (M5), editing |
-| Patient's own name (patient screens) | `GET {p}` is therapist only |
+| Patient's own name (patient screens) | `GET {p}` is therapist only; the name comes from the session (users file) instead |
 | Alerts (Schedule) | alerts (M6) |
 | Brief (Profile) | brief (M5) |
 
@@ -197,13 +197,13 @@ Needs an endpoint that does not exist (left out of M4):
 | Algorithm | HS256 with `DEV_JWT_SECRET`, signed on the Next server only |
 | Claims, all tokens | `iss` = `AUTH_ISSUER`, `aud` = `AUTH_AUDIENCE`, `sub`, `iat`, `exp`, `token_use` = `id`, `cognito:groups` = one role |
 | Login screen | One form, username and password, for every user. The role and the ids come from the user record; there is no role picker (M4b, `docs/m4.5-design.md`) |
-| User store | JSON file at `DEV_USERS_FILE` with scrypt hashes (`node:crypto`, N=16384, r=8, p=1), written only by the Next server and `npm run seed:local`. Gitignored, mode 600, never in git or images. On EC2 a Docker volume (M4.7) |
+| User store | JSON file at `DEV_USERS_FILE` with a fictional `display_name` (required) and scrypt hashes (`node:crypto`, N=16384, r=8, p=1), written only by the Next server and `npm run seed:local`. Gitignored, mode 600, never in git or images. On EC2 a Docker volume (M4.7) |
 | Therapist | `sub` = `therapist_id` from the user record; group `therapist` |
 | Patient | `sub` = `dev-<patient_id>`; group `patient`; `custom:patient_id`, `custom:therapist_id`, all from the user record |
 | Lifetime | `exp` = `iat` + `DEV_TOKEN_TTL_MINUTES` (default 60). No refresh |
 | Patient logins | Every patient is a login. Adding a patient creates the record (R `POST /patients`) and a login with a generated username (`p-` plus 6 characters) and a temporary password, shown to the therapist once. The patient list shows usernames, never passwords. A forced password change comes in M8 |
 | Failures | A wrong password and an unknown user get the same message; an unknown user is still checked against a dummy hash; each failure waits `LOGIN_FAILURE_DELAY_MS` (400). `LOGIN_MAX_FAILURES` (5) failures lock that username, existing or not, for `LOGIN_LOCK_MINUTES` (15). In memory; a restart clears it |
-| Session | Cookie holding the token: `HttpOnly`, `SameSite=Lax`, `Path=/`, max age = token lifetime, `Secure` from `COOKIE_SECURE`. Logout clears it; a 401 from a service returns the user to `/login` |
+| Session | Cookie holding the token: `HttpOnly`, `SameSite=Lax`, `Path=/`, max age = token lifetime, `Secure` from `COOKIE_SECURE`. Besides the contract claims it carries `name` (display name), `custom:previous_login_at` (omitted on a first login) and, for a patient, `custom:therapist_name`, set at login on the Next server; never a hash, a password or a secret. A token with no `name` is no session. After login the therapist goes to `/therapist` and the patient to `/patient`. Logout clears it; a 401 from a service returns the user to `/login` |
 | Permissions | Enforced by the services (NFR1). The UI reads the role from the token only to choose screens |
 | Production guard | At server startup (not at build, not at first request) the frontend refuses to start if `APP_ENV` or `AUTH_MODE` is missing; if `APP_ENV=production` with `AUTH_MODE=dev`; if `APP_ENV=production` with `DEV_JWT_SECRET` or `DEV_USERS_FILE` set; if `AUTH_MODE=dev` with a secret shorter than 32 characters or without `DEV_USERS_FILE`. `AUTH_MODE=cognito` is refused too until M8 builds it |
 | Named tests | One for each refusal above |

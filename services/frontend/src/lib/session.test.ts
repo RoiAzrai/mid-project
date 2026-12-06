@@ -17,7 +17,10 @@ vi.mock("next/navigation", () => ({
 
 const { requireSession, withSession } = await import("./session");
 
-const PATIENT = signToken({ role: "patient", therapistId: "therapist-demo", patientId: "p-1" }, TEST_TOKEN_SETTINGS);
+const PATIENT = signToken(
+  { role: "patient", therapistId: "therapist-demo", patientId: "p-1", displayName: "נועה דמו", previousLoginAt: null },
+  TEST_TOKEN_SETTINGS,
+);
 
 beforeEach(() => {
   cookie = undefined;
@@ -29,7 +32,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("requireSession", () => {
   it("returns the session of the right role", async () => {
     cookie = PATIENT;
-    await expect(requireSession("patient")).resolves.toMatchObject({ role: "patient", patientId: "p-1" });
+    await expect(requireSession("patient")).resolves.toMatchObject({ role: "patient", patientId: "p-1", displayName: "נועה דמו" });
   });
 
   it("sends a user with no session or the other role to /login", async () => {

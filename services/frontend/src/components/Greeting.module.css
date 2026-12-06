@@ -1,0 +1,23 @@
+.greeting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin-block-end: var(--s6);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-name);
+  font-size: var(--text-2xl);
+}
+
+.clock {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.lastLogin {
+  margin: 0;
+  color: var(--stone);
+}

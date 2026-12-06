@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -16,6 +16,7 @@ const MINUTE = 60_000;
 
 let dir: string;
 let file: string;
+let lastLoginFile: string;
 let clock: number;
 let sleep: Mock<(ms: number) => Promise<void>>;
 let verify: Mock<typeof verifyPassword>;
@@ -24,10 +25,12 @@ let consoleCalls: unknown[][];
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "tb-login-"));
   file = join(dir, "users.json");
+  lastLoginFile = join(dir, ".dev-last-login.json");
   await addUser(file, {
     username: "therapist-demo",
     role: "therapist",
     therapist_id: "therapist-demo",
+    display_name: "ד״ר דנה דמו",
     password: await hashPassword(THERAPIST_PASSWORD),
     created_at: "2026-12-04T10:00:00Z",
   });
@@ -36,6 +39,7 @@ beforeAll(async () => {
     role: "patient",
     therapist_id: "therapist-demo",
     patient_id: "patient-1",
+    display_name: "נועה דמו",
     password: await hashPassword(PATIENT_PASSWORD),
     created_at: "2026-12-04T10:00:00Z",
   });
@@ -45,7 +49,8 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await rm(lastLoginFile, { recursive: true, force: true });
   clock = Date.UTC(2026, 11, 4, 10, 0, 0);
   sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
   verify = vi.fn<typeof verifyPassword>(verifyPassword);
@@ -76,14 +81,21 @@ describe("authenticate: one login for every user", () => {
   it("detects a therapist from the user record", async () => {
     await expect(authenticator()("therapist-demo", THERAPIST_PASSWORD)).resolves.toEqual({
       ok: true,
-      identity: { role: "therapist", therapistId: "therapist-demo" },
+      identity: { role: "therapist", therapistId: "therapist-demo", displayName: "ד״ר דנה דמו", previousLoginAt: null },
     });
   });
 
   it("detects a patient and takes both ids from the user record", async () => {
     await expect(authenticator()("p-k7m2qx", PATIENT_PASSWORD)).resolves.toEqual({
       ok: true,
-      identity: { role: "patient", therapistId: "therapist-demo", patientId: "patient-1" },
+      identity: {
+        role: "patient",
+        therapistId: "therapist-demo",
+        patientId: "patient-1",
+        displayName: "נועה דמו",
+        previousLoginAt: null,
+        therapistName: "ד״ר דנה דמו",
+      },
     });
   });
 
@@ -91,6 +103,95 @@ describe("authenticate: one login for every user", () => {
     const auth = authenticator();
     await expect(auth("  P-K7M2QX ", PATIENT_PASSWORD)).resolves.toMatchObject({ ok: true });
     await expect(auth("p-k7m2qx", ` ${PATIENT_PASSWORD}`)).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe("authenticate: name and last login (S1)", () => {
+  it("never shows an id as a name: the session name is the user record's display_name", async () => {
+    const result = await authenticator()("p-k7m2qx", PATIENT_PASSWORD);
+    expect(result).toMatchObject({ ok: true, identity: { displayName: "נועה דמו" } });
+  });
+
+  it("gives null on a first login and the first login's time on the second", async () => {
+    const auth = authenticator();
+    const first = await auth("therapist-demo", THERAPIST_PASSWORD);
+    expect(first).toMatchObject({ ok: true, identity: { previousLoginAt: null } });
+    clock += 5 * MINUTE;
+    const second = await auth("therapist-demo", THERAPIST_PASSWORD);
+    expect(second).toMatchObject({ ok: true, identity: { previousLoginAt: "2026-12-04T10:00:00Z" } });
+    clock += 5 * MINUTE;
+    const third = await auth("therapist-demo", THERAPIST_PASSWORD);
+    expect(third).toMatchObject({ ok: true, identity: { previousLoginAt: "2026-12-04T10:05:00Z" } });
+  });
+
+  it("keeps each user's last login apart", async () => {
+    const auth = authenticator();
+    await auth("therapist-demo", THERAPIST_PASSWORD);
+    expect(await auth("p-k7m2qx", PATIENT_PASSWORD)).toMatchObject({ ok: true, identity: { previousLoginAt: null } });
+  });
+
+  it("does not record a failed login", async () => {
+    const auth = authenticator();
+    await auth("therapist-demo", "wrong");
+    expect(await auth("therapist-demo", THERAPIST_PASSWORD)).toMatchObject({ identity: { previousLoginAt: null } });
+  });
+
+  // Named: a broken last-login file never blocks a login.
+  it("logs in when the last-login file is corrupt, unwritable or missing", async () => {
+    await writeFile(lastLoginFile, "{not json");
+    expect(await authenticator()("therapist-demo", THERAPIST_PASSWORD)).toMatchObject({
+      ok: true,
+      identity: { previousLoginAt: null },
+    });
+    await rm(lastLoginFile, { force: true });
+    await mkdir(lastLoginFile); // a folder: reading and replacing it both fail
+    expect(await authenticator()("therapist-demo", THERAPIST_PASSWORD)).toMatchObject({ ok: true });
+    await rm(lastLoginFile, { recursive: true });
+    const nowhere = createAuthenticator({
+      usersFile: file,
+      lastLoginFile: join(dir, "no-such-folder", "last.json"),
+      maxFailures: 5,
+      lockMs: MINUTE,
+      failureDelayMs: 0,
+      now: () => clock,
+      sleep,
+    });
+    expect(await nowhere("therapist-demo", THERAPIST_PASSWORD)).toMatchObject({ ok: true });
+  });
+
+  it("logs a patient in even when no therapist user is found, with no therapist name", async () => {
+    const orphan = join(dir, "orphan.json");
+    await addUser(orphan, {
+      username: "p-orphan",
+      role: "patient",
+      therapist_id: "nobody",
+      patient_id: "patient-9",
+      display_name: "שירה דמו",
+      password: await hashPassword("pppp-pppp-pppp"),
+      created_at: "2026-12-04T10:00:00Z",
+    });
+    const result = await authenticator(orphan)("p-orphan", "pppp-pppp-pppp");
+    expect(result).toMatchObject({ ok: true, identity: { displayName: "שירה דמו" } });
+    expect(result.ok && "therapistName" in result.identity).toBe(false);
+  });
+
+  it("is unavailable, with the way to repair it, when a user has no display_name", async () => {
+    const old = join(dir, "old.json");
+    await writeFile(
+      old,
+      JSON.stringify({ users: [{ username: "x", role: "therapist", therapist_id: "t", password: "p", created_at: "c" }] }),
+    );
+    expect(await authenticator(old)("x", "anything")).toEqual({ ok: false, reason: "unavailable" });
+    expect(consoleCalls.flat().join(" ")).toContain("seed:local -- --reset");
+  });
+
+  it("never logs a name or a time", async () => {
+    const auth = authenticator();
+    await auth("therapist-demo", THERAPIST_PASSWORD);
+    await auth("therapist-demo", THERAPIST_PASSWORD);
+    const logged = consoleCalls.flat().join(" ");
+    expect(logged).not.toContain("דמו");
+    expect(logged).not.toContain("2026-12-04");
   });
 });
 

@@ -70,3 +70,18 @@ function utcText(ms: number): string {
 export function weekAhead(now: Date): { from: string; to: string } {
   return { from: utcText(now.getTime()), to: utcText(now.getTime() + 7 * 24 * 60 * MINUTE_MS) };
 }
+
+/** For the greeting: "יום ו׳, 6 בדצמבר 2026" (the date only). */
+export function formatLongDate(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("he-IL", { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(date);
+}
+
+/** "09:41", 24 hours. */
+export function formatClock(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+}
+
+/** Milliseconds until the next whole minute, so a clock changes when the minute does. */
+export function msUntilNextMinute(nowMs: number): number {
+  return MINUTE_MS - (nowMs % MINUTE_MS);
+}

@@ -19,6 +19,8 @@ const schema = z
     APP_TIME_ZONE: z.string().min(1).default("Asia/Jerusalem"),
     // The dev login's users (scrypt hashes). M8 replaces it with Cognito.
     DEV_USERS_FILE: z.string().min(1).optional(),
+    // Last login times (see lib/last-login.ts). Default: next to DEV_USERS_FILE.
+    DEV_LAST_LOGIN_FILE: z.string().min(1).optional(),
     LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
     LOGIN_LOCK_MINUTES: z.coerce.number().positive().default(15),
     LOGIN_FAILURE_DELAY_MS: z.coerce.number().int().nonnegative().default(400),

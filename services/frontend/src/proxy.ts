@@ -14,6 +14,10 @@ function areaOf(path: string): Role | null {
 }
 
 export function proxy(request: NextRequest): NextResponse {
+  if (request.nextUrl.pathname === "/") {
+    const visitor = verifyToken(request.cookies.get(SESSION_COOKIE)?.value, settingsFrom(getConfig()));
+    return NextResponse.redirect(new URL(visitor ? HOME[visitor.role] : "/login", request.url));
+  }
   const area = areaOf(request.nextUrl.pathname);
   if (!area) return NextResponse.next();
 
@@ -24,5 +28,5 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: ["/therapist/:path*", "/patient/:path*"],
+  matcher: ["/", "/therapist/:path*", "/patient/:path*"],
 };

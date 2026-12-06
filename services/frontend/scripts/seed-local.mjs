@@ -3,16 +3,19 @@
 //   npm run seed:local                      therapist-demo, its patients, and a login for each
 //   npm run seed:local -- <therapist id>    another therapist
 //   npm run seed:local -- --reset           new passwords for the therapist and all its patients
-// Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only).
+// Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only, plus the
+// fictional display name shown on screen). A users file from before display names needs --reset once.
 // The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
 // It refuses to run unless the settings are dev and both service URLs point at this machine.
 import { readFile, writeFile, chmod } from "node:fs/promises";
 
-import { addUser, readUsers, setPassword } from "../src/lib/dev-users.ts";
+import { isOrphan, readUsers, removeUsers, RESET_HINT, upsertUser } from "../src/lib/dev-users.ts";
 import { hashPassword, newPassword, newUsername } from "../src/lib/passwords.ts";
 import { zonedToIso } from "../src/lib/time.ts";
 import { signToken } from "../src/lib/tokens.ts";
 
+// An invented name for the therapist's login (the patients' logins use their own record's name).
+const THERAPIST_NAME = "ד״ר דנה דמו";
 const CREDENTIALS_FILE = ".demo-credentials.txt";
 const env = process.env;
 const args = process.argv.slice(2);
@@ -125,21 +128,33 @@ if (patients.length === 0) {
 
 const issued = []; // { username, password, who } issued in this run
 const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-const users = await readUsers(usersFile);
+// --reset also clears what it could never rewrite: users with no name, and logins of patients that no longer exist.
+if (reset) {
+  const patientIds = new Set(patients.map((patient) => patient.patient_id));
+  const removed = await removeUsers(usersFile, (user) => isOrphan(user, therapistId, patientIds));
+  if (removed > 0) console.log(`seed:local: removed ${removed} orphan login(s) (no name, or a patient that no longer exists).`);
+}
+// An older file has users with no display_name: only --reset may repair it, and the check stops anything else.
+const users = await readUsers(usersFile, { allowMissingNames: true });
+if (!reset && users.some((user) => !user.display_name)) {
+  stop(`the users file has a user with no display_name: ${RESET_HINT}`);
+}
 const byUsername = new Map(users.map((user) => [user.username, user]));
 
 async function issue(user, who) {
   const password = newPassword();
   const hash = await hashPassword(password);
-  if (byUsername.has(user.username)) await setPassword(usersFile, user.username, hash);
-  else await addUser(usersFile, { ...user, password: hash, created_at: now });
+  await upsertUser(usersFile, { ...user, password: hash, created_at: byUsername.get(user.username)?.created_at ?? now });
   byUsername.set(user.username, user);
   issued.push({ username: user.username, password, who });
 }
 
 const therapistUser = byUsername.get(therapistId.toLowerCase());
 if (!therapistUser || reset) {
-  await issue({ username: therapistId.toLowerCase(), role: "therapist", therapist_id: therapistId }, "מטפל/ת");
+  await issue(
+    { username: therapistId.toLowerCase(), role: "therapist", therapist_id: therapistId, display_name: THERAPIST_NAME },
+    "מטפל/ת",
+  );
 }
 
 for (const patient of patients) {
@@ -148,7 +163,7 @@ for (const patient of patients) {
   let username = login?.username ?? newUsername();
   while (!login && byUsername.has(username)) username = newUsername();
   await issue(
-    { username, role: "patient", therapist_id: therapistId, patient_id: patient.patient_id },
+    { username, role: "patient", therapist_id: therapistId, patient_id: patient.patient_id, display_name: patient.display_name },
     patient.display_name,
   );
 }

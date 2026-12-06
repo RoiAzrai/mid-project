@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +39,7 @@ beforeAll(async () => {
     username: "therapist-demo",
     role: "therapist",
     therapist_id: "therapist-demo",
+    display_name: "ד״ר דנה דמו",
     password: await hashPassword("tttt-tttt-tttt"),
     created_at: "2026-12-04T10:00:00Z",
   });
@@ -47,6 +48,7 @@ beforeAll(async () => {
     role: "patient",
     therapist_id: "therapist-demo",
     patient_id: "patient-1",
+    display_name: "נועה דמו",
     password: await hashPassword("pppp-pppp-pppp"),
     created_at: "2026-12-04T10:00:00Z",
   });
@@ -56,10 +58,11 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   jar.clear();
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   vi.stubEnv("DEV_USERS_FILE", usersFile);
+  await rm(join(dir, ".dev-last-login.json"), { force: true });
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -81,8 +84,8 @@ async function redirectOf(action: Promise<unknown>): Promise<string> {
 }
 
 describe("login (one form for every user)", () => {
-  it("opens the therapist's schedule, with the contract cookie flags", async () => {
-    expect(await redirectOf(login({}, form("therapist-demo", "tttt-tttt-tttt")))).toBe("/therapist/schedule");
+  it("opens the therapist's home, with the contract cookie flags", async () => {
+    expect(await redirectOf(login({}, form("therapist-demo", "tttt-tttt-tttt")))).toBe("/therapist");
     const cookie = jar.get("tb_session")!;
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/", maxAge: 3600, secure: false });
     expect(verifyToken(cookie.value, TEST_TOKEN_SETTINGS)).toMatchObject({
@@ -91,8 +94,8 @@ describe("login (one form for every user)", () => {
     });
   });
 
-  it("opens the patient's booking, with both ids from the user record", async () => {
-    expect(await redirectOf(login({}, form("p-k7m2qx", "pppp-pppp-pppp")))).toBe("/patient/booking");
+  it("opens the patient's home, with both ids from the user record", async () => {
+    expect(await redirectOf(login({}, form("p-k7m2qx", "pppp-pppp-pppp")))).toBe("/patient");
     expect(verifyToken(jar.get("tb_session")!.value, TEST_TOKEN_SETTINGS)).toMatchObject({
       role: "patient",
       therapistId: "therapist-demo",
@@ -129,6 +132,44 @@ describe("login (one form for every user)", () => {
       error: "login-unavailable",
       username: "therapist-demo",
     });
+  });
+});
+
+describe("the session cookie carries the profile (S1)", () => {
+  const payload = () => JSON.parse(Buffer.from(jar.get("tb_session")!.value.split(".")[1], "base64url").toString());
+
+  it("holds role, id, display name and, for a patient, the therapist's name", async () => {
+    await redirectOf(login({}, form("p-k7m2qx", "pppp-pppp-pppp")));
+    expect(verifyToken(jar.get("tb_session")!.value, TEST_TOKEN_SETTINGS)).toMatchObject({
+      role: "patient",
+      patientId: "patient-1",
+      displayName: "נועה דמו",
+      therapistName: "ד״ר דנה דמו",
+      previousLoginAt: null,
+    });
+  });
+
+  it("holds the previous login time on the second login", async () => {
+    await redirectOf(login({}, form("therapist-demo", "tttt-tttt-tttt")));
+    expect(verifyToken(jar.get("tb_session")!.value, TEST_TOKEN_SETTINGS)?.previousLoginAt).toBeNull();
+    await redirectOf(login({}, form("therapist-demo", "tttt-tttt-tttt")));
+    expect(verifyToken(jar.get("tb_session")!.value, TEST_TOKEN_SETTINGS)?.previousLoginAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  // Named: no password hash, no password and no secret ever reach the cookie.
+  it("never holds a password hash, a password or the secret", async () => {
+    await redirectOf(login({}, form("p-k7m2qx", "pppp-pppp-pppp")));
+    const { value } = jar.get("tb_session")!;
+    const stored = await readFile(usersFile, "utf8");
+    const hash = (JSON.parse(stored).users as Array<{ password: string }>)[1].password;
+    const everything = `${value} ${Buffer.from(value.split(".")[1], "base64url").toString()}`;
+    expect(everything).not.toContain(hash);
+    expect(everything).not.toContain("scrypt$");
+    expect(everything).not.toContain("pppp-pppp-pppp");
+    expect(everything).not.toContain(TEST_ENV.DEV_JWT_SECRET);
+    expect(Object.keys(payload()).sort()).toEqual(
+      ["aud", "cognito:groups", "custom:patient_id", "custom:therapist_id", "custom:therapist_name", "exp", "iat", "iss", "name", "sub", "token_use"].sort(),
+    );
   });
 });
 

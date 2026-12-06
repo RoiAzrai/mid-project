@@ -1,6 +1,6 @@
-// Placeholder: this screen is built in M4.5 step 3.
+// Placeholder: the weekly booking grid is built in a later step of the screens plan.
 import { Placeholder } from "../../../components/Placeholder";
 
 export default function Page() {
-  return <Placeholder title="התורים שלי" />;
+  return <Placeholder title="קביעת תור" builtBy="שלב קביעת התור" />;
 }

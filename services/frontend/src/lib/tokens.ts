@@ -8,7 +8,9 @@ export type Role = "therapist" | "patient";
 export type TherapistIdentity = { role: "therapist"; therapistId: string };
 export type PatientIdentity = { role: "patient"; therapistId: string; patientId: string };
 export type Identity = TherapistIdentity | PatientIdentity;
-export type Session = Identity & { token: string; expiresAt: number };
+/** Shown on screen. Carried in the signed cookie; never a hash, a password or a secret. */
+export type Profile = { displayName: string; previousLoginAt: string | null; therapistName?: string };
+export type Session = Identity & Profile & { token: string; expiresAt: number };
 
 export type TokenSettings = { issuer: string; audience: string; secret: string; ttlMinutes: number };
 
@@ -35,7 +37,8 @@ function signature(body: string, secret: string): Buffer {
   return createHmac("sha256", secret).update(body).digest();
 }
 
-export function signToken(identity: Identity, settings: TokenSettings, nowMs = Date.now()): string {
+/** The profile is optional: a token that only goes to a service (the seed, a patient list) needs none. */
+export function signToken(identity: Identity & Partial<Profile>, settings: TokenSettings, nowMs = Date.now()): string {
   const iat = Math.floor(nowMs / 1000);
   const claims: Record<string, unknown> = {
     iss: settings.issuer,
@@ -46,6 +49,9 @@ export function signToken(identity: Identity, settings: TokenSettings, nowMs = D
     token_use: "id",
     "cognito:groups": [identity.role],
   };
+  if (identity.displayName !== undefined) claims.name = identity.displayName;
+  if (identity.previousLoginAt) claims["custom:previous_login_at"] = identity.previousLoginAt;
+  if (identity.therapistName !== undefined) claims["custom:therapist_name"] = identity.therapistName;
   if (identity.role === "patient") {
     claims["custom:patient_id"] = identity.patientId;
     claims["custom:therapist_id"] = identity.therapistId;
@@ -95,11 +101,23 @@ export function verifyToken(token: string | undefined, settings: TokenSettings, 
   const roles = ROLES.filter((role) => groups.includes(role));
   if (roles.length !== 1) return null;
 
+  // A cookie with no name (from before names existed) is refused: a screen never shows an id as a name.
+  const displayName = text(claims.name);
+  if (!displayName) return null;
+  const previous = text(claims["custom:previous_login_at"]);
+  const profile = {
+    displayName,
+    previousLoginAt: previous && !Number.isNaN(Date.parse(previous)) ? previous : null,
+  };
+  const common = { ...profile, token: token!, expiresAt: exp };
+
   if (roles[0] === "therapist") {
     const therapistId = text(claims.sub);
-    return therapistId ? { role: "therapist", therapistId, token: token!, expiresAt: exp } : null;
+    return therapistId ? { role: "therapist", therapistId, ...common } : null;
   }
   const patientId = text(claims["custom:patient_id"]);
   const therapistId = text(claims["custom:therapist_id"]);
-  return patientId && therapistId ? { role: "patient", therapistId, patientId, token: token!, expiresAt: exp } : null;
+  if (!patientId || !therapistId) return null;
+  const therapistName = text(claims["custom:therapist_name"]);
+  return { role: "patient", therapistId, patientId, ...(therapistName ? { therapistName } : {}), ...common };
 }

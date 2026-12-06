@@ -14,12 +14,34 @@
   border-block-end: 1px solid var(--ochre);
 }
 
+.frame {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr); /* RTL: the first column is on the right */
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  padding-block: var(--s5);
+  padding-inline: var(--s4);
+  background: var(--surface);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
 .bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2) var(--s6);
-  padding-block: var(--s3);
+  justify-content: space-between;
+  gap: var(--s4);
+  padding-block: var(--s2);
   padding-inline: var(--s5);
   background: var(--surface);
   border-block-end: 1px solid var(--rule);
@@ -33,32 +55,42 @@
 
 .links {
   display: flex;
-  gap: var(--s5);
+  flex-direction: column;
+  gap: var(--s1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .link {
+  display: block;
   color: var(--ink);
   font-weight: 600;
   text-decoration: none;
-  padding-block: var(--s1);
-  border-block-end: 2px solid transparent;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--radius-control);
 }
 
 .link:hover {
   color: var(--harbor);
 }
 
+.link:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
 .link[aria-current="page"] {
   color: var(--harbor);
-  border-block-end-color: var(--harbor);
+  background: var(--paper);
+  border-inline-start-color: var(--harbor);
 }
 
 .user {
-  margin-inline-start: auto;
   color: var(--stone);
+  font-weight: 600;
 }
 
 .main {
@@ -78,9 +110,34 @@
   text-align: center;
 }
 
-@media (max-width: 40rem) {
-  .bar {
+/* Narrow screens: the sidebar becomes a top bar. */
+@media (max-width: 48rem) {
+  .frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--s2) var(--s4);
+    padding-block: var(--s3);
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--rule);
+  }
+
+  .links {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .link {
+    border-inline-start: 0;
+    border-block-end: 3px solid transparent;
+  }
+
+  .link[aria-current="page"] {
+    border-block-end-color: var(--harbor);
   }
 
   .main {

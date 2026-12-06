@@ -1,12 +1,12 @@
 import { EmptyState } from "./EmptyState";
 import { PageHeader } from "./PageHeader";
 
-/** A screen that is not built yet (M4.5 steps 2b, 2c and 3). */
-export function Placeholder({ title }: { title: string }) {
+/** A screen that is not built yet. `builtBy` names the step that builds it. */
+export function Placeholder({ title, builtBy }: { title: string; builtBy: string }) {
   return (
     <>
       <PageHeader title={title} />
-      <EmptyState>המסך הזה ייבנה בשלב הבא.</EmptyState>
+      <EmptyState>{`המסך הזה ייבנה ב${builtBy}.`}</EmptyState>
     </>
   );
 }

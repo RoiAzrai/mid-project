@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDateTime, weekAhead, zonedToIso } from "./time";
+import { formatClock, formatDateTime, formatLongDate, msUntilNextMinute, weekAhead, zonedToIso } from "./time";
 
 const TZ = "Asia/Jerusalem";
 
@@ -58,5 +58,26 @@ describe("weekAhead", () => {
       from: "2026-12-04T10:15:30Z",
       to: "2026-12-11T10:15:30Z",
     });
+  });
+});
+
+describe("greeting date and clock (S1)", () => {
+  const WINTER = new Date("2026-12-06T07:41:30Z"); // 09:41 in Israel, a Sunday
+
+  it("shows the date and the 24-hour time in APP_TIME_ZONE, not the machine's", () => {
+    expect(formatLongDate(WINTER, TZ)).toBe("יום ראשון, 6 בדצמבר 2026");
+    expect(formatClock(WINTER, TZ)).toBe("09:41");
+    expect(formatClock(new Date("2027-06-10T07:41:00Z"), TZ)).toBe("10:41");
+  });
+
+  it("moves to the next date at Israel's midnight, not UTC's", () => {
+    expect(formatLongDate(new Date("2026-12-06T21:59:00Z"), TZ)).toContain("6 בדצמבר");
+    expect(formatLongDate(new Date("2026-12-06T22:00:00Z"), TZ)).toContain("7 בדצמבר");
+  });
+
+  it("waits until the next whole minute", () => {
+    expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 30))).toBe(30_000);
+    expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 0))).toBe(60_000);
+    expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 59, 999))).toBe(1);
   });
 });

@@ -5,8 +5,14 @@ import { proxy } from "./proxy";
 import { signToken } from "./lib/tokens";
 import { TEST_ENV, TEST_TOKEN_SETTINGS } from "./test/env";
 
-const THERAPIST = signToken({ role: "therapist", therapistId: "therapist-demo" }, TEST_TOKEN_SETTINGS);
-const PATIENT = signToken({ role: "patient", therapistId: "therapist-demo", patientId: "p-1" }, TEST_TOKEN_SETTINGS);
+const THERAPIST = signToken(
+  { role: "therapist", therapistId: "therapist-demo", displayName: "ד״ר דנה דמו", previousLoginAt: null },
+  TEST_TOKEN_SETTINGS,
+);
+const PATIENT = signToken(
+  { role: "patient", therapistId: "therapist-demo", patientId: "p-1", displayName: "נועה דמו", previousLoginAt: null },
+  TEST_TOKEN_SETTINGS,
+);
 
 function visit(path: string, token?: string) {
   const headers = token ? { cookie: `tb_session=${token}` } : undefined;
@@ -40,11 +46,29 @@ describe("proxy: screens by role (permissions themselves are enforced by the ser
   });
 
   it("sends a patient away from therapist screens", () => {
-    expect(location(visit("/therapist/patients", PATIENT))).toBe("/patient/booking");
+    expect(location(visit("/therapist/patients", PATIENT))).toBe("/patient");
+    expect(location(visit("/therapist", PATIENT))).toBe("/patient");
   });
 
   it("sends a therapist away from patient screens", () => {
-    expect(location(visit("/patient/notes", THERAPIST))).toBe("/therapist/schedule");
+    expect(location(visit("/patient/notes", THERAPIST))).toBe("/therapist");
+    expect(location(visit("/patient", THERAPIST))).toBe("/therapist");
+  });
+
+  it("lets each role open its own home", () => {
+    expect(location(visit("/therapist", THERAPIST))).toBeNull();
+    expect(location(visit("/patient", PATIENT))).toBeNull();
+  });
+
+  // S1: "/" has no screen of its own.
+  it("sends / to /login with no session, and to the role's home with one", () => {
+    expect(location(visit("/"))).toBe("/login");
+    expect(location(visit("/", THERAPIST))).toBe("/therapist");
+    expect(location(visit("/", PATIENT))).toBe("/patient");
+  });
+
+  it("sends / with a tampered session to /login", () => {
+    expect(location(visit("/", `${PATIENT.slice(0, -3)}abc`))).toBe("/login");
   });
 
   it("sends a tampered session to /login", () => {
@@ -55,7 +79,7 @@ describe("proxy: screens by role (permissions themselves are enforced by the ser
   });
 
   it("sends a token signed with another secret to /login", () => {
-    const other = signToken({ role: "therapist", therapistId: "x" }, { ...TEST_TOKEN_SETTINGS, secret: "o".repeat(32) });
+    const other = signToken({ role: "therapist", therapistId: "x", displayName: "x", previousLoginAt: null }, { ...TEST_TOKEN_SETTINGS, secret: "o".repeat(32) });
     expect(location(visit("/therapist/schedule", other))).toBe("/login");
   });
 
