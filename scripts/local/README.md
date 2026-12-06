@@ -56,6 +56,7 @@ There is one login screen for everyone. Type a username and password from the se
 
 `npm run seed:local`:
 - creates, for `therapist-demo`, 3 synthetic patients, 2 notes (1 published) and 6 slots over the next 3 days, one booked by the first patient (only if the therapist has no patients yet);
+- with `--reset`, also creates published hourly slots for the next 14 days (Sunday to Thursday, 08:00 to 16:00; every 10th left unpublished) for the booking screen, and skips any slot that already exists;
 - creates a login for the therapist and for every patient without one, and **prints the usernames and passwords** in your terminal. They're also kept in `services/frontend/.demo-credentials.txt` (mode 600, gitignored). The users file `services/frontend/.dev-users.json` holds only scrypt hashes.
 
 Run it again and it only adds logins that are missing. `npm run seed:local -- --reset` gives the therapist and all its patients new passwords. `npm run seed:local -- <therapist id>` works for another therapist. It refuses to run unless the settings are dev and the service URLs are localhost.

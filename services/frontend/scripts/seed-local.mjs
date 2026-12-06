@@ -2,7 +2,8 @@
 // Usage, from services/frontend:
 //   npm run seed:local                      therapist-demo, its patients, and a login for each
 //   npm run seed:local -- <therapist id>    another therapist
-//   npm run seed:local -- --reset           new passwords for the therapist and all its patients
+//   npm run seed:local -- --reset           new passwords for the therapist and all its patients, and
+//                                           booking-screen slots: the next 14 days, Sunday to Thursday, 08:00 to 16:00
 // Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only, plus the
 // fictional display name shown on screen). A users file from before display names needs --reset once.
 // The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
@@ -123,6 +124,41 @@ if (patients.length === 0) {
   await createDemoData();
   patients = await records("/patients");
 }
+
+// --- booking-screen slots (--reset only) -----------------------------------------------------
+// Published hourly slots for the next 14 days, Sunday to Thursday, 08:00 to 16:00, through the appointments
+// API with the therapist token this script already signs. Every 10th one is left unpublished, so the grid
+// shows an unavailable cell. Safe to repeat: a 409 means the slot already exists. Times already past are skipped.
+// The same grid as src/lib/week.ts (not imported: Node cannot resolve that file's extensionless imports).
+const FIRST_HOUR = 8;
+const LAST_HOUR = 16;
+const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const isSundayToThursday = (date) => new Date(`${date}T12:00:00Z`).getUTCDay() <= 4;
+
+async function createBookingSlots() {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone });
+  let created = 0;
+  let unpublished = 0;
+  let index = 0;
+  for (let offset = 0; offset < 14; offset++) {
+    const date = addDays(today, offset);
+    if (!isSundayToThursday(date)) continue;
+    for (let hour = FIRST_HOUR; hour <= LAST_HOUR; hour++) {
+      const start = zonedToIso(date, `${String(hour).padStart(2, "0")}:00`, timeZone);
+      if (!start || Date.parse(start) <= Date.now()) continue;
+      const published = ++index % 10 !== 0;
+      try {
+        await appointments("/slots", "POST", { start_time: start, published });
+        created++;
+        if (!published) unpublished++;
+      } catch (error) {
+        if (error.status !== 409) throw error; // 409: a slot already exists at that time
+      }
+    }
+  }
+  console.log(`seed:local: ${created} new slots for the booking screen (${unpublished} unpublished), from ${String(FIRST_HOUR).padStart(2, "0")}:00.`);
+}
+if (reset) await createBookingSlots();
 
 // --- logins: the therapist, and every patient without one ----------------------------------
 

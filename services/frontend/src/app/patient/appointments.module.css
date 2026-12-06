@@ -1,0 +1,62 @@
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--rule);
+}
+
+.item {
+  display: grid;
+  gap: var(--s2);
+  padding-block: var(--s4);
+  border-block-end: 1px solid var(--rule);
+}
+
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s4);
+}
+
+.day {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.range {
+  font-size: var(--text-time);
+  font-weight: 600;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+}
+
+.cancel {
+  display: grid;
+  gap: var(--s2);
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.title {
+  margin-block: var(--s6) var(--s3);
+}
+
+.bookNew {
+  margin-block-start: var(--s5);
+}
+
+.bookLink {
+  text-decoration: none;
+}
