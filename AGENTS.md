@@ -1,72 +1,17 @@
 # AGENTS.md
 
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed. They favor caution over speed; for trivial tasks use judgment.
 
-**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+1. **Think before coding.** State assumptions. If something is unclear or has several readings, name it and ask; don't pick silently. Push back if a simpler approach exists.
+2. **Simplicity first.** The minimum code that solves the request: no extra features, no single-use abstractions, no handling of impossible cases.
+3. **Surgical changes.** Every changed line traces to the request. Don't refactor or restyle adjacent code. Remove only what your own change orphaned; mention other dead code instead of deleting it.
+4. **Goal-driven.** Turn the task into a check (a failing test, then green), state a short plan for multi-step work, and loop until the check passes.
 
-## 1. Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
----
-
-**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+Project rules are in `.claude/rules/repo.md`. Which skills to use at which step: `docs/agent-skills.md`.
 
 ## Project map (TheraBrief)
 
-TheraBrief gives a therapist a sourced pre-session brief (RAG) and lets patients book published slots through a safe scheduling agent. Synthetic data only. Each project is a separate folder under `services/`, with its own uv project, `.venv` and `.env`. Services never import each other's code. They talk over HTTP only.
+TheraBrief gives a therapist a sourced pre-session brief (RAG) and lets patients book published slots through a safe scheduling agent. Synthetic data only. Each project is a separate folder under `services/`, with its own uv project, `.venv` and `.env`.
 
 | Project | Local port | Role |
 | --- | --- | --- |
@@ -80,6 +25,5 @@ Run a service locally from its folder: `uv run uvicorn main:app --port <port>`.
 Run the whole app locally without AWS (moto, the two services, the frontend, demo logins): `scripts/local/README.md`.
 
 - Spec: `docs/spec.md`. Approved decisions that change it, and milestone status: `docs/build-plan.md`. Where they differ, the build plan wins.
-- Settings come from each service's `.env`, read with pydantic-settings in one `config.py`. Never hardcode URLs, timeouts, retries, secrets or keys.
 - API contracts, data keys and AI parameters are proposed at the start of the milestone that needs them and implemented only after approval.
 - One PR per milestone, tests first. CI runs on every pull request.

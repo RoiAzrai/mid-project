@@ -1,1 +1,22 @@
-{ "permissions": { "deny": ["Read(**/.env)", "Read(**/.env.local)"] } }
+{
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(deploy/deploy.env)",
+      "Read(**/*.pem)",
+      "Skill(anthropic-skills:docx)",
+      "Skill(anthropic-skills:pptx)",
+      "Skill(anthropic-skills:xlsx)",
+      "Skill(anthropic-skills:pdf)",
+      "Skill(anthropic-skills:google-workspace)",
+      "Skill(anthropic-skills:morning)",
+      "Skill(anthropic-skills:computer-use)",
+      "Skill(anthropic-skills:built-in-browser)",
+      "Skill(anthropic-skills:chrome-browser)",
+      "Skill(anthropic-skills:deep-research)",
+      "Skill(anthropic-skills:import-memory)",
+      "Skill(cv-review:cv-review)"
+    ]
+  }
+}
