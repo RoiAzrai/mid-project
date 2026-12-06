@@ -131,18 +131,21 @@ export PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEPLOY_ENV="$TMP/deploy.env" FAKE_
 export AWS_CONFIG_FILE="$TMP/none" AWS_SHARED_CREDENTIALS_FILE="$TMP/none" AWS_EC2_METADATA_DISABLED=true
 unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
 # The same results inside GitHub Actions and on a laptop: each test sets these itself.
-unset GITHUB_ACTIONS GITHUB_OUTPUT GITHUB_REF CD_ENABLED DEPLOY_ROLE_ARN DEPLOY_REGION INPUT_SHA
+unset GITHUB_ACTIONS GITHUB_OUTPUT GITHUB_REF CD_ENABLED DEPLOY_ROLE_ARN DEPLOY_REGION INPUT_SHA DRY_RUN
 # Values the tests look for in the output: they must never show up there.
 FAKE_SECRET="fake-dev-jwt-secret-$(printf 'q%.0s' {1..24})"
 export FAKE_SECRET FAKE_TOKEN="fake-deploy-check-token-zz"
 
 # deploy SCRIPT STATE DRY_RUN [ARGS...]: runs a script; output in $TMP/out, aws calls in $TMP/log.
+# DRY_RUN "unset" runs the script with no DRY_RUN in its environment, to test the default.
 deploy() {
   local script=$1 state=$2 dry=$3
   shift 3
+  local -a dry_env=("DRY_RUN=$dry")
+  [[ $dry == unset ]] && dry_env=()
   : >"$TMP/log"
   rm -f "$TMP/listed"
-  FAKE_LOG="$TMP/log" FAKE_STATE=$state FAKE_ACCOUNT=${FAKE_ACCOUNT:-$ACCT} DRY_RUN=$dry \
+  env -u DRY_RUN FAKE_LOG="$TMP/log" FAKE_STATE="$state" FAKE_ACCOUNT="${FAKE_ACCOUNT:-$ACCT}" "${dry_env[@]}" \
     bash "$DEPLOY/$script" "$@" >"$TMP/out" 2>&1
 }
 out_has() { grep -Fq -- "$1" "$TMP/out"; }
@@ -236,6 +239,10 @@ suffix=$(sed -n 's/^EXPECTED_USER_ARN_SUFFIX=//p' "$DEPLOY/deploy.ci.env")
 check "deploy.ci.env accepts only the GitHub role's CD session" \
   bash -c "[[ '$suffix' == :assumed-role/therabrief-github-deploy/* ]] && grep -q 'readonly GITHUB_ROLE_NAME=\"therabrief-github-deploy\"' '$DEPLOY/lib.sh'"
 check "cd.yaml role-session-name matches deploy.ci.env" grep -Eq "^ +role-session-name: ${suffix##*/}$" "$CD"
+# shellcheck disable=SC2016
+check "cd.yaml sets DRY_RUN=0" bash -c '
+  deploy=$(grep -n "^  deploy:" "$1" | cut -d: -f1)
+  [ -n "$deploy" ] && sed -n "$((deploy + 1)),\$p" "$1" | grep -Eq "^      DRY_RUN: \"0\"$"' _ "$CD"
 check "cd.yaml uses the deploy scripts" bash -c "grep -q 'deploy/push-images.sh' '$CD' && grep -q 'deploy/ssm-deploy.sh' '$CD'"
 # shellcheck disable=SC2016 # $0 and RLENGTH belong to awk, not to this script
 check "cd.yaml: no \${{ }} expression inside a run: script" awk '
@@ -258,6 +265,22 @@ check "another region is refused" bash -c "grep -q 'AWS_REGION must be us-east-1
 write_env
 DEPLOY_ENV="$TMP/missing.env" deploy 20-data.sh empty 1
 check "a missing deploy.env is refused" out_has "missing $TMP/missing.env"
+
+# --- 2b. Dry run by default: with DRY_RUN unset, every script prints its changes and makes none -----
+NO_DRY_SHA=$(printf 'b%.0s' {1..40})
+for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
+  "50-ec2.sh empty" "set-my-ip.sh existing 203.0.113.50" "ssm-deploy.sh existing $NO_DRY_SHA" \
+  "99-teardown.sh existing --yes $ACCT"; do
+  read -r script state args <<<"$spec"
+  # shellcheck disable=SC2086 # $args is a list of words on purpose
+  deploy "$script" "$state" unset $args
+  check "with no DRY_RUN set nothing is changed: $script" bash -c "out_has() { grep -Fq -- \"\$1\" '$TMP/out'; }
+    out_has 'DRY RUN' && out_has 'DRY_RUN=0' && ! grep -v -- ' --dry-run' '$TMP/log' | grep -Eq '$MUTATING'"
+done
+deploy ssm-deploy.sh existing unset "$NO_DRY_SHA"
+check "with no DRY_RUN set ssm-deploy sends nothing" out_has "dry run: nothing was sent"
+deploy 99-teardown.sh existing unset --yes "$ACCT"
+check "with no DRY_RUN set teardown --yes says how to delete for real" out_has "To delete everything: DRY_RUN=0"
 
 # --- 3. Fresh account, DRY_RUN=1: every create is printed, nothing is changed -------------------
 deploy 00-preflight.sh empty 1

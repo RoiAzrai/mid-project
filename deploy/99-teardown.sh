@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Last. Deletes every TheraBrief resource. With no argument it is a DRY RUN: it lists what it found
-# and the commands it would run, and changes nothing. It deletes only with: 99-teardown.sh --yes <account-id>
+# and the commands it would run, and changes nothing. It deletes only with both:
+# DRY_RUN=0 99-teardown.sh --yes <account-id>
 # Anything already gone is skipped, so it is safe to re-run. The budget alarm is left in place.
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -15,7 +16,7 @@ else
 fi
 check_identity
 if is_dry; then
-  info "DRY RUN: nothing is deleted. To delete everything: $0 --yes <account-id>"
+  info "DRY RUN: nothing is deleted. To delete everything: DRY_RUN=0 $0 --yes <account-id>"
 fi
 
 # 1. Instances, then wait until they are gone.

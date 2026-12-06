@@ -65,6 +65,8 @@ jobs:
       id-token: write
     env:
       DEPLOY_SHA: ${{ inputs.sha || github.sha }}
+      # The deploy scripts are dry runs unless DRY_RUN=0 (deploy/lib.sh). This job deploys for real.
+      DRY_RUN: "0"
     steps:
       - uses: actions/checkout@v7
         with:

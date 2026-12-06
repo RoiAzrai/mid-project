@@ -10,7 +10,7 @@ Every script:
 - stops unless `aws sts get-caller-identity` returns `EXPECTED_ACCOUNT_ID` **and** an ARN ending in `EXPECTED_USER_ARN_SUFFIX` (`:user/roi`), and the region is `us-east-1`. Root is always refused
 - is safe to re-run: it finds existing resources by name or tag and doesn't create them again
 - tags what it creates with `Project=therabrief` and `Name=<name>`
-- supports `DRY_RUN=1`: changes are printed, not made. EC2 changes are also sent with `--dry-run`, which checks your permission and creates nothing. Read-only lookups still run.
+- is a **dry run unless `DRY_RUN=0`**: with `DRY_RUN` unset (or `=1`) changes are printed, not made. EC2 changes are also sent with `--dry-run`, which checks your permission and creates nothing. Read-only lookups still run. Every real run below says `DRY_RUN=0`.
 
 ## Manual steps (before any script)
 
@@ -36,7 +36,7 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | any time | `deploy/set-my-ip.sh [IP]` | Port 80 open to this IP only. No IP: detects yours and asks | free |
 | any time | `deploy/push-images.sh` | Builds the 4 images (`linux/amd64`) at a clean `HEAD` and pushes them tagged with the full SHA | 💰 ECR storage |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
-| last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `--yes <account-id>` | stops the costs |
+| last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
 
 ## First deploy
 
@@ -51,13 +51,13 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
    DRY_RUN=1 deploy/50-ec2.sh
    ```
    In a dry run on an empty account, later steps can't see what earlier steps would have created. They use `*-DRYRUN` placeholder ids and only print those commands.
-3. **After instructor approval**, run them for real in the same order, without `DRY_RUN`. Wait about 15 seconds between `40-iam.sh` and `50-ec2.sh`, because a new instance profile takes a moment to reach EC2.
+3. **After instructor approval**, run them for real in the same order, each with `DRY_RUN=0` (for example `DRY_RUN=0 deploy/10-network.sh <your IP>`). Wait about 15 seconds between `40-iam.sh` and `50-ec2.sh`, because a new instance profile takes a moment to reach EC2.
 4. Wait until the instance is `Online` in SSM, then until first boot is done:
    ```bash
    aws ssm describe-instance-information --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text
    aws ssm start-session --target <instance-id>     # then: sudo cloud-init status --wait   (must say: done)
    ```
-5. From a clean tree: `deploy/push-images.sh`, then `deploy/ssm-deploy.sh $(git rev-parse HEAD)`.
+5. From a clean tree: `DRY_RUN=0 deploy/push-images.sh`, then `DRY_RUN=0 deploy/ssm-deploy.sh $(git rev-parse HEAD)`.
 6. From home, open `http://<EIP>/login`.
 
 `<instance-id>`:
@@ -86,7 +86,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 | # | MANUAL | When |
 |---|---|---|
-| G1 | `DRY_RUN=1 deploy/45-github-oidc.sh`, read it, then run it for real | After instructor approval, after `40-iam.sh` |
+| G1 | `DRY_RUN=1 deploy/45-github-oidc.sh`, read it, then run it for real: `DRY_RUN=0 deploy/45-github-oidc.sh` | After instructor approval, after `40-iam.sh` |
 | G2 | Repository → Settings → Secrets and variables → Actions → **secret** `AWS_DEPLOY_ROLE_ARN` = output of `aws iam get-role --role-name therabrief-github-deploy --query Role.Arn --output text` | After G1 |
 | G3 | **Variable** `AWS_REGION` = `us-east-1` | Any time |
 | G4 | **Branch protection on `main`:** require a pull request, require the check `ci / all checks passed`, block force-pushes and deletion, no bypass. The deploy role can run commands as root on the instance, so check this is really on | Before G5 |
@@ -113,15 +113,15 @@ aws ssm start-session --target <instance-id> \
 
 Then open `http://localhost:8080`. The bucket's CORS already allows this origin.
 
-**Fallback:** `deploy/set-my-ip.sh` from the laptop on site. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
+**Fallback:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
 
 ## Teardown
 
 **First set the GitHub variable `CD_ENABLED` to `false` (MANUAL G8).** Otherwise every push to `main` fails with "no running instance".
 
 ```bash
-deploy/99-teardown.sh                        # dry run: lists what it found and what it would delete
-deploy/99-teardown.sh --yes <account-id>     # deletes
+deploy/99-teardown.sh                                  # dry run: lists what it found and what it would delete
+DRY_RUN=0 deploy/99-teardown.sh --yes <account-id>     # deletes
 ```
 
 It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the ECR repositories with their images, the bucket after emptying every object version, the 3 tables, and the secret (`--force-delete-without-recovery`, so the name is free again at once). Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
