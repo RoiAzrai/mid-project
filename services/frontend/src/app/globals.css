@@ -31,8 +31,9 @@
   --danger: #a8261b;
   --danger-bg: #fdecea;
 
-  --font-ui: "Assistant", Arial, sans-serif;
-  --font-name: "Frank Ruhl Libre", "David", serif;
+  /* Calibri is Microsoft's font and is not hosted by the app: machines without it fall back to the former fonts. */
+  --font-ui: Calibri, "Assistant", Arial, sans-serif;
+  --font-name: Calibri, "Frank Ruhl Libre", "David", serif;
   --text-sm: 0.8125rem;
   --text-md: 1.0625rem;
   --text-lg: 1.25rem;
