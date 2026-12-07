@@ -35,6 +35,7 @@
 .navLink {
   display: inline-flex;
   align-items: center;
+  gap: var(--s2); /* a flex box drops the space after the arrow */
   min-block-size: 2.75rem;
   padding-inline: var(--s5);
   border: 1px solid var(--harbor);
