@@ -31,6 +31,11 @@ if [[ "$1 ${2:-}" == "ec2 run-instances" ]]; then
   prev=""
   for arg in "$@"; do [[ $prev == --user-data ]] && cp "${arg#file://}" "$FAKE_DIR/user-data.out"; prev=$arg; done
 fi
+# put-role-policy: keep the instance role's policy as 40-iam.sh rendered it.
+if [[ "$1 ${2:-}" == "iam put-role-policy" && " $* " == *" therabrief-ec2 "* ]]; then
+  prev=""
+  for arg in "$@"; do [[ $prev == --policy-document ]] && cp "${arg#file://}" "$FAKE_DIR/policy.out"; prev=$arg; done
+fi
 if [[ " $* " == *" --dry-run "* ]]; then
   echo "An error occurred (DryRunOperation) when calling the operation: Request would have succeeded, but DryRun flag is set." >&2
   exit 254
@@ -162,6 +167,9 @@ REPO_URL=https://github.com/example/repo.git
 DEPLOY_BRANCH=main
 MIN_FREE_DISK_GB=5
 BUILD_CACHE_KEEP_GB=3
+# Made-up model IDs: no real one is chosen in the repo.
+BEDROCK_CHAT_MODEL_ID=test.chat-model-v1:0
+BEDROCK_EMBEDDING_MODEL_ID=test.embed-model-v1:0
 EOF
 }
 write_env
@@ -379,6 +387,54 @@ for want in create-role put-role-policy "attach-role-policy" "AmazonSSMManagedIn
   create-instance-profile add-role-to-instance-profile; do
   check "40-iam prints $want" out_has "$want"
 done
+
+# Bedrock: the instance policy names exactly the models in deploy.env, never a pattern.
+# iam_env LINE...: the dummy settings with these lines in place of the same keys.
+iam_env() {
+  local line
+  cp "$TMP/deploy.env" "$TMP/iam.env"
+  for line in "$@"; do
+    sed -i "/^${line%%=*}=/d" "$TMP/iam.env"
+    printf '%s\n' "$line" >>"$TMP/iam.env"
+  done
+}
+iam_refuses() { # NAME LINE...
+  local name=$1
+  shift
+  iam_env "$@"
+  DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+  check "40-iam refuses $name (no AWS call)" bash -c "grep -q 'ERROR: BEDROCK_' '$TMP/out' && [ ! -s '$TMP/log' ]"
+}
+iam_refuses "an empty chat model ID" "BEDROCK_CHAT_MODEL_ID="
+iam_refuses "an empty embedding model ID" "BEDROCK_EMBEDDING_MODEL_ID="
+iam_refuses "a wildcard model ID" "BEDROCK_CHAT_MODEL_ID='test.*'"
+iam_refuses "an ARN as a model ID" "BEDROCK_CHAT_MODEL_ID=arn:aws:bedrock:us-east-1::foundation-model/x"
+iam_refuses "a global inference profile" "BEDROCK_CHAT_MODEL_ID=global.test.chat-model-v1:0"
+iam_refuses "an inference profile of another geography" "BEDROCK_CHAT_MODEL_ID=eu.test.chat-model-v1:0"
+iam_refuses "a us. profile without its destination regions" "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0"
+iam_refuses "a destination region that is a pattern" "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0" "BEDROCK_PROFILE_REGIONS='us-*'"
+
+# bedrock_resources EXPECTED...: the rendered policy's Bedrock resources are exactly these.
+bedrock_resources() {
+  python3 - "$TMP/policy.out" "$@" <<'PY'
+import json, sys
+statements = json.load(open(sys.argv[1]))["Statement"]
+got = [s["Resource"] for s in statements if s["Sid"] == "BedrockModels"][0]
+sys.exit(0 if sorted(got) == sorted(sys.argv[2:]) else 1)
+PY
+}
+FM=arn:aws:bedrock:us-east-1::foundation-model
+rm -f "$TMP/policy.out"
+deploy 40-iam.sh empty 0
+check "40-iam renders the two foundation model ARNs" bedrock_resources "$FM/test.chat-model-v1:0" "$FM/test.embed-model-v1:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'"
+rm -f "$TMP/policy.out"
+DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+check "40-iam renders a us. profile with the model in the source and destination regions" bedrock_resources \
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.test.chat-model-v1:0" "$FM/test.chat-model-v1:0" \
+  "arn:aws:bedrock:us-east-2::foundation-model/test.chat-model-v1:0" \
+  "arn:aws:bedrock:us-west-2::foundation-model/test.chat-model-v1:0" "$FM/test.embed-model-v1:0"
+check "40-iam leaves no placeholder in the policy" bash -c "! grep -Eq 'ACCT|BUCKET|BEDROCK_' '$TMP/policy.out'"
 
 deploy 45-github-oidc.sh empty 1
 check "45-github-oidc dry run: no change made" log_has_no_changes

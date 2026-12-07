@@ -29,6 +29,12 @@
       "Resource": ["arn:aws:s3:::BUCKET/pdf/*", "arn:aws:s3:::BUCKET/audio/*"]
     },
     {
+      "Sid": "TranscriptObjects",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::BUCKET/transcripts/*"
+    },
+    {
       "Sid": "FileBucketList",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
@@ -39,6 +45,18 @@
       "Effect": "Allow",
       "Action": "secretsmanager:GetSecretValue",
       "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"
+    },
+    {
+      "Sid": "BedrockModels",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": ["BEDROCK_RESOURCES"]
+    },
+    {
+      "Sid": "TranscribeOwnJobs",
+      "Effect": "Allow",
+      "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
+      "Resource": "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*"
     }
   ]
 }
