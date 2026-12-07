@@ -1,0 +1,49 @@
+.bounds {
+  margin-block: 0 var(--s4);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.card {
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.patients,
+.assistant {
+  margin-block-start: var(--s6);
+}
+
+.patients h2,
+.assistant h2 {
+  font-size: var(--text-lg);
+}
+
+.patients ul {
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.patients li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s4);
+  padding-block: var(--s2);
+  border-block-end: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}

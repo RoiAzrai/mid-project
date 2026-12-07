@@ -2,10 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Patient, Slot } from "./api/schemas";
 import {
+  boundsText,
   buildScheduleGrid,
+  dayBounds,
   type GridDay,
+  isWorkingDay,
   offGridAppointments,
   SCHEDULED_LABEL,
+  todayPatients,
   UNKNOWN_PATIENT,
   weekDates,
 } from "./grid";
@@ -227,5 +231,81 @@ describe("appointments outside the grid", () => {
       slot("2026-12-13T07:30:00Z"), // the week after
     ]);
     expect(list.map((item) => item.date)).toEqual(["2026-12-11", "2026-12-12"]);
+  });
+});
+
+describe("the day view", () => {
+  const day = (slots: Slot[], date = "2026-12-07") => todayPatients({ date, timeZone: ZONE, slots, patients: PATIENTS });
+  const bounds = (slots: Slot[], date?: string) => dayBounds(day(slots, date));
+
+  it("has no appointments and no bounds on an empty day", () => {
+    expect(day([])).toEqual([]);
+    expect(dayBounds([])).toBeNull();
+  });
+
+  it("starts and ends with the only appointment", () => {
+    const one = bounds([slot("2026-12-07T09:00:00Z")]);
+    expect(one).toEqual({ start: "11:00", end: "11:50" });
+    expect(boundsText(one!)).toBe("מתחיל ב-11:00, מסיים ב-11:50");
+  });
+
+  it("takes the first start and the last end, whatever order they come in", () => {
+    const slots = [slot("2026-12-07T13:00:00Z"), slot("2026-12-07T09:00:00Z"), slot("2026-12-07T11:00:00Z", { patient_id: "p2" })];
+    expect(boundsText(bounds(slots)!)).toBe("מתחיל ב-11:00, מסיים ב-15:50");
+    expect(day(slots).map((item) => item.startText)).toEqual(["11:00", "13:00", "15:00"]);
+    // dayBounds itself does not rely on the order of its input.
+    expect(dayBounds([...day(slots)].reverse())).toEqual({ start: "11:00", end: "15:50" });
+  });
+
+  it("reads the end from end_time, not from the start plus 50 minutes", () => {
+    expect(bounds([slot("2026-12-07T09:00:00Z", { end_time: "2026-12-07T10:30:00Z" })])!.end).toBe("12:30");
+    // A long first appointment can end after a later one.
+    const long = slot("2026-12-07T09:00:00Z", { end_time: "2026-12-07T12:00:00Z" });
+    expect(bounds([long, slot("2026-12-07T10:00:00Z")])!.end).toBe("14:00");
+  });
+
+  it("counts an appointment the grid cannot place", () => {
+    const slots = [slot("2026-12-07T05:30:00Z"), slot("2026-12-07T09:00:00Z"), slot("2026-12-07T16:00:00Z")];
+    expect(bounds(slots)).toEqual({ start: "07:30", end: "18:50" });
+  });
+
+  it("never counts a cancelled or a free slot", () => {
+    const slots = [
+      slot("2026-12-07T06:00:00Z", { status: "cancelled" }),
+      slot("2026-12-07T09:00:00Z"),
+      free("2026-12-07T13:00:00Z"),
+      free("2026-12-07T14:00:00Z", { published: false }),
+    ];
+    expect(day(slots)).toHaveLength(1);
+    expect(bounds(slots)).toEqual({ start: "11:00", end: "11:50" });
+  });
+
+  it("keeps only the day in Jerusalem, not the UTC date", () => {
+    const slots = [
+      slot("2026-12-06T22:30:00Z"), // 00:30 today
+      slot("2026-12-07T22:30:00Z"), // 00:30 tomorrow
+      slot("2026-12-06T09:00:00Z"), // yesterday
+    ];
+    expect(day(slots).map((item) => item.startText)).toEqual(["00:30"]);
+  });
+
+  it("converts to Jerusalem time on the days daylight saving changes", () => {
+    // 29 March 2026 is already UTC+3; 25 October 2026 is already UTC+2.
+    expect(bounds([slot("2026-03-29T06:00:00Z")], "2026-03-29")).toEqual({ start: "09:00", end: "09:50" });
+    expect(bounds([slot("2026-10-25T07:00:00Z")], "2026-10-25")).toEqual({ start: "09:00", end: "09:50" });
+  });
+
+  it("gives each appointment a name and a link id, with the fallback for an unknown patient", () => {
+    const list = day([slot("2026-12-07T09:00:00Z"), slot("2026-12-07T10:00:00Z", { patient_id: "gone" })]);
+    expect(list.map((item) => [item.name, item.patientId])).toEqual([
+      ["נועה דמו", "p1"],
+      [UNKNOWN_PATIENT, null],
+    ]);
+  });
+
+  it("works Sunday to Thursday, not Friday or Saturday", () => {
+    expect(["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"].every(isWorkingDay)).toBe(true);
+    expect(isWorkingDay("2026-12-11")).toBe(false);
+    expect(isWorkingDay("2026-12-12")).toBe(false);
   });
 });

@@ -117,3 +117,50 @@ export function buildScheduleGrid({ dates, timeZone, now, slots, patients }: Inp
     }),
   }));
 }
+
+export type DayAppointment = {
+  slotId: string;
+  startIso: string;
+  endIso: string;
+  startText: string;
+  endText: string;
+  patientId: string | null;
+  name: string;
+};
+
+export const isWorkingDay = (date: string): boolean => (ACTIVE_WEEKDAYS as readonly number[]).includes(weekdayOf(date));
+
+/** Every booked slot of the day in the zone, by time, also one the grid cannot place. */
+export function todayPatients({
+  date,
+  timeZone,
+  slots,
+  patients,
+}: { date: string } & Pick<Input, "timeZone" | "slots" | "patients">): DayAppointment[] {
+  const names = new Map(patients.map((patient) => [patient.patient_id, patient.display_name]));
+  return slots
+    .filter((slot) => slot.status === "booked" && zonedParts(slot.start_time, timeZone)?.date === date)
+    .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time))
+    .map((slot) => {
+      const id = slot.patient_id ?? "";
+      return {
+        slotId: slot.slot_id,
+        startIso: slot.start_time,
+        endIso: slot.end_time,
+        startText: clockIn(slot.start_time, timeZone),
+        endText: clockIn(slot.end_time, timeZone),
+        patientId: names.has(id) ? id : null,
+        name: names.get(id) ?? UNKNOWN_PATIENT,
+      };
+    });
+}
+
+/** The first start and the last end of the appointments, or null when there are none. */
+export function dayBounds(appointments: DayAppointment[]): { start: string; end: string } | null {
+  if (appointments.length === 0) return null;
+  const first = appointments.reduce((a, b) => (Date.parse(b.startIso) < Date.parse(a.startIso) ? b : a));
+  const last = appointments.reduce((a, b) => (Date.parse(b.endIso) > Date.parse(a.endIso) ? b : a));
+  return { start: first.startText, end: last.endText };
+}
+
+export const boundsText = ({ start, end }: { start: string; end: string }): string => `מתחיל ב-${start}, מסיים ב-${end}`;

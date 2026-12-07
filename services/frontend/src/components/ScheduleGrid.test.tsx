@@ -31,6 +31,11 @@ describe("ScheduleGrid", () => {
     expect(html).toContain('<section aria-label="פגישות השבוע"');
   });
 
+  it("uses the compact rows only for a single day", () => {
+    expect(render([day("2026-12-07")])).toMatch(/<section aria-label="[^"]*" class="[^"]*single/);
+    expect(render(weekDates("2026-12-06").map((date) => day(date)))).not.toContain("single");
+  });
+
   it("has a fixed hour axis from 08:00 to 17:00, left to right", () => {
     const html = render([day("2026-12-07")]);
     for (const hour of ["08", "12", "16", "17"]) expect(html).toMatch(new RegExp(`<bdi dir="ltr"[^>]*>${hour}:00</bdi>`));

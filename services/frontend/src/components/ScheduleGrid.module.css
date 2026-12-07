@@ -211,6 +211,20 @@ a.booked:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* One day has the whole width: shorter rows, and a cell's content on one line. */
+@media (min-width: 37.51rem) {
+  .single {
+    grid-template-rows: auto repeat(var(--hours), minmax(3.25rem, auto)) auto;
+  }
+
+  .single .box,
+  .single .content {
+    flex-direction: row;
+    flex-wrap: wrap;
+    column-gap: var(--s4);
+  }
+}
+
 /* Narrow: the days stack as sections; only the hours with something in them are listed, wrapped in rows. */
 @media (max-width: 37.5rem) {
   .grid,

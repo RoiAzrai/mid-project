@@ -76,7 +76,7 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
     <>
       <section
         aria-label={caption}
-        className={styles.grid}
+        className={`${styles.grid} ${days.length === 1 ? styles.single : ""}`}
         style={{ "--days": days.length, "--hours": GRID_HOURS.length } as CSSProperties}
       >
         <div className={styles.axis} aria-hidden="true">
