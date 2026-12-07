@@ -1,18 +1,19 @@
-// The therapist's weekly summary: this week and later ones, never earlier. Patient names are never logged.
+// The therapist's week as a grid: this week and later ones, never earlier. Patient names are never logged.
 import Link from "next/link";
 
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
+import { EmptyState } from "../../../components/EmptyState";
+import { OffGridNote, ScheduleGrid } from "../../../components/ScheduleGrid";
 import { listSlots } from "../../../lib/api/appointments";
 import { ApiError } from "../../../lib/api/client";
 import { listPatients } from "../../../lib/api/records";
 import { weekRangeText } from "../../../lib/booking-text";
 import { getConfig } from "../../../lib/config";
-import { buildSchedule, type ScheduleDay } from "../../../lib/schedule";
+import { buildScheduleGrid, offGridAppointments, weekDates } from "../../../lib/grid";
 import { withSession } from "../../../lib/session";
 import { addDays, parseWeekOffset, weekRange, weekStart } from "../../../lib/week";
 import styles from "./schedule.module.css";
-import { WeekSummary } from "./WeekSummary";
 
 export const dynamic = "force-dynamic";
 
@@ -21,16 +22,20 @@ const href = (offset: number) => (offset === 0 ? "/therapist/schedule" : `/thera
 export default async function Page({ searchParams }: { searchParams: Promise<{ week?: string | string[] }> }) {
   const offset = parseWeekOffset((await searchParams).week);
   const { APP_TIME_ZONE: timeZone } = getConfig();
-  const startDate = weekStart(new Date(), timeZone, offset);
+  const now = new Date();
+  const startDate = weekStart(now, timeZone, offset);
 
   // null means the week could not be loaded.
-  const days = await withSession("therapist", async (session): Promise<ScheduleDay[] | null> => {
+  const week = await withSession("therapist", async (session) => {
     try {
       const [slots, patients] = await Promise.all([
         listSlots(session.token, weekRange(startDate, timeZone)),
         listPatients(session.token),
       ]);
-      return buildSchedule({ startDate, timeZone, slots, patients });
+      return {
+        days: buildScheduleGrid({ dates: weekDates(startDate), timeZone, now, slots, patients }),
+        offGrid: offGridAppointments({ startDate, timeZone, slots, patients }),
+      };
     } catch (error) {
       if (error instanceof ApiError && error.kind !== "unauthorized") return null;
       throw error; // a 401 goes to /login
@@ -59,7 +64,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
           </Link>
         </nav>
       </header>
-      {days === null ? <Alert tone="danger">לא הצלחנו לטעון את סיכום השבוע. נסו שוב בעוד רגע.</Alert> : <WeekSummary days={days} />}
+      {week === null ? (
+        <Alert tone="danger">לא הצלחנו לטעון את סיכום השבוע. נסו שוב בעוד רגע.</Alert>
+      ) : (
+        <>
+          {week.offGrid.length === 0 && !week.days.some((day) => day.cells.some((cell) => cell.state === "booked")) && (
+            <div className={styles.noAppointments}>
+              <EmptyState>אין פגישות מתוכננות בשבוע זה</EmptyState>
+            </div>
+          )}
+          <ScheduleGrid days={week.days} caption={`לוח השבוע, ${weekRangeText(startDate, addDays(startDate, 6))}`} />
+          <OffGridNote appointments={week.offGrid} />
+        </>
+      )}
     </section>
   );
 }

@@ -1,0 +1,253 @@
+/* An hour axis and one column per day. In RTL the first column (the axis) is on the right, Sunday next. */
+.grid {
+  display: grid;
+  grid-template-columns: auto repeat(var(--days), minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--hours), minmax(5.75rem, auto)) auto;
+  column-gap: var(--s2);
+}
+
+/* The axis and every day share the grid's rows, so an hour lines up across the days. */
+.axis,
+.day {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  min-inline-size: 0;
+}
+
+.hour {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: var(--s1);
+}
+
+.dayHead {
+  display: grid;
+  justify-items: center;
+  padding-block-end: var(--s2);
+  border-block-end: 1px solid var(--rule);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+.date {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.cells {
+  display: grid;
+  grid-row: 2 / span var(--hours);
+  grid-template-rows: subgrid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cell,
+.emptyCell {
+  display: grid;
+  min-inline-size: 0;
+  padding-block: 2px;
+  border-block-end: 1px solid var(--rule);
+}
+
+.box,
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-inline-size: 0;
+  text-align: center;
+}
+
+.box {
+  padding: var(--s1);
+  border: 2px solid;
+  border-radius: var(--radius-control);
+  text-decoration: none;
+}
+
+.booked {
+  border-color: var(--olive);
+  background: var(--olive-bg);
+  color: var(--olive);
+}
+
+a.booked:hover {
+  border-color: var(--harbor);
+}
+
+a.booked:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.open {
+  border-color: var(--harbor);
+  background: var(--surface);
+  color: var(--harbor);
+}
+
+/* An ended appointment: grey and dashed, so it is not told by colour alone. */
+.booked.past {
+  border-style: dashed;
+  border-color: var(--stone);
+  background: var(--paper);
+  color: var(--stone);
+}
+
+.time {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A long name stays inside its cell: two lines, then an ellipsis. The accessible name has all of it. */
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-inline-size: 100%;
+  padding-inline: var(--s2);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.past .name {
+  color: var(--stone);
+}
+
+.openText {
+  font-size: var(--text-sm);
+}
+
+.nothing {
+  display: none;
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  margin-block-start: var(--s5);
+  padding-block-start: var(--s3);
+  border-block-start: 1px solid var(--rule);
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.legendTitle {
+  font-weight: 600;
+}
+
+.legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.swatch {
+  display: inline-block;
+  inline-size: 1.5rem;
+  block-size: 1rem;
+  border: 2px solid;
+  border-radius: var(--radius-control);
+}
+
+.blank {
+  border: 1px solid var(--rule);
+}
+
+.offGrid {
+  margin-block-start: var(--s5);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+}
+
+.offGridTitle {
+  font-size: var(--text-md);
+}
+
+.offGrid ul {
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offGrid li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s4);
+  padding-block: var(--s1);
+}
+
+.offGridName {
+  min-inline-size: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Narrow: the days stack as sections; only the hours with something in them are listed, wrapped in rows. */
+@media (max-width: 37.5rem) {
+  .grid,
+  .day {
+    display: block;
+  }
+
+  .cells {
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    grid-template-rows: none;
+    gap: var(--s2);
+    padding-block-start: var(--s2);
+  }
+
+  .axis,
+  .emptyCell {
+    display: none;
+  }
+
+  .day + .day {
+    margin-block-start: var(--s5);
+  }
+
+  .dayHead {
+    display: flex;
+    gap: var(--s3);
+    align-items: center;
+    text-align: start;
+  }
+
+  .cell {
+    padding-block: 0;
+    border-block-end: 0;
+  }
+
+  .nothing {
+    display: block;
+    padding-block-start: var(--s2);
+  }
+}

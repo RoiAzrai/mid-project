@@ -45,45 +45,8 @@
   background: var(--paper);
 }
 
-.day + .day {
-  margin-block-start: var(--s5);
-}
-
-.dayHead {
-  padding-block-end: var(--s2);
-  border-block-end: 1px solid var(--rule);
-  font-size: var(--text-md);
-}
-
-.list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s5);
-  padding-block: var(--s3);
-  border-block-end: 1px solid var(--rule);
-}
-
-.row:last-child {
-  border-block-end: 0;
-}
-
-.time {
-  font-size: var(--text-lg);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.name {
-  flex: 1;
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
+.noAppointments {
+  margin-block-end: var(--s5);
 }
 
 @media (max-width: 52rem) {

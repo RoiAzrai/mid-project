@@ -14,7 +14,6 @@ vi.mock("next/navigation", () => ({
 
 const pageModule = await import("./page");
 const Page = pageModule.default;
-const { WeekSummary } = await import("./WeekSummary");
 
 const ERROR_TEXT = "לא הצלחנו לטעון את סיכום השבוע. נסו שוב בעוד רגע.";
 const EMPTY_TEXT = "אין פגישות מתוכננות בשבוע זה";
@@ -54,7 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the weekly summary page", () => {
+describe("the weekly schedule page", () => {
   it("asks for this week's slots and the patients with the therapist's token", async () => {
     serve([slot]);
     await render();
@@ -67,24 +66,49 @@ describe("the weekly summary page", () => {
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
-  it("shows the day, the time left to right, the name and the scheduled badge", async () => {
+  it("shows the week grid, Sunday to Thursday, with the appointment and its link", async () => {
     serve([slot]);
     const html = await render();
     expect(html).toContain(">סיכום שבוע</h1>");
-    expect(html).toContain("יום שני");
+    expect(html).toContain("--days:5");
+    expect(html).toContain("יום ראשון");
+    expect(html).not.toContain("יום שישי");
     expect(html).toMatch(/<bdi dir="ltr"[^>]*>09:00–09:50<\/bdi>/);
     expect(html).toContain("נועה דמו");
-    expect(html).toContain("מתוכנן");
-    expect(html).not.toContain("התקיים");
+    expect(html).toContain('href="/therapist/patients/patient-1"');
+    expect(html).toContain("מקרא");
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(EMPTY_TEXT);
   });
 
-  it("says so when nothing is booked this week", async () => {
-    serve([]);
+  it("says so when nothing is booked this week, and still shows the open slots", async () => {
+    serve([{ ...slot, slot_id: "x", start_time: "2026-12-08T07:00:00Z", end_time: "2026-12-08T07:50:00Z", status: "free", patient_id: null }]);
     const html = await render();
     expect(html).toContain(EMPTY_TEXT);
-    expect(html).not.toContain("<li");
+    expect(html).toContain('data-state="open"');
+    expect(html).not.toContain('data-state="booked"');
+  });
+
+  it("mutes this week's ended appointment and hides its past free slot", async () => {
+    vi.setSystemTime(new Date("2026-12-07T09:00:00Z"));
+    serve([slot, { ...slot, slot_id: "y", start_time: "2026-12-06T07:00:00Z", end_time: "2026-12-06T07:50:00Z", status: "free", patient_id: null }]);
+    const html = await render();
+    expect(html).toContain("מתוכנן, עבר, נועה דמו");
+    expect(html).not.toContain('data-state="open"');
+  });
+
+  it("notes an appointment the grid cannot place, and does not call that week empty", async () => {
+    serve([{ ...slot, start_time: "2026-12-07T07:30:00Z", end_time: "2026-12-07T08:20:00Z" }]);
+    const html = await render();
+    expect(html).toContain("פגישות מחוץ לשעות הטבלה");
+    expect(html).toContain("09:30–10:20");
+    expect(html).not.toContain(EMPTY_TEXT);
+    expect(html).not.toContain('data-state="booked"');
+  });
+
+  it("has no off-grid note when every appointment is in the grid", async () => {
+    serve([slot]);
+    expect(await render()).not.toContain("פגישות מחוץ לשעות הטבלה");
   });
 
   it("never goes before the current week: the previous button is disabled", async () => {
@@ -126,21 +150,5 @@ describe("the weekly summary page", () => {
     const html = await render();
     expect(html).toContain(ERROR_TEXT);
     expect(html).not.toContain("RAW-BODY");
-  });
-});
-
-describe("WeekSummary", () => {
-  it("shows the empty state for no days", () => {
-    expect(renderToStaticMarkup(<WeekSummary days={[]} />)).toContain(EMPTY_TEXT);
-  });
-
-  it("shows one scheduled badge for each appointment", () => {
-    const rows = [
-      { id: "a", time: "09:00–09:50", name: "נועה דמו" },
-      { id: "b", time: "11:00–11:50", name: "איתי דמו" },
-    ];
-    const html = renderToStaticMarkup(<WeekSummary days={[{ date: "2026-12-07", rows }]} />);
-    expect(html.match(/מתוכנן/g)).toHaveLength(2);
-    expect(html.indexOf("09:00")).toBeLessThan(html.indexOf("11:00"));
   });
 });
