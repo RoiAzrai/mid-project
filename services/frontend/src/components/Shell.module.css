@@ -4,6 +4,23 @@
   min-block-size: 100vh;
 }
 
+.skip {
+  position: absolute;
+  inset-block-start: var(--s2);
+  inset-inline-start: var(--s2);
+  z-index: 2;
+  padding-block: var(--s2);
+  padding-inline: var(--s4);
+  border: 1px solid var(--harbor);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.skip:not(:focus) {
+  clip-path: inset(50%); /* out of sight, still in the tab order */
+}
+
 .devBand {
   padding-block: var(--s1);
   padding-inline: var(--s5);

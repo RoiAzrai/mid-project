@@ -19,6 +19,10 @@ type Props = {
 export function AppShell({ label, links, displayName, footer, children }: Props) {
   return (
     <div className={styles.page}>
+      {/* First in the tab order, shown only when it has the focus. */}
+      <a className={styles.skip} href="#main-content">
+        דילוג לתוכן הראשי
+      </a>
       <DevBand />
       <div className={styles.frame}>
         <div className={styles.sidebar}>
@@ -34,7 +38,9 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
               </Button>
             </form>
           </header>
-          <main className={styles.main}>{children}</main>
+          <main id="main-content" tabIndex={-1} className={styles.main}>
+            {children}
+          </main>
           {footer && <footer className={styles.footer}>{footer}</footer>}
         </div>
       </div>

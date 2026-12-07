@@ -1,14 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { NAV } from "../lib/nav";
+import { TEST_ENV } from "../test/env";
 
 let path = "/patient/booking";
 vi.mock("next/navigation", () => ({ usePathname: () => path }));
+// The shell's logout button needs only a function here.
+vi.mock("../app/login/actions", () => ({ logout: async () => {} }));
 
 const { NavLinks } = await import("./NavLinks");
 const { Greeting } = await import("./Greeting");
 const { DateAndClock } = await import("./Clock");
+const { AppShell } = await import("./AppShell");
 
 const TZ = "Asia/Jerusalem";
 
@@ -26,6 +30,35 @@ describe("NavLinks", () => {
     const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="page"[^>]*>ראשי</);
+  });
+});
+
+describe("AppShell", () => {
+  // The dev band reads the settings.
+  beforeAll(() => {
+    for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const html = () =>
+    renderToStaticMarkup(
+      <AppShell label="ניווט מטפל/ת" links={NAV.therapist} displayName="דנה דמו">
+        <p>תוכן</p>
+      </AppShell>,
+    );
+
+  it("starts with a skip link: nothing that takes the keyboard comes before it", () => {
+    const first = html().match(/<(a|button|input|select|textarea)\b[^>]*>[^<]*/)![0];
+    expect(first).toContain('href="#main-content"');
+    expect(first).toMatch(/>דילוג לתוכן הראשי$/);
+  });
+
+  it("points the skip link at the main content, which can take the focus", () => {
+    const main = html().match(/<main[^>]*>/)![0];
+    expect(main).toContain('id="main-content"');
+    expect(main).toContain('tabindex="-1"');
   });
 });
 
