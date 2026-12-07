@@ -1,18 +1,23 @@
 // Writing and sharing, click by click. The real actions run; only fetch is fake.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NoteView } from "../../../../lib/therapist-text";
 import { signToken } from "../../../../lib/tokens";
 import { jsonResponse, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../../test/env";
-import { mount, settle, textOf } from "../../../../test/mini-react";
+import { mount, settle, textOf, type Node } from "../../../../test/mini-react";
 
 const token = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const refresh = vi.fn();
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), ...(await import("../../../../test/mini-react")).hooks }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }), redirect: () => {} }));
+const replace = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, replace }), redirect: () => {} }));
+vi.mock("next/link", () => ({ default: (props: object) => <a {...props} /> }));
 
 const { PatientNotes } = await import("./TherapistNoteList");
+const { NoteForm } = await import("./new/NoteForm");
+const { PatientTitle } = await import("./PatientTitle");
 
 const NOTE_ID = "20261207T080000000000Z-0123456789abcdef";
 const RECORD = {
@@ -30,6 +35,8 @@ const RECORD = {
 const view = (over: Partial<NoteView> = {}): NoteView => ({
   noteId: NOTE_ID,
   title: "סיכום א",
+  day: "סיכום מ",
+  time: "10:00",
   kind: "כתוב · מאושר",
   written: true,
   published: false,
@@ -40,63 +47,170 @@ const view = (over: Partial<NoteView> = {}): NoteView => ({
 const SHARE = "שיתוף עם המטופל/ת: סיכום א";
 const UNSHARE = "ביטול השיתוף: סיכום א";
 
+const SAVED = "הסיכום נשמר בהצלחה";
+const SHARED = "הסיכום שותף עם המטופל/ת";
+const UNSHARED = "השיתוף בוטל";
+const EXPAND = "תוכן הסיכום: סיכום א";
+
+type Screen = ReturnType<typeof mount>;
+const list = (note = view()) => mount(<PatientNotes patientId="patient-1" notes={[note]} />);
+const form = () => mount(<NoteForm patientId="patient-1" />);
+const areas = (screen: Screen) => screen.nodes().filter((n) => n.type === "textarea");
+const type = (screen: Screen, at: number, value: string) =>
+  (areas(screen)[at].props.onChange as (event: object) => void)({ target: { value } });
+const submit = async (screen: Screen, text = "SECRET-TEXT") => {
+  type(screen, 0, text);
+  const element = screen.nodes().find((n) => n.type === "form")!;
+  (element.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
+  await settle();
+};
+const share = async (screen: Screen) => {
+  screen.click(SHARE);
+  screen.click("אישור");
+  await settle();
+};
+const unshare = async (screen: Screen) => {
+  screen.click(UNSHARE);
+  await settle();
+};
+
+const heading = { focus: vi.fn() };
+const dialogOf = (screen: Screen): Node | undefined => screen.nodes().find((n) => n.type === "dialog");
+/** Plays the browser's part: hands the <dialog> element to React's ref. close() fires the close event. */
+function attach(screen: Screen) {
+  const button = { focus: vi.fn() };
+  const element = {
+    open: false,
+    showModal: vi.fn(() => {
+      element.open = true;
+    }),
+    close: vi.fn(() => {
+      element.open = false;
+      (dialogOf(screen)!.props.onClose as () => void)();
+    }),
+    querySelector: (selector: string) => (selector === "button" ? button : null),
+  };
+  const ref = () => dialogOf(screen)!.props.ref as (node: typeof element | null) => void;
+  ref()(element);
+  return { element, button, ref };
+}
+
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   fetchMock = vi.fn(async () => jsonResponse(RECORD));
   vi.stubGlobal("fetch", fetchMock);
   refresh.mockClear();
+  replace.mockClear();
+  heading.focus.mockClear();
+  vi.stubGlobal("document", { getElementById: (id: string) => (id === "patient-title" ? heading : null) });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
-describe("the new note form", () => {
-  const form = () => mount(<PatientNotes patientId="patient-1" notes={[]} />);
-  type Form = ReturnType<typeof form>;
-  const areas = (screen: Form) => screen.nodes().filter((n) => n.type === "textarea");
-  const type = (screen: Form, at: number, value: string) =>
-    (areas(screen)[at].props.onChange as (event: object) => void)({ target: { value } });
-  const submit = async (screen: Form) => {
-    const element = screen.nodes().find((n) => n.type === "form")!;
-    (element.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
-    await settle();
-  };
-
-  it("blocks empty text with a message and sends nothing", async () => {
+describe("the new note screen", () => {
+  it("blocks empty content with a message and sends nothing", async () => {
     const screen = form();
-    type(screen, 0, "   ");
-    await submit(screen);
+    await submit(screen, "   ");
     expect(screen.text()).toContain("יש למלא את תוכן הסיכום");
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(dialogOf(screen)).toBeUndefined();
   });
 
-  it("saves, clears both fields and reloads the list", async () => {
+  it("sends the text and the homework", async () => {
     const screen = form();
-    type(screen, 0, "תוכן");
     type(screen, 1, "משימה");
-    await submit(screen);
+    await submit(screen, "תוכן");
     expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({ text: "תוכן", homework: "משימה" });
-    expect(areas(screen).map((area) => area.props.value)).toEqual(["", ""]);
-    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("limits both fields to 20,000 characters, in the writer's direction", () => {
+    expect(areas(form()).map((area) => [area.props.maxLength, area.props.dir])).toEqual([[20_000, "auto"], [20_000, "auto"]]);
+  });
+
+  it("has a cancel link back to the patient page", () => {
+    const link = form().nodes().find((n) => n.type === "a")!;
+    expect([textOf(link), link.props.href]).toEqual(["ביטול", "/therapist/patients/patient-1"]);
+  });
+
+  it("cannot be sent a second time while the success dialog is open", async () => {
+    const screen = form();
+    await submit(screen);
+    expect(screen.find("שמירת הסיכום")!.props.disabled).toBe(true);
+  });
+
+  it("does not navigate before אישור is clicked", async () => {
+    const screen = form();
+    await submit(screen);
+    attach(screen);
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("save then אישור navigates back to the patient page and focuses its heading", async () => {
+    const screen = form();
+    await submit(screen);
+    attach(screen);
+    screen.click("אישור");
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/therapist/patients/patient-1");
+    // The heading of the patient page takes the focus when it arrives, and only that time.
+    const h1 = () => mount(<PatientTitle name="נועה דמו" />).nodes().find((n) => n.type === "h1")!;
+    const arrived = { focus: vi.fn() };
+    (h1().props.ref as (node: object) => void)(arrived);
+    (h1().props.ref as (node: object) => void)(arrived);
+    expect(arrived.focus).toHaveBeenCalledOnce();
   });
 
   it("keeps the typed text when saving fails", async () => {
     fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
     const screen = form();
-    type(screen, 0, "תוכן");
-    await submit(screen);
+    await submit(screen, "תוכן");
     expect(screen.text()).toContain("אירעה שגיאה. נסו שוב.");
     expect(screen.text()).not.toContain("RAW-BODY");
     expect(areas(screen)[0].props.value).toBe("תוכן");
-    expect(refresh).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("shows the fixed message for an unknown patient on save (403)", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "Forbidden" }, 403));
+    const screen = form();
+    await submit(screen);
+    expect(screen.text()).toContain("המטופל/ת לא נמצא/ה");
+    expect(screen.text()).not.toContain("Forbidden");
+    expect(dialogOf(screen)).toBeUndefined();
+  });
+});
+
+describe("a note row", () => {
+  const bodyOf = (screen: Screen) => screen.nodes().find((n) => n.props.id === screen.find(EXPAND)!.props["aria-controls"])!;
+
+  it("is collapsed by default, and expands and collapses on click", () => {
+    const screen = list(view({ homework: "משימה" }));
+    expect(screen.find(EXPAND)!.props["aria-expanded"]).toBe(false);
+    expect(bodyOf(screen).props.hidden).toBe(true);
+    screen.click(EXPAND);
+    expect(screen.find(EXPAND)!.props["aria-expanded"]).toBe(true);
+    expect(bodyOf(screen).props.hidden).toBe(false);
+    expect(textOf(bodyOf(screen))).toContain("משימה");
+    screen.click(EXPAND);
+    expect(bodyOf(screen).props.hidden).toBe(true);
+  });
+
+  it("keeps the text, the homework and the share control inside the collapsed part", () => {
+    const screen = list(view({ text: "BODY-TEXT", homework: "HOMEWORK" }));
+    const body = textOf(bodyOf(screen));
+    for (const part of ["BODY-TEXT", "HOMEWORK", "שיתוף עם המטופל/ת"]) expect(body).toContain(part);
+  });
+
+  it("shows the time left to right", () => {
+    const time = list().nodes().find((n) => n.type === "bdi")!;
+    expect([textOf(time), time.props.dir]).toEqual(["10:00", "ltr"]);
   });
 });
 
 describe("sharing from the list", () => {
-  const list = (note = view()) => mount(<PatientNotes patientId="patient-1" notes={[note]} />);
-
   it("asks first, and cancelling sends nothing", () => {
     const screen = list();
     screen.click(SHARE);
@@ -109,9 +223,7 @@ describe("sharing from the list", () => {
 
   it("אישור publishes and reloads", async () => {
     const screen = list();
-    screen.click(SHARE);
-    screen.click("אישור");
-    await settle();
+    await share(screen);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
     expect(url).toContain(`/patients/patient-1/notes/${NOTE_ID}/publish`);
     expect(JSON.parse(init.body)).toEqual({ published: true });
@@ -120,8 +232,7 @@ describe("sharing from the list", () => {
 
   it("unshares at once, with no confirm step", async () => {
     const screen = list(view({ published: true }));
-    screen.click(UNSHARE);
-    await settle();
+    await unshare(screen);
     expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({ published: false });
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -129,102 +240,102 @@ describe("sharing from the list", () => {
   it("shows the fixed message when the service refuses, and reloads", async () => {
     fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 409));
     const screen = list();
-    screen.click(SHARE);
-    screen.click("אישור");
-    await settle();
+    await share(screen);
     const alert = screen.nodes().find((n) => n.props.role === "alert")!;
     expect(textOf(alert)).toBe("לא ניתן לשתף סיכום מסוג זה");
     expect(screen.text()).not.toContain("RAW-BODY");
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("gives a file note no sharing control at all", () => {
-    const screen = list(view({ written: false, kind: "PDF · הועלה", text: null }));
-    expect(screen.find(/שיתוף/)).toBeUndefined();
-  });
+  // Named: a PDF or audio row never shows a share button, also when expanded.
+  it.each([["PDF · הועלה", false], ["PDF · הועלה", true], ["הקלטה · הועלה", false], ["הקלטה · הועלה", true]] as const)(
+    "a PDF or audio row never shows a share button (%s, published: %s)",
+    (kind, published) => {
+      const screen = list(view({ written: false, kind, text: null, published }));
+      screen.click(EXPAND);
+      expect(screen.find(/שיתוף/)).toBeUndefined();
+    },
+  );
 });
 
-describe("the success banner", () => {
-  const SAVED = "הסיכום נשמר בהצלחה";
-  const SHARED = "הסיכום שותף עם המטופל/ת";
-  const UNSHARED = "השיתוף בוטל";
+describe("the success dialog", () => {
+  const actions = [
+    ["save", SAVED, () => form(), (screen: Screen) => submit(screen)],
+    ["share", SHARED, () => list(), share],
+    ["unshare", UNSHARED, () => list(view({ published: true })), unshare],
+  ] as const;
 
-  const page = (note = view()) => mount(<PatientNotes patientId="patient-1" notes={[note]} />);
-  type Screen = ReturnType<typeof page>;
-  /** The text of the polite live region: always in the page, empty until an action succeeds. */
-  const banner = (screen: Screen) => textOf(screen.nodes().find((n) => n.props["aria-live"] === "polite")!);
-  const submit = async (screen: Screen, text = "SECRET-TEXT") => {
-    const area = screen.nodes().find((n) => n.type === "textarea")!;
-    (area.props.onChange as (event: object) => void)({ target: { value: text } });
-    const form = screen.nodes().find((n) => n.type === "form")!;
-    (form.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
-    await settle();
-  };
-  const share = async (screen: Screen) => {
-    screen.click(SHARE);
-    screen.click("אישור");
-    await settle();
-  };
-  const unshare = async (screen: Screen) => {
-    screen.click(UNSHARE);
-    await settle();
-  };
-
-  it("is empty before any action", () => {
-    expect(banner(page())).toBe("");
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it("says the note was saved, as a status and without the note's text", async () => {
-    const screen = page();
-    await submit(screen);
-    expect(banner(screen)).toBe(SAVED);
-    expect(textOf(screen.nodes().find((n) => n.props.role === "status")!)).toBe(SAVED);
-  });
-
-  it("says the note was shared", async () => {
-    const screen = page();
-    await share(screen);
-    expect(banner(screen)).toBe(SHARED);
-  });
-
-  it("says the sharing was cancelled", async () => {
-    const screen = page(view({ published: true }));
-    await unshare(screen);
-    expect(banner(screen)).toBe(UNSHARED);
-  });
-
-  it.each([
-    ["save", false, (screen: Screen) => submit(screen)],
-    ["share", false, share],
-    ["unshare", true, unshare],
-  ] as const)("shows no success banner after a failed %s", async (_, published, act) => {
-    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
-    const screen = page(view({ published }));
+  it.each(actions)("after a successful %s says exactly the fixed text", async (_, message, open, act) => {
+    const screen = open();
+    expect(dialogOf(screen)).toBeUndefined();
     await act(screen);
-    expect(banner(screen)).toBe("");
-    expect(screen.nodes().some((n) => n.props.role === "status")).toBe(false);
+    const dialog = dialogOf(screen)!;
+    const title = screen.nodes().find((n) => n.props.id === dialog.props["aria-labelledby"])!;
+    expect(textOf(title)).toBe(message);
+    expect(textOf(dialog)).toBe(`${message}אישור`); // never any note text
+  });
+
+  it.each(actions)("no dialog appears after a failed %s", async (_, __, open, act) => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
+    const screen = open();
+    await act(screen);
+    expect(dialogOf(screen)).toBeUndefined();
     expect(screen.text()).toContain("אירעה שגיאה. נסו שוב.");
+    expect(screen.text()).not.toContain("RAW-BODY");
   });
 
-  it("is cleared by the next submit, also a blocked one", async () => {
-    const screen = page();
-    await submit(screen);
-    await submit(screen, "  ");
-    expect(banner(screen)).toBe("");
+  it.each(actions)("after a %s does NOT close without a click on אישור", async (name, message, open, act) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    const screen = open();
+    await act(screen);
+    const { element } = attach(screen);
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(element.close).not.toHaveBeenCalled();
+    expect(textOf(dialogOf(screen)!)).toContain(message);
+    expect(replace).not.toHaveBeenCalled();
+    screen.click("אישור");
+    expect(element.close).toHaveBeenCalledOnce();
+    expect(element.open).toBe(false);
+    // After a save the whole screen is left; after a share or unshare the dialog is removed.
+    if (name === "save") expect(replace).toHaveBeenCalledOnce();
+    else expect(dialogOf(screen)).toBeUndefined();
   });
 
-  it("is cleared as soon as sharing starts", async () => {
-    const screen = page();
-    await submit(screen);
-    screen.click(SHARE);
-    expect(banner(screen)).toBe("");
+  it("opens as a modal once, with the focus on אישור", async () => {
+    const screen = list();
+    await share(screen);
+    const { element, button, ref } = attach(screen);
+    ref()(null); // React detaches and attaches an inline ref again on every render
+    ref()(element);
+    expect(element.showModal).toHaveBeenCalledOnce();
+    expect(button.focus).toHaveBeenCalledOnce();
   });
 
-  it("is cleared by the next unshare, and a failure leaves it empty", async () => {
-    const screen = page(view({ published: true }));
-    await submit(screen);
-    fetchMock.mockImplementation(async () => jsonResponse({}, 500));
-    await unshare(screen);
-    expect(banner(screen)).toBe("");
+  // Escape is the browser's: it closes a modal dialog and fires "close". Nothing may block it.
+  it("is closed by Escape, and never by a click outside", async () => {
+    const screen = list();
+    await share(screen);
+    const props = dialogOf(screen)!.props;
+    expect([props.onClick, props.onCancel, props.onKeyDown, props.closedby, props.open]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    (props.onClose as () => void)();
+    expect(dialogOf(screen)).toBeUndefined();
+  });
+
+  it.each(actions.slice(1))("returns the focus to the page heading after a %s", async (_, __, open, act) => {
+    const screen = open();
+    await act(screen);
+    attach(screen);
+    expect(heading.focus).not.toHaveBeenCalled();
+    screen.click("אישור");
+    expect(heading.focus).toHaveBeenCalledOnce();
+  });
+
+  it("uses no timer and no effect", () => {
+    const source = readFileSync(new URL("./SuccessDialog.tsx", import.meta.url), "utf8");
+    expect(source).not.toMatch(/setTimeout|setInterval|requestAnimationFrame|useEffect|useLayoutEffect/);
   });
 });

@@ -56,6 +56,11 @@ describe("the note list model", () => {
     expect(views.map((view) => view.kind)).toEqual(["PDF · הועלה", "כתוב · מאושר"]);
   });
 
+  it("gives the date and the time apart, so the time can be shown left to right", () => {
+    const [view] = noteViews([note()], "patient-1", ZONE);
+    expect([view.day, view.time]).toEqual(["סיכום מתאריך 7 בדצמבר 2026", "10:00"]);
+  });
+
   it("passes on no file key and no other patient's note", () => {
     const views = noteViews([note({ s3_key: "pdf/secret-key.pdf" }), note({ patient_id: "patient-2" })], "patient-1", ZONE);
     expect(views).toHaveLength(1);

@@ -47,6 +47,9 @@ const STATUS_TEXT: Record<Note["status"], string> = { uploaded: "הועלה", tr
 export type NoteView = {
   noteId: string;
   title: string;
+  /** The title without its time, and the time, so the screen can show the time left to right. */
+  day: string;
+  time: string;
   kind: string;
   written: boolean;
   published: boolean;
@@ -64,9 +67,13 @@ export function noteViews(notes: Note[], patientId: string, timeZone: string): N
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.note_id.localeCompare(a.note_id))
     .map((note) => {
       const created = new Date(note.created_at);
+      const day = `סיכום מתאריך ${date.format(created)}`;
+      const clock = time.format(created);
       return {
         noteId: note.note_id,
-        title: `סיכום מתאריך ${date.format(created)}, ${time.format(created)}`,
+        title: `${day}, ${clock}`,
+        day,
+        time: clock,
         kind: `${TYPE_TEXT[note.type]} · ${STATUS_TEXT[note.status]}`,
         written: note.type === "written",
         published: note.published,

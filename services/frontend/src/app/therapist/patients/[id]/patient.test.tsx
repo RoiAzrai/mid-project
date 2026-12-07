@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const pageModule = await import("./page");
+const newModule = await import("./new/page");
 const Page = pageModule.default;
 const render = async (id = "patient-1") => renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
 
@@ -73,38 +74,48 @@ describe("the patient page", () => {
     expect(Object.keys(pageModule).sort()).toEqual(["default", "dynamic"]); // no note text in metadata
   });
 
-  it("shows the name, the new-note form with no title or date field, and the notes", async () => {
+  it("shows the name, a way back, and one card of notes with a create button and no form", async () => {
     serve([note()]);
     const html = await render();
     expect(html).toMatch(/<h1[^>]*><bdi>נועה דמו<\/bdi><\/h1>/);
-    expect(html).toContain("סיכום חדש");
-    expect(html.match(/<textarea/g)).toHaveLength(2);
-    expect(html.match(/<textarea[^>]*dir="auto"/g)).toHaveLength(2);
+    expect(html).toMatch(/<a[^>]*href="\/therapist\/patients"[^>]*>חזרה לרשימת המטופלים<\/a>/);
+    expect(html.match(/<section/g)).toHaveLength(1);
+    expect(html).toMatch(/<h2[^>]*>סיכומים<\/h2><a[^>]*href="\/therapist\/patients\/patient-1\/new"[^>]*>צור סיכום<\/a>/);
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<textarea");
     expect(html).not.toContain("<input");
-    expect(html).toContain("סיכום מתאריך 7 בדצמבר 2026, 10:00");
-    expect(html).toContain("כתוב · מאושר");
-    expect(html).toContain("תוכן לדוגמה");
-    expect(html).toContain("משימה לדוגמה");
+    expect(html).not.toContain("<dialog");
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(EMPTY);
   });
 
-  it("puts the status region under the name and above the form", async () => {
+  it("gives each note a row: date, time, type and status, collapsed", async () => {
+    serve([note()]);
+    const html = await render();
+    expect(html).toMatch(/סיכום מתאריך 7 בדצמבר 2026, (<!-- -->)?<bdi dir="ltr">10:00<\/bdi>/);
+    expect(html).toContain("כתוב · מאושר");
+    expect(html).toMatch(/aria-expanded="false"/);
+    expect(html).toMatch(/<div[^>]*hidden=""[^>]*><p dir="auto"[^>]*>תוכן לדוגמה/);
+    expect(html).toContain("משימה לדוגמה");
+  });
+
+  it("lists the newest note first", async () => {
+    serve([note(), note({ note_id: "20261208T080000000000Z-0123456789abcdef", created_at: "2026-12-08T08:00:00+00:00" })]);
+    const html = await render();
+    expect(html.indexOf("8 בדצמבר")).toBeLessThan(html.indexOf("7 בדצמבר"));
+    expect(html.match(/<li/g)).toHaveLength(2);
+  });
+
+  it("says so when there are no notes, and still offers to create one", async () => {
     serve([]);
     const html = await render();
-    const region = html.indexOf('aria-live="polite"');
-    expect(region).toBeGreaterThan(html.indexOf("</h1>"));
-    expect(region).toBeLessThan(html.indexOf("<form"));
+    expect(html).toContain(EMPTY);
+    expect(html).toContain(">צור סיכום</a>");
   });
 
-  it("says so when there are no notes", async () => {
-    serve([]);
-    expect(await render()).toContain(EMPTY);
-  });
-
-  // Named: a PDF or audio note never shows a publish button.
-  it.each(["pdf", "audio"] as const)("a %s note never shows a publish button", async (type) => {
-    serve([file(type), { ...file(type), published: true }]);
+  // Named: a PDF or audio note never shows a share button.
+  it.each(["pdf", "audio"] as const)("a %s note never shows a share button", async (type) => {
+    serve([file(type), { ...file(type), note_id: "20261208T080000000000Z-0123456789abcdef", published: true }]);
     const html = await render();
     expect(html).not.toContain("שיתוף");
     expect(html).not.toContain("SECRET-KEY");
@@ -115,12 +126,19 @@ describe("the patient page", () => {
     const unshared = await render();
     expect(unshared).toContain(">שיתוף עם המטופל/ת</button>");
     expect(unshared).toContain("פרטי");
-    expect(unshared).not.toContain("פורסם למטופל/ת");
+    expect(unshared).not.toContain("שותף");
     serve([note({ published: true })]);
     const shared = await render();
-    expect(shared).toContain("פורסם למטופל/ת");
+    expect(shared).toContain("שותף</span>");
     expect(shared).toContain(">ביטול השיתוף</button>");
     expect(shared).not.toContain(">שיתוף עם המטופל/ת</button>");
+  });
+
+  it("offers no file upload", async () => {
+    serve([note()]);
+    const html = await render();
+    expect(html).not.toContain("העלאה");
+    expect(html).not.toContain("קובץ");
   });
 
   it("shows the fixed text for an unknown or another therapist's patient (403)", async () => {
@@ -128,7 +146,7 @@ describe("the patient page", () => {
     const html = await render();
     expect(html).toContain(MISSING);
     expect(html).toContain('role="alert"');
-    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("צור סיכום");
     expect(html).not.toContain("Forbidden");
   });
 
@@ -165,10 +183,54 @@ describe("the patient page", () => {
   it("keeps line breaks and wraps long text, and never injects HTML or logs", () => {
     const css = readFileSync(new URL("./patient.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.text \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/);
-    for (const name of ["./page.tsx", "./NoteForm.tsx", "./TherapistNoteList.tsx"]) {
+    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx"]) {
       const source = readFileSync(new URL(name, import.meta.url), "utf8");
       expect(source).not.toContain("dangerouslySetInnerHTML");
       expect(source).not.toContain("console.");
     }
+  });
+});
+
+describe("the new note page", () => {
+  const renderNew = async (id = "patient-1") => renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }) }));
+
+  it("shows the title, the patient name, both fields, save and cancel", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(PATIENT));
+    const html = await renderNew();
+    expect(html).toMatch(/<h1[^>]*>סיכום חדש<\/h1>/);
+    expect(html).toContain("<bdi>נועה דמו</bdi>");
+    expect(html.match(/<textarea/g)).toHaveLength(2);
+    expect(html).toContain(">שמירת הסיכום</button>");
+    expect(html).toMatch(/<a[^>]*href="\/therapist\/patients\/patient-1"[^>]*>ביטול<\/a>/);
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("SECRET-EVENT");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["http://records.test:8002/patients/patient-1"]); // no notes are read
+    expect(newModule.dynamic).toBe("force-dynamic");
+    expect(Object.keys(newModule).sort()).toEqual(["default", "dynamic"]);
+  });
+
+  it("shows the fixed error for an unknown patient (403), and no form", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "Forbidden" }, 403));
+    const html = await renderNew();
+    expect(html).toContain(MISSING);
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("Forbidden");
+  });
+
+  it("does not call the service for a malformed id", async () => {
+    expect(await renderNew("a%2Fb")).toContain(MISSING);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 500])("never renders a raw service body (%i)", async (status) => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, status));
+    const html = await renderNew();
+    expect(html).toContain(GENERIC);
+    expect(html).not.toContain("RAW-BODY");
+  });
+
+  it("401 sends the user to /login", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({}, 401));
+    await expect(renderNew()).rejects.toMatchObject({ url: "/login?error=expired" });
   });
 });
