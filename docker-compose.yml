@@ -53,6 +53,9 @@ services:
     build: ./services/frontend
     env_file: ${APP_ENV_FILE:-.env}
     ports: ["80:3000"]
+    # The dev logins outlive a deploy and a rollback.
+    volumes:
+      - users:/data/users
     depends_on:
       records:
         condition: service_healthy
@@ -61,3 +64,6 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
+volumes:
+  users:
