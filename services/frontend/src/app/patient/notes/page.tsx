@@ -32,7 +32,7 @@ export default async function Page() {
       {summaries === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את הסיכומים. נסו שוב בעוד רגע.</Alert>
       ) : summaries.length === 0 ? (
-        <EmptyState>המטפל עדיין לא שיתף סיכומים.</EmptyState>
+        <EmptyState>עדיין לא שותפו איתך סיכומים.</EmptyState>
       ) : (
         <NoteList summaries={summaries} />
       )}

@@ -31,7 +31,7 @@ const note = (over: object = {}) => ({
 });
 const render = async () => renderToStaticMarkup(await Page());
 const ERROR_TEXT = "לא הצלחנו לטעון את הסיכומים. נסו שוב בעוד רגע.";
-const EMPTY_TEXT = "המטפל עדיין לא שיתף סיכומים.";
+const EMPTY_TEXT = "עדיין לא שותפו איתך סיכומים.";
 let fetchMock: ReturnType<typeof vi.fn>;
 let consoleSpies: ReturnType<typeof vi.spyOn>[];
 
