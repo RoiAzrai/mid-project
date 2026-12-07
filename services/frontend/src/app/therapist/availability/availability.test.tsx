@@ -10,7 +10,13 @@ import { mount, settle, textOf } from "../../../test/mini-react";
 
 const token = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const refresh = vi.fn();
-vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), ...(await import("../../../test/mini-react")).hooks }));
+// The small renderer runs no effects: this file keeps them, so a test can run the last one itself.
+let effects: (() => void)[] = [];
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  ...(await import("../../../test/mini-react")).hooks,
+  useEffect: (effect: () => void) => effects.push(effect),
+}));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh }),
@@ -126,6 +132,77 @@ describe("the availability editor", () => {
     expect(status(view)).toBe("השעה לא נמצאה. הנתונים עודכנו.");
     expect(view.text()).not.toContain("RAW-BODY");
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("keyboard focus after a write", () => {
+  const body = {};
+  const focused: string[] = [];
+  let active: unknown;
+  let shown = days;
+  const Host = () => <AvailabilityEditor days={shown} week={0} caption="c" />;
+  /** Renders and runs that render's effects, as React would after drawing. */
+  const draw = (view: View) => {
+    effects = [];
+    view.nodes();
+    effects.forEach((effect) => effect());
+  };
+  /** What the server sends after router.refresh(): new objects, here with the 09:00 slot hidden. */
+  const refreshed = (slots: Slot[]) =>
+    buildScheduleGrid({ dates: weekDates("2026-12-06"), timeZone: TZ, now: NOW, slots, patients: [patient] });
+  const HIDDEN_NOW = [slot(OPEN, { published: false }), ...SLOTS.slice(1)];
+
+  beforeEach(() => {
+    shown = days;
+    active = body;
+    focused.length = 0;
+    vi.stubGlobal("document", {
+      body,
+      get activeElement() {
+        return active;
+      },
+      getElementById: (id: string) => ({ focus: () => focused.push(id) }),
+    });
+  });
+
+  async function hide() {
+    const view = mount(<Host />);
+    view.click(`הסתרה: ${tuesday("09:00")}`);
+    draw(view);
+    await settle();
+    draw(view);
+    return view;
+  }
+
+  it("gives each control an id of its cell and action", () => {
+    const ids = mount(<Host />).nodes().filter((n) => n.type === "button").map((n) => n.props.id);
+    expect(ids).toContain("slot-2026-12-08-9-hide");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("returns to the same cell once the refreshed grid is drawn, and only once", async () => {
+    const view = await hide();
+    expect(focused).toEqual([]); // the old grid is still on the screen
+    shown = refreshed(HIDDEN_NOW);
+    draw(view);
+    draw(view);
+    expect(focused).toEqual(["slot-2026-12-08-9-publish"]);
+  });
+
+  it("leaves the focus where the user has moved it meanwhile", async () => {
+    const view = await hide();
+    active = {};
+    shown = refreshed(HIDDEN_NOW);
+    draw(view);
+    expect(focused).toEqual([]);
+  });
+
+  it("moves nothing when the grid is refreshed without a write", () => {
+    const view = mount(<Host />);
+    draw(view);
+    shown = refreshed(HIDDEN_NOW);
+    draw(view);
+    expect(focused).toEqual([]);
   });
 });
 

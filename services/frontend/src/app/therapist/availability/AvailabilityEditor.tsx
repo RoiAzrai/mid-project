@@ -3,18 +3,20 @@
 // The week grid with its actions. One click is one write, with no confirm step: toggles are frequent,
 // so the result is a status line, not a dialog.
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { gridCellName, ScheduleGrid } from "../../../components/ScheduleGrid";
 import { dayMonth, weekdayName } from "../../../lib/booking-text";
-import { type CellAction, cellActions, type GridCell, type GridDay } from "../../../lib/grid";
+import { type CellAction, cellActions, focusAfter, type FocusTarget, type GridCell, type GridDay } from "../../../lib/grid";
 import { AVAILABILITY_SUCCESS } from "../../../lib/therapist-text";
 import { cancelSlotAction, openSlotAction, setSlotPublishedAction } from "./actions";
 import styles from "./availability.module.css";
 
 const LABELS: Record<CellAction, string> = { open: "פתיחת שעה", hide: "הסתרה", publish: "פרסום", cancel: "ביטול השעה" };
+
+const buttonId = ({ date, hour, action }: FocusTarget) => `slot-${date}-${hour}-${action}`;
 
 type Props = { days: GridDay[]; week: number; caption: string };
 
@@ -22,9 +24,22 @@ export function AvailabilityEditor({ days, week, caption }: Props) {
   const router = useRouter();
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  // The write whose control was disabled, and so lost the focus, with the grid it was made on.
+  const written = useRef<(FocusTarget & { days: GridDay[] }) | null>(null);
+
+  useEffect(() => {
+    const last = written.current;
+    if (!last || pending || last.days === days) return; // wait for the refreshed grid
+    written.current = null;
+    // Never take the focus from where the user has moved it meanwhile.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = focusAfter(days, last);
+    if (target) document.getElementById(buttonId(target))?.focus();
+  }, [days, pending]);
 
   function run(action: CellAction, day: GridDay, cell: GridCell) {
     setMessage(null); // so the same text is announced again
+    written.current = { date: day.date, hour: cell.hour, action, days };
     startTransition(async () => {
       const result =
         action === "open"
@@ -55,6 +70,7 @@ export function AvailabilityEditor({ days, week, caption }: Props) {
               {actions.map((action) => (
                 <Button
                   key={action}
+                  id={buttonId({ date: day.date, hour: cell.hour, action })}
                   variant="secondary"
                   aria-label={`${LABELS[action]}: ${when}`}
                   disabled={pending}

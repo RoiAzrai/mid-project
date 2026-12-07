@@ -6,6 +6,7 @@ import {
   buildScheduleGrid,
   cellActions,
   dayBounds,
+  focusAfter,
   type GridDay,
   isWorkingDay,
   offGridAppointments,
@@ -340,5 +341,33 @@ describe("what the availability editor offers on a cell", () => {
     expect(actions([], 16, "2026-12-06")).toEqual([]);
     expect(actions([free("2026-12-07T08:00:00Z")], 10)).toEqual([]);
     expect(actions([free("2026-12-07T08:00:00Z", { published: false })], 10)).toEqual([]);
+  });
+});
+
+describe("where the keyboard goes after a write in the editor", () => {
+  const AT_NOON = "2026-12-07T10:00:00Z"; // Monday 12:00
+  const last = { date: "2026-12-07", hour: 12 };
+  const target = (slots: Slot[], action: "open" | "hide" | "publish" | "cancel", now = BEFORE) =>
+    focusAfter(build(slots, { now }), { ...last, action });
+
+  it("stays on the same control when the cell still has it", () => {
+    expect(target([free(AT_NOON)], "cancel")).toEqual({ ...last, action: "cancel" });
+  });
+
+  it("takes the cell's first control when its controls changed", () => {
+    expect(target([free(AT_NOON, { published: false })], "hide")).toEqual({ ...last, action: "publish" });
+    expect(target([free(AT_NOON)], "publish")).toEqual({ ...last, action: "hide" });
+    expect(target([free(AT_NOON)], "open")).toEqual({ ...last, action: "hide" });
+    expect(target([], "cancel")).toEqual({ ...last, action: "open" });
+  });
+
+  it("goes to the nearest hour of that day when the cell has no control any more", () => {
+    expect(target([slot(AT_NOON)], "cancel")).toEqual({ date: "2026-12-07", hour: 13, action: "open" });
+    expect(target([slot(AT_NOON), slot("2026-12-07T11:00:00Z")], "cancel")).toEqual({ date: "2026-12-07", hour: 11, action: "open" });
+  });
+
+  it("goes to the nearest day when that day has no control, and nowhere when the week has none", () => {
+    expect(target([], "open", new Date("2026-12-07T15:00:00Z"))).toEqual({ date: "2026-12-08", hour: 12, action: "open" });
+    expect(target([], "open", new Date("2027-01-01T00:00:00Z"))).toBeNull();
   });
 });

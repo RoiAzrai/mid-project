@@ -130,6 +130,24 @@ export function cellActions(cell: GridCell): CellAction[] {
   return cell.hidden ? ["publish", "cancel"] : ["open"];
 }
 
+export type FocusTarget = { date: string; hour: number; action: CellAction };
+
+/**
+ * The control that takes the keyboard focus after a write: the same one, else the cell's first, else
+ * the first of the nearest cell that has one (the same day before another). Null when none has.
+ */
+export function focusAfter(days: GridDay[], last: FocusTarget): FocusTarget | null {
+  const from = days.findIndex((day) => day.date === last.date);
+  const [best] = days
+    .flatMap((day, index) => day.cells.map((cell) => ({ date: day.date, cell, actions: cellActions(cell), days: Math.abs(index - from) })))
+    .filter((item) => item.actions.length > 0)
+    // Nearest day, then nearest hour, then the later of two equally near hours.
+    .sort((a, b) => a.days - b.days || Math.abs(a.cell.hour - last.hour) - Math.abs(b.cell.hour - last.hour) || b.cell.hour - a.cell.hour);
+  if (!best) return null;
+  const same = best.date === last.date && best.cell.hour === last.hour && best.actions.includes(last.action);
+  return { date: best.date, hour: best.cell.hour, action: same ? last.action : best.actions[0] };
+}
+
 export type DayAppointment = {
   slotId: string;
   startIso: string;
