@@ -3,7 +3,8 @@
 //   npm run seed:local                      therapist-demo, its patients, and a login for each
 //   npm run seed:local -- <therapist id>    another therapist
 //   npm run seed:local -- --reset           new passwords for the therapist and all its patients, and
-//                                           booking-screen slots: the next 14 days, Sunday to Thursday, 08:00 to 16:00
+//                                           booking-screen slots: the next 14 days, Sunday to Thursday, 08:00 to 16:00,
+//                                           and demo summaries for every patient who has no notes
 // Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only, plus the
 // fictional display name shown on screen). A users file from before display names needs --reset once.
 // The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
@@ -14,6 +15,7 @@ import { isOrphan, readUsers, removeUsers, RESET_HINT, upsertUser } from "../src
 import { hashPassword, newPassword, newUsername } from "../src/lib/passwords.ts";
 import { zonedToIso } from "../src/lib/time.ts";
 import { signToken } from "../src/lib/tokens.ts";
+import { seedDemoNotes } from "./seed-notes.mjs";
 
 // An invented name for the therapist's login (the patients' logins use their own record's name).
 const THERAPIST_NAME = "ד״ר דנה דמו";
@@ -88,15 +90,18 @@ async function createDemoData() {
   for (const patient of PATIENTS) created.push(await records("/patients", "POST", patient));
   const [first] = created;
 
-  const published = await records(`/patients/${first.patient_id}/notes`, "POST", {
-    text: "סיכום בדוי: שוחחנו על שגרת שינה ועל טכניקת נשימה לפני השינה.",
-    homework: "לתרגל נשימה 4-7-8 בכל ערב ולרשום ביומן שינה.",
-  });
-  await records(`/patients/${first.patient_id}/notes/${published.note_id}/publish`, "PUT", { published: true });
-  await records(`/patients/${first.patient_id}/notes`, "POST", {
-    text: "הערה פרטית בדויה של המטפל/ת: לבדוק בפגישה הבאה את יומן השינה.",
-    homework: null,
-  });
+  // With --reset every patient gets the demo summaries further down instead.
+  if (!reset) {
+    const published = await records(`/patients/${first.patient_id}/notes`, "POST", {
+      text: "סיכום בדוי: שוחחנו על שגרת שינה ועל טכניקת נשימה לפני השינה.",
+      homework: "לתרגל נשימה 4-7-8 בכל ערב ולרשום ביומן שינה.",
+    });
+    await records(`/patients/${first.patient_id}/notes/${published.note_id}/publish`, "PUT", { published: true });
+    await records(`/patients/${first.patient_id}/notes`, "POST", {
+      text: "הערה פרטית בדויה של המטפל/ת: לבדוק בפגישה הבאה את יומן השינה.",
+      homework: null,
+    });
+  }
 
   // Six slots over the next three days, at 09:00 and 11:00 local time.
   const slots = [];
@@ -116,7 +121,7 @@ async function createDemoData() {
     const patientToken = signToken({ role: "patient", therapistId, patientId: first.patient_id }, settings);
     await call(env.APPOINTMENTS_URL, `/slots/${encodeURIComponent(slots[0].slot_id)}/booking`, patientToken, "POST");
   }
-  console.log(`seed:local: ${created.length} patients, 2 notes (1 published), ${slots.length} slots (1 booked).`);
+  console.log(`seed:local: ${created.length} patients,${reset ? "" : " 2 notes (1 published),"} ${slots.length} slots (1 booked).`);
 }
 
 let patients = await records("/patients");
@@ -159,6 +164,13 @@ async function createBookingSlots() {
   console.log(`seed:local: ${created} new slots for the booking screen (${unpublished} unpublished), from ${String(FIRST_HOUR).padStart(2, "0")}:00.`);
 }
 if (reset) await createBookingSlots();
+
+// --- demo summaries for the patient's screen (--reset only) -----------------------------------
+
+if (reset) {
+  const { seeded, skipped } = await seedDemoNotes(patients, records);
+  console.log(`seed:local: demo summaries (2 published, 1 private) for ${seeded} patient(s); ${skipped} already had notes.`);
+}
 
 // --- logins: the therapist, and every patient without one ----------------------------------
 

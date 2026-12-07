@@ -1,0 +1,89 @@
+/* The same card as the booking screen. */
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.head {
+  margin-block-end: var(--s5);
+}
+
+.hint {
+  color: var(--stone);
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--rule);
+}
+
+.item {
+  padding-block: var(--s4);
+  border-block-end: 1px solid var(--rule);
+}
+
+.item:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s5);
+}
+
+.title {
+  font-size: var(--text-lg);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+/* No display here: it would override the hidden attribute of a closed note. */
+.body {
+  max-inline-size: var(--measure);
+  padding-block-start: var(--s3);
+}
+
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.homework {
+  margin-block-start: var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+.homeworkTitle {
+  margin-block-end: var(--s1);
+  font-size: var(--text-md);
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
