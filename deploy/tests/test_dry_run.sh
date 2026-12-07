@@ -277,6 +277,29 @@ check "docker-compose.yml names its images without a registry" bash -c "
   ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml' && ! grep -q 'ECR_REGISTRY' '$REPO/.env.example'"
 check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
 
+# The instance policy as committed: what Bedrock, Transcribe and the transcripts may touch.
+POLICY="$DEPLOY/iam/instance-policy.json"
+check "instance policy: no wildcard in the Bedrock statement, in the file or in 40-iam.sh" json_check "$POLICY" \
+  '[(sorted(listify(s["Action"])), listify(s["Resource"])) for s in st if any(a.startswith("bedrock:") for a in listify(s["Action"]))]
+   == [(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], ["BEDROCK_RESOURCES"])]'
+check "40-iam.sh builds no Bedrock resource with a wildcard" bash -c "! grep -E 'arn:aws:bedrock' '$DEPLOY/40-iam.sh' | grep -Fq '*'"
+check "instance policy: the three Transcribe job actions, on therabrief-* jobs only" json_check "$POLICY" \
+  '[(sorted(listify(s["Action"])), s["Resource"]) for s in st if any(a.startswith("transcribe:") for a in listify(s["Action"]))]
+   == [(["transcribe:DeleteTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:StartTranscriptionJob"],
+        "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*")]'
+check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
+  '[sorted(s["Action"]) for s in st if s["Resource"] == "arn:aws:s3:::BUCKET/transcripts/*"] == [["s3:GetObject", "s3:PutObject"]]'
+# shellcheck disable=SC2016
+check "the dev logins are on the users volume, owned by node, mode 700" bash -c '
+  grep -qx "      - users:/data/users" "$1/docker-compose.yml" && grep -A1 -x "volumes:" "$1/docker-compose.yml" | grep -qx "  users:" &&
+  grep -qx "RUN install -d -o node -g node -m 700 /data/users" "$1/services/frontend/Dockerfile" &&
+  grep -qx "DEV_USERS_FILE=/data/users/dev-users.json" "$1/deploy/app.env.ec2" &&
+  grep -qx "DEV_LAST_LOGIN_FILE=/data/users/dev-last-login.json" "$1/deploy/app.env.ec2"' _ "$REPO"
+# The only mentions allowed are the two that say it is not used: the teardown's manual-check note.
+check "no ECR anywhere, except the note that the teardown does not touch it" bash -c "
+  ! grep -rniwE 'ecr|ECR_REGISTRY|amazon-ecr|ecr-login' '$DEPLOY' '$REPO/docker-compose.yml' '$REPO/.env.example' \
+    '$REPO/.github' '$REPO/scripts' --exclude=test_dry_run.sh | grep -v 'does not touch ECR' | grep -q ."
+
 # --- 1b. Workflows (grep: actionlint is not on the runners) ----------------------------------------
 # Names of the deleted ECR scripts, built from parts so this file never contains them itself.
 gone_a="30-""ecr"; gone_b="push-""images"

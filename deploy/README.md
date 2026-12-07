@@ -75,8 +75,8 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 ### Rollback
 
-- **Automatic, on the instance.** After a release passes the deploy check, `instance-deploy.sh` records its SHA in `/opt/therabrief/last-good-sha` and keeps its files (`/opt/therabrief/good/`, `/etc/therabrief/app.env.good`). If a new release fails (pull, start or deploy check), those files are restored, the old release is started and checked again, and the deploy still fails (`ROLLED BACK to <sha>`). If that fails too: `ROLLBACK FAILED`. The first deploy has nothing to roll back to. Data is never rolled back.
-- **By hand.** GitHub → Actions → `cd` → Run workflow on `main`, with `sha` = the full SHA of an earlier commit on `main`. Tags already in ECR are reused (ECR keeps the newest 10 per repository; an older one is rebuilt). Local fallback: check out that SHA and run `deploy/ssm-deploy.sh <sha>`.
+- **Automatic, on the instance.** After a release passes the deploy check, `instance-deploy.sh` records its SHA in `/opt/therabrief/last-good-sha` and keeps its files (`/opt/therabrief/good/`, `/etc/therabrief/app.env.good`). If a new release fails (build, start or deploy check), those files are restored, the old release is started and checked again, and the deploy still fails (`ROLLED BACK to <sha>`). If that fails too: `ROLLBACK FAILED`. The first deploy has nothing to roll back to. Data is never rolled back.
+- **By hand.** GitHub → Actions → `cd` → Run workflow on `main`, with `sha` = the full SHA of an earlier commit on `main`. The instance reuses that commit's images if they are still on its disk, and builds them otherwise. Local fallback: check out that SHA and run `deploy/ssm-deploy.sh <sha>`.
 - Local images other than the current and the previous good SHA are removed after each successful deploy.
 
 ### Manual steps for CD
@@ -94,9 +94,9 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 ## How settings reach the instance
 
-- `/opt/therabrief/docker-compose.yml` and `/opt/therabrief/.env` (`ECR_REGISTRY`, `IMAGE_TAG`, `APP_ENV_FILE`; nothing secret).
+- `/opt/therabrief/docker-compose.yml` and `/opt/therabrief/.env` (`IMAGE_TAG`, `APP_ENV_FILE`; nothing secret).
 - `/etc/therabrief/app.env` (root, mode 600): `deploy/app.env.ec2`, plus `FILES_BUCKET` (built from the instance's own account ID), plus `DEV_JWT_SECRET` (read from Secrets Manager on the instance).
-- These files, and `instance-deploy.sh`, travel base64-encoded inside the SSM command, so the instance needs no repository access. SSM stores the command and its output, so neither holds a secret.
+- Only `instance-deploy.sh` travels base64-encoded inside the SSM command. The instance fetches everything else from the public repository at the deployed commit. SSM stores the command and its output, so neither holds a secret.
 
 ## Review day (15-12)
 
@@ -135,7 +135,6 @@ It deletes, in this order: the instance (and waits), the EIP and the security gr
 | EBS 20 GB gp3 | $1.60 | $1.60 |
 | Public IPv4 / EIP ($0.005/h, attached or not) | $3.65 | $3.65 |
 | Secrets Manager (1 secret) | $0.40 | $0.40 |
-| ECR (~2 to 3 GB) | ~$0.30 | ~$0.30 |
 | DynamoDB on-demand, S3, data transfer | < $0.50 | storage only, pennies |
 | SSM | $0 | $0 |
 | **Total** | **~$21 to $22** | **~$6** |
