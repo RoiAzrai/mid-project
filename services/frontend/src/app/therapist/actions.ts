@@ -1,0 +1,40 @@
+"use server";
+
+// Writing and sharing notes. Note text is clinical: never logged, never in a URL or an error.
+import { ApiError } from "../../lib/api/client";
+import { createNote, publishNote } from "../../lib/api/records";
+import { withSession } from "../../lib/session";
+import { isNoteId, isPatientId, THERAPIST_MESSAGES, therapistErrorMessage } from "../../lib/therapist-text";
+
+export type NoteResult = { ok: true } | { ok: false; message: string };
+
+const refused = (message: string): NoteResult => ({ ok: false, message });
+
+/** A 401 sends the user to /login; every other failure is a fixed Hebrew message. */
+function asTherapist(work: (token: string) => Promise<unknown>): Promise<NoteResult> {
+  return withSession("therapist", async (session): Promise<NoteResult> => {
+    try {
+      await work(session.token);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ApiError && error.kind !== "unauthorized") return refused(therapistErrorMessage(error.kind));
+      throw error;
+    }
+  });
+}
+
+/** patientId is the page's route param. The service checks that the patient is this therapist's. */
+export async function createNoteAction(patientId: string, input: { text: string; homework: string }): Promise<NoteResult> {
+  if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
+  const text = typeof input?.text === "string" ? input.text.trim() : "";
+  if (!text) return refused(THERAPIST_MESSAGES.emptyText);
+  const homework = typeof input.homework === "string" ? input.homework.trim() : "";
+  return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null }));
+}
+
+export async function publishNoteAction(patientId: string, noteId: string, published: boolean): Promise<NoteResult> {
+  if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
+  if (!isNoteId(noteId)) return refused(THERAPIST_MESSAGES.noteMissing);
+  if (typeof published !== "boolean") return refused(THERAPIST_MESSAGES.generic);
+  return asTherapist((token) => publishNote(token, patientId, noteId, published));
+}

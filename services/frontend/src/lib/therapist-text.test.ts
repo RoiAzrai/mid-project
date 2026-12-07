@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+
+import type { Note } from "./api/schemas";
+import { isNoteId, isPatientId, noteViews, therapistErrorMessage } from "./therapist-text";
+
+const ZONE = "Asia/Jerusalem";
+const ID = "20261207T080000000000Z-0123456789abcdef";
+const note = (over: Partial<Note> = {}): Note => ({
+  note_id: ID,
+  patient_id: "patient-1",
+  type: "written",
+  status: "approved",
+  text: "טקסט",
+  homework: null,
+  s3_key: null,
+  published: false,
+  created_at: "2026-12-07T08:00:00+00:00",
+  updated_at: "2026-12-07T08:00:00+00:00",
+  ...over,
+});
+
+describe("therapist error messages", () => {
+  it.each([
+    ["forbidden", "המטופל/ת לא נמצא/ה"],
+    ["not-found", "הסיכום לא נמצא. הנתונים עודכנו."],
+    ["conflict", "לא ניתן לשתף סיכום מסוג זה"],
+    ["invalid-input", "יש למלא את תוכן הסיכום"],
+    ["failed", "אירעה שגיאה. נסו שוב."],
+    ["timeout", "אירעה שגיאה. נסו שוב."],
+    ["unavailable", "אירעה שגיאה. נסו שוב."],
+    ["bad-response", "אירעה שגיאה. נסו שוב."],
+  ] as const)("%s", (kind, message) => {
+    expect(therapistErrorMessage(kind)).toBe(message);
+  });
+});
+
+describe("ids", () => {
+  it("accepts a record id and refuses anything that could change the path", () => {
+    expect(isPatientId("0b6f1c1e-4a53-4f0e-9d7c-2a1b3c4d5e6f")).toBe(true);
+    expect(isNoteId(ID)).toBe(true);
+    for (const bad of ["", "..", "a/b", "a%2Fb", "a?b=1", "x".repeat(65), undefined, 5]) {
+      expect(isPatientId(bad)).toBe(false);
+      expect(isNoteId(bad)).toBe(false);
+    }
+  });
+});
+
+describe("the note list model", () => {
+  it("is newest first, dated by created_at in the app zone, with type and status words", () => {
+    const views = noteViews(
+      [note(), note({ note_id: "20261208T220000000000Z-0123456789abcdef", type: "pdf", status: "uploaded", text: null, created_at: "2026-12-08T22:30:00+00:00" })],
+      "patient-1",
+      ZONE,
+    );
+    expect(views.map((view) => view.title)).toEqual(["סיכום מתאריך 9 בדצמבר 2026, 00:30", "סיכום מתאריך 7 בדצמבר 2026, 10:00"]);
+    expect(views.map((view) => view.kind)).toEqual(["PDF · הועלה", "כתוב · מאושר"]);
+  });
+
+  it("passes on no file key and no other patient's note", () => {
+    const views = noteViews([note({ s3_key: "pdf/secret-key.pdf" }), note({ patient_id: "patient-2" })], "patient-1", ZONE);
+    expect(views).toHaveLength(1);
+    expect(JSON.stringify(views)).not.toContain("secret-key");
+  });
+});

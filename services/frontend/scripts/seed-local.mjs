@@ -2,13 +2,15 @@
 // Usage, from services/frontend:
 //   npm run seed:local                      therapist-demo, its patients, and a login for each
 //   npm run seed:local -- <therapist id>    another therapist
-//   npm run seed:local -- --reset           new passwords for the therapist and all its patients, and
+//   npm run seed:local -- --reset           adds the demo data below; passwords do not change:
 //                                           booking-screen slots: the next 14 days, Sunday to Thursday, 08:00 to 16:00,
 //                                           and demo summaries for every patient who has no notes,
 //                                           and a few bookings (one then withdrawn) in what is left of this week
+//                                           and one PDF note record, with no file
 // Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only, plus the
 // fictional display name shown on screen). A users file from before display names needs --reset once.
-// The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
+// The passwords are only in .demo-credentials.txt (mode 600, gitignored): never printed, never in git.
+// A password in that file is reused on every run. Delete the file to get new ones.
 // It refuses to run unless the settings are dev and both service URLs point at this machine.
 import { readFile, writeFile, chmod } from "node:fs/promises";
 
@@ -16,6 +18,7 @@ import { isOrphan, readUsers, removeUsers, RESET_HINT, upsertUser } from "../src
 import { hashPassword, newPassword, newUsername } from "../src/lib/passwords.ts";
 import { zonedToIso } from "../src/lib/time.ts";
 import { signToken } from "../src/lib/tokens.ts";
+import { loginSummary, planLogins } from "./seed-logins.mjs";
 import { seedDemoNotes } from "./seed-notes.mjs";
 
 // An invented name for the therapist's login (the patients' logins use their own record's name).
@@ -210,9 +213,19 @@ if (reset) {
   console.log(`seed:local: demo summaries (2 published, 1 private) for ${seeded} patient(s); ${skipped} already had notes.`);
 }
 
-// --- logins: the therapist, and every patient without one ----------------------------------
+// A PDF note for the first patient in the therapist's list (sorted by name), so the screen shows a note
+// that cannot be shared. The record only: no file is uploaded, so nothing is sent to storage.
+if (reset) {
+  const [first] = [...patients].sort((a, b) => a.display_name.localeCompare(b.display_name, "he"));
+  const path = `/patients/${first.patient_id}/notes`;
+  if (!(await records(path)).some((note) => note.type === "pdf")) {
+    await records(`${path}/upload`, "POST", { type: "pdf", content_type: "application/pdf" });
+    console.log("seed:local: 1 PDF note record (no file) for the first patient in the list.");
+  }
+}
 
-const issued = []; // { username, password, who } issued in this run
+// --- logins: the therapist and every patient. Passwords already in the file are kept ----------
+
 const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 // --reset also clears what it could never rewrite: users with no name, and logins of patients that no longer exist.
 if (reset) {
@@ -227,59 +240,27 @@ if (!reset && users.some((user) => !user.display_name)) {
 }
 const byUsername = new Map(users.map((user) => [user.username, user]));
 
-async function issue(user, who) {
-  const password = newPassword();
-  const hash = await hashPassword(password);
-  await upsertUser(usersFile, { ...user, password: hash, created_at: byUsername.get(user.username)?.created_at ?? now });
-  byUsername.set(user.username, user);
-  issued.push({ username: user.username, password, who });
-}
-
-const therapistUser = byUsername.get(therapistId.toLowerCase());
-if (!therapistUser || reset) {
-  await issue(
-    { username: therapistId.toLowerCase(), role: "therapist", therapist_id: therapistId, display_name: THERAPIST_NAME },
-    "מטפל/ת",
-  );
-}
-
-for (const patient of patients) {
-  const login = users.find((user) => user.patient_id === patient.patient_id);
-  if (login && !reset) continue;
-  let username = login?.username ?? newUsername();
-  while (!login && byUsername.has(username)) username = newUsername();
-  await issue(
-    { username, role: "patient", therapist_id: therapistId, patient_id: patient.patient_id, display_name: patient.display_name },
-    patient.display_name,
-  );
-}
-
-// --- credentials: merged into the gitignored file, then printed ----------------------------
-
-const known = new Map();
+let credentials = "";
 try {
-  for (const line of (await readFile(CREDENTIALS_FILE, "utf8")).split("\n")) {
-    const [username, password, who] = line.split("\t");
-    if (username && password && !username.startsWith("#")) known.set(username, { username, password, who });
-  }
-} catch {
-  // no file yet
+  credentials = await readFile(CREDENTIALS_FILE, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") throw error; // an unreadable file must not mean new passwords
 }
-for (const entry of issued) known.set(entry.username, entry);
-const lines = [...known.values()].map((entry) => `${entry.username}\t${entry.password}\t${entry.who}`);
-await writeFile(
-  CREDENTIALS_FILE,
-  `# Demo logins for the LOCAL stack. Synthetic users. Never commit this file.\n${lines.join("\n")}\n`,
-  { mode: 0o600 },
-);
-await chmod(CREDENTIALS_FILE, 0o600);
+const plan = planLogins({
+  credentials,
+  users,
+  therapistId,
+  therapistName: THERAPIST_NAME,
+  patients,
+  newPassword,
+  newUsername,
+});
 
-if (issued.length === 0) {
-  console.log(`seed:local: every user already has a login. Passwords from earlier runs are in ${CREDENTIALS_FILE}.`);
-  console.log("seed:local: run with -- --reset for new passwords.");
-} else {
-  console.log(`seed:local: new logins (also saved in services/frontend/${CREDENTIALS_FILE}):`);
-  console.log("");
-  for (const entry of issued) console.log(`  ${entry.username.padEnd(16)} ${entry.password}   ${entry.who}`);
-  console.log("");
+// The file first: if a later write fails, the next run reuses these passwords.
+await writeFile(CREDENTIALS_FILE, plan.credentials, { mode: 0o600 });
+await chmod(CREDENTIALS_FILE, 0o600);
+for (const { user, password } of plan.logins) {
+  const created_at = byUsername.get(user.username)?.created_at ?? now;
+  await upsertUser(usersFile, { ...user, password: await hashPassword(password), created_at });
 }
+console.log(loginSummary(plan, `services/frontend/${CREDENTIALS_FILE}`));

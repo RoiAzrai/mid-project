@@ -52,17 +52,18 @@ cd services/frontend && npm run seed:local && npm run dev
 
 Open **http://localhost:3000** (WSL2 forwards localhost to the Windows browser).
 
-There is one login screen for everyone. Type a username and password from the seed's output: `therapist-demo` opens the therapist's screens, a `p-…` username opens that patient's screens. Logout is "יציאה" at the top.
+There is one login screen for everyone. Type a username and password from `services/frontend/.demo-credentials.txt`: `therapist-demo` opens the therapist's screens, a `p-…` username opens that patient's screens. Logout is "יציאה" at the top.
 
 `npm run seed:local`:
 - creates, for `therapist-demo`, 3 synthetic patients, 2 notes (1 published; not with `--reset`) and 6 slots over the next 3 days, one booked by the first patient (only if the therapist has no patients yet);
 - with `--reset`, also creates published hourly slots for the next 14 days (Sunday to Thursday, 08:00 to 16:00; every 10th left unpublished) for the booking screen, and skips any slot that already exists;
 - with `--reset`, also gives every patient who has no notes 3 demo summaries (2 published, one of them with homework, and 1 private) for "הסיכומים שלי";
-- creates a login for the therapist and for every patient without one, and **prints the usernames and passwords** in your terminal. They're also kept in `services/frontend/.demo-credentials.txt` (mode 600, gitignored). The users file `services/frontend/.dev-users.json` holds only scrypt hashes.
+- with `--reset`, also books a few slots in what is left of this week (one then withdrawn) and adds one PDF note record with no file;
+- creates a login for the therapist and for every patient. Usernames and passwords are kept in `services/frontend/.demo-credentials.txt` (mode 600, gitignored); the terminal shows only that path, never a password. The users file `services/frontend/.dev-users.json` holds only scrypt hashes.
 
-Run it again and it only adds logins that are missing. `npm run seed:local -- --reset` gives the therapist and all its patients new passwords. `npm run seed:local -- <therapist id>` works for another therapist. It refuses to run unless the settings are dev and the service URLs are localhost.
+Passwords stay the same between runs: one already in `.demo-credentials.txt` is reused if it has 12 characters or more. `npm run seed:local -- --reset` only adds demo data and never changes passwords. To get new passwords, delete `.demo-credentials.txt` and run the seed again. `npm run seed:local -- <therapist id>` works for another therapist. It refuses to run unless the settings are dev and the service URLs are localhost.
 
-moto keeps data in memory: after `moto.sh stop` the patients are gone, but the users file stays. Run `npm run seed:local` again: it creates new patients and logins for them; the old patient logins stay in the file, unused. Delete `.dev-users.json` and `.demo-credentials.txt` for a clean start.
+moto keeps data in memory: after `moto.sh stop` the patients are gone, but the two login files stay. Run `npm run seed:local` again: it creates new patients and links the same usernames and passwords to them. Delete `.dev-users.json` and `.demo-credentials.txt` for a clean start.
 
 5 wrong passwords lock that username for 15 minutes. Restart `npm run dev` to clear the lock.
 
