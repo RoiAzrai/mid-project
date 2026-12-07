@@ -35,10 +35,18 @@ export function patientSummaries(notes: PatientNote[], patientId: string, timeZo
   });
 }
 
-/** UTF-8 with a BOM and CRLF line endings, so Hebrew opens correctly in Windows Notepad. */
+const RLM = "\u200F";
+
+/**
+ * UTF-8 with a BOM and CRLF line endings, so Hebrew opens correctly in Windows Notepad. Every
+ * non-empty line starts and ends with an invisible right-to-left mark: the first sets the line's
+ * direction in editors that detect it, the last keeps a trailing "(3)" or ":" on the Hebrew side
+ * in editors that show the line left-to-right (Notepad's default).
+ */
 export function summaryFile({ title, text, homework }: Summary): string {
   const parts = [title, text, ...(homework ? [`משימות לבית:\n${homework}`] : [])];
-  return `\uFEFF${parts.join("\n\n")}\n`.replace(/\r\n?|\n/g, "\r\n");
+  const lines = `${parts.join("\n\n")}\n`.split(/\r\n?|\n/).map((line) => (line ? `${RLM}${line}${RLM}` : line));
+  return `\uFEFF${lines.join("\r\n")}`;
 }
 
 /** Browser only. A blob URL: the text itself is never part of a URL. */

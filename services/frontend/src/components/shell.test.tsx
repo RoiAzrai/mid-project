@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => path }));
 
 const { NavLinks } = await import("./NavLinks");
 const { Greeting } = await import("./Greeting");
+const { DateAndClock } = await import("./Clock");
 
 const TZ = "Asia/Jerusalem";
 
@@ -44,8 +45,20 @@ describe("Greeting", () => {
     const html = renderToStaticMarkup(
       <Greeting displayName="נועה דמו" previousLoginAt="2026-12-03T08:30:00Z" timeZone={TZ} />,
     );
-    expect(html).toContain("התחברות אחרונה: יום חמישי, 3 בדצמבר 2026, 10:30");
+    expect(html).toContain("התחברות אחרונה: יום חמישי, 3 בדצמבר 2026 · <bdi>10:30</bdi>");
     expect(html).not.toContain("הכניסה הראשונה");
+  });
+
+  it("draws the clock line date first, with the time isolated in <bdi>", () => {
+    const html = renderToStaticMarkup(<DateAndClock date={new Date("2026-12-07T08:42:00Z")} timeZone={TZ} />);
+    expect(html).toBe("יום שני, 7 בדצמבר 2026 · <bdi>10:42</bdi>");
+  });
+
+  it("shows the last login date first, then the time in <bdi> (summer, DST)", () => {
+    const html = renderToStaticMarkup(
+      <Greeting displayName="נועה דמו" previousLoginAt="2027-06-10T07:41:00Z" timeZone={TZ} />,
+    );
+    expect(html).toContain("התחברות אחרונה: יום חמישי, 10 ביוני 2027 · <bdi>10:41</bdi>");
   });
 
   // Named: the clock is not drawn on the server, so it cannot differ from the browser's (hydration).

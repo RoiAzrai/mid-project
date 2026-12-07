@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { formatClock, formatLongDate, msUntilNextMinute } from "../lib/time";
+import { DATE_TIME_SEPARATOR, formatClock, formatLongDate, msUntilNextMinute } from "../lib/time";
 import styles from "./Greeting.module.css";
 
 /**
@@ -24,7 +24,18 @@ export function Clock({ timeZone }: { timeZone: string }) {
 
   return (
     <p className={styles.clock}>
-      {now ? `${formatLongDate(now, timeZone)}, ${formatClock(now, timeZone)}` : " "}
+      {now ? <DateAndClock date={now} timeZone={timeZone} /> : " "}
     </p>
+  );
+}
+
+/** Date first, then the time; the time is isolated so it reads correctly inside the Hebrew line. */
+export function DateAndClock({ date, timeZone }: { date: Date; timeZone: string }) {
+  return (
+    <>
+      {formatLongDate(date, timeZone)}
+      {DATE_TIME_SEPARATOR}
+      <bdi>{formatClock(date, timeZone)}</bdi>
+    </>
   );
 }

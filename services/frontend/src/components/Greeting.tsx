@@ -1,5 +1,4 @@
-import { formatClock, formatLongDate } from "../lib/time";
-import { Clock } from "./Clock";
+import { Clock, DateAndClock } from "./Clock";
 import styles from "./Greeting.module.css";
 
 type Props = { displayName: string; previousLoginAt: string | null; timeZone: string };
@@ -14,9 +13,13 @@ export function Greeting({ displayName, previousLoginAt, timeZone }: Props) {
       </h1>
       <Clock timeZone={timeZone} />
       <p className={styles.lastLogin}>
-        {previous
-          ? `התחברות אחרונה: ${formatLongDate(previous, timeZone)}, ${formatClock(previous, timeZone)}`
-          : "זו הכניסה הראשונה שלך"}
+        {previous ? (
+          <>
+            התחברות אחרונה: <DateAndClock date={previous} timeZone={timeZone} />
+          </>
+        ) : (
+          "זו הכניסה הראשונה שלך"
+        )}
       </p>
     </section>
   );

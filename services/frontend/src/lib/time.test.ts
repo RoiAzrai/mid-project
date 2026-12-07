@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { formatClock, formatDateTime, formatLongDate, msUntilNextMinute, weekAhead, zonedToIso } from "./time";
+import {
+  formatClock,
+  formatDateAndClock,
+  formatDateTime,
+  formatLongDate,
+  msUntilNextMinute,
+  weekAhead,
+  zonedToIso,
+} from "./time";
 
 const TZ = "Asia/Jerusalem";
 
@@ -68,6 +76,16 @@ describe("greeting date and clock (S1)", () => {
     expect(formatLongDate(WINTER, TZ)).toBe("יום ראשון, 6 בדצמבר 2026");
     expect(formatClock(WINTER, TZ)).toBe("09:41");
     expect(formatClock(new Date("2027-06-10T07:41:00Z"), TZ)).toBe("10:41");
+  });
+
+  it("puts the weekday and date first, then the time, in winter and in summer (DST)", () => {
+    expect(formatDateAndClock(WINTER, TZ)).toBe("יום ראשון, 6 בדצמבר 2026 · 09:41");
+    expect(formatDateAndClock(new Date("2027-06-10T07:41:00Z"), TZ)).toBe("יום חמישי, 10 ביוני 2027 · 10:41");
+  });
+
+  it("puts the year before the time", () => {
+    const line = formatDateAndClock(WINTER, TZ);
+    expect(line.indexOf("2026")).toBeLessThan(line.indexOf("09:41"));
   });
 
   it("moves to the next date at Israel's midnight, not UTC's", () => {

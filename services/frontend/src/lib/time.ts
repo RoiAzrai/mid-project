@@ -81,6 +81,14 @@ export function formatClock(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
 }
 
+/** Between the date and the time on the greeting's clock line. */
+export const DATE_TIME_SEPARATOR = " · ";
+
+/** The greeting's clock line, date first: "יום ראשון, 6 בדצמבר 2026 · 09:41". */
+export function formatDateAndClock(date: Date, timeZone: string): string {
+  return `${formatLongDate(date, timeZone)}${DATE_TIME_SEPARATOR}${formatClock(date, timeZone)}`;
+}
+
 /** Milliseconds until the next whole minute, so a clock changes when the minute does. */
 export function msUntilNextMinute(nowMs: number): number {
   return MINUTE_MS - (nowMs % MINUTE_MS);

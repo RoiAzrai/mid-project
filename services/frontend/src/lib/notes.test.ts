@@ -103,18 +103,40 @@ describe("the downloaded file", () => {
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   });
 
+  const M = "\u200F"; // right-to-left mark
+  const lines = (file: string) => file.replace(/^\uFEFF/, "").split("\r\n");
+
   it("holds the title, the text and the homework, with CRLF line endings only", () => {
     expect(summaryFile(summary)).toBe(
-      "\uFEFFסיכום מתאריך 7 בדצמבר 2026\r\n\r\n" +
-        "שורה אחת\r\nשורה שתיים\r\nשורה שלוש\r\nסוף\r\n\r\n" +
-        "משימות לבית:\r\nמשימה ראשונה\r\nמשימה שנייה\r\n",
+      `\uFEFF${M}סיכום מתאריך 7 בדצמבר 2026${M}\r\n\r\n` +
+        `${M}שורה אחת${M}\r\n${M}שורה שתיים${M}\r\n${M}שורה שלוש${M}\r\n${M}סוף${M}\r\n\r\n` +
+        `${M}משימות לבית:${M}\r\n${M}משימה ראשונה${M}\r\n${M}משימה שנייה${M}\r\n`,
     );
+    expect(summaryFile(summary)).not.toMatch(/\r(?!\n)|(?<!\r)\n/);
+  });
+
+  // Named: the file reads right-to-left in a plain text editor (Windows Notepad).
+  it("starts and ends every non-empty line with a right-to-left mark; empty lines stay empty", () => {
+    const file = summaryFile({ ...summary, title: "סיכום מתאריך 7 בדצמבר 2026 (3)" });
+    expect(file.startsWith(`\uFEFF${M}`)).toBe(true);
+    for (const line of lines(file)) {
+      if (line) expect(line.startsWith(M) && line.endsWith(M)).toBe(true);
+      else expect(line).toBe("");
+    }
+    expect(lines(file)[0]).toBe(`${M}סיכום מתאריך 7 בדצמבר 2026 (3)${M}`);
+  });
+
+  it("changes the note text only by the added marks, mixed Hebrew, digits and Latin included", () => {
+    const text = "שורה עם 3 משימות ו-CBT (שלב 2)\n\nsecond: English line";
+    const file = summaryFile({ ...summary, text, homework: null });
+    const body = lines(file).slice(2, -1).map((line) => line.replaceAll(M, ""));
+    expect(body.join("\n")).toBe(text);
   });
 
   it("has no homework part when there is none", () => {
     const file = summaryFile({ ...summary, homework: null });
     expect(file).not.toContain("משימות לבית");
-    expect(file.endsWith("סוף\r\n")).toBe(true);
+    expect(file.endsWith(`${M}סוף${M}\r\n`)).toBe(true);
   });
 
   it("is saved under its ASCII name, from a blob URL that is released", async () => {
