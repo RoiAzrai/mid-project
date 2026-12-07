@@ -27,7 +27,7 @@ export default async function Page() {
     <section className={styles.card} aria-labelledby="notes-title">
       <header className={styles.head}>
         <h1 id="notes-title">הסיכומים שלי</h1>
-        <p className={styles.hint}>סיכומים שהמטפל שיתף איתך</p>
+        <p className={styles.hint}>סיכומים ששותפו איתך</p>
       </header>
       {summaries === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את הסיכומים. נסו שוב בעוד רגע.</Alert>

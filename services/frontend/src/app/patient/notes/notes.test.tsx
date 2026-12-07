@@ -76,7 +76,8 @@ describe("the summaries page", () => {
     fetchMock.mockResolvedValue(jsonResponse([note()]));
     const html = await render();
     expect(html).toContain(">הסיכומים שלי</h1>");
-    expect(html).toContain("סיכומים שהמטפל שיתף איתך");
+    expect(html).toContain("סיכומים ששותפו איתך");
+    expect(html).not.toContain("שהמטפל");
     expect(html).toContain("סיכום מתאריך 7 בדצמבר 2026");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain(">הורדה</button>");
