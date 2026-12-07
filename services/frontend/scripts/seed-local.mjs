@@ -4,7 +4,8 @@
 //   npm run seed:local -- <therapist id>    another therapist
 //   npm run seed:local -- --reset           new passwords for the therapist and all its patients, and
 //                                           booking-screen slots: the next 14 days, Sunday to Thursday, 08:00 to 16:00,
-//                                           and demo summaries for every patient who has no notes
+//                                           and demo summaries for every patient who has no notes,
+//                                           and a few bookings (one then withdrawn) in what is left of this week
 // Data goes through the real service APIs. Logins go to DEV_USERS_FILE (scrypt hashes only, plus the
 // fictional display name shown on screen). A users file from before display names needs --reset once.
 // The passwords are printed here and kept in .demo-credentials.txt (mode 600, gitignored), never in git.
@@ -164,6 +165,43 @@ async function createBookingSlots() {
   console.log(`seed:local: ${created} new slots for the booking screen (${unpublished} unpublished), from ${String(FIRST_HOUR).padStart(2, "0")}:00.`);
 }
 if (reset) await createBookingSlots();
+
+// --- this week's bookings, for the therapist's weekly summary (--reset only) ------------------
+// Only a slot that has not started can be booked or withdrawn, so this uses what is left of Sunday to
+// Thursday. One booking is then withdrawn: it keeps its patient_id and must not show in the summary.
+// Safe to repeat: bookings already in this week count toward the total.
+const WEEK_BOOKINGS = 4;
+
+async function createWeekBookings() {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone });
+  const sunday = addDays(today, -new Date(`${today}T12:00:00Z`).getUTCDay());
+  const range = new URLSearchParams({
+    from: zonedToIso(sunday, "00:00", timeZone),
+    to: zonedToIso(addDays(sunday, 5), "00:00", timeZone), // Friday 00:00
+  });
+  const slots = await appointments(`/slots?${range}`);
+  const free = slots.filter((slot) => slot.status === "free" && slot.published && Date.parse(slot.start_time) > Date.now());
+  const booked = slots.filter((slot) => slot.status === "booked").length;
+  const toKeep = Math.max(0, WEEK_BOOKINGS - booked);
+  const toWithdraw = slots.some((slot) => slot.status === "cancelled" && slot.patient_id) ? 0 : 1;
+  const count = Math.min(toKeep + toWithdraw, free.length);
+
+  let withdrawn = 0;
+  for (let i = 0; i < count; i++) {
+    const slot = free[Math.floor((i * free.length) / count)]; // spread over the days that are left
+    const patient = patients[(booked + i) % patients.length];
+    const patientToken = signToken({ role: "patient", therapistId, patientId: patient.patient_id }, settings);
+    const path = `/slots/${encodeURIComponent(slot.slot_id)}`;
+    await call(env.APPOINTMENTS_URL, `${path}/booking`, patientToken, "POST");
+    if (i >= toKeep) {
+      await appointments(`${path}/cancel`, "POST");
+      withdrawn++;
+    }
+  }
+  console.log(`seed:local: this week: ${count - withdrawn} new bookings, ${withdrawn} booked and then withdrawn.`);
+  if (count < toKeep + toWithdraw) console.log("seed:local: not enough future slots are left in this week (Sunday to Thursday).");
+}
+if (reset) await createWeekBookings();
 
 // --- demo summaries for the patient's screen (--reset only) -----------------------------------
 

@@ -1,0 +1,93 @@
+/* The same card and week navigation as the booking screen. */
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3) var(--s5);
+  margin-block-end: var(--s5);
+}
+
+.range {
+  margin-block-start: var(--s1);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.weekNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: var(--s5);
+  border: 1px solid var(--harbor);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--harbor);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.navLink:hover {
+  background: var(--paper);
+}
+
+.day + .day {
+  margin-block-start: var(--s5);
+}
+
+.dayHead {
+  padding-block-end: var(--s2);
+  border-block-end: 1px solid var(--rule);
+  font-size: var(--text-md);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  padding-block: var(--s3);
+  border-block-end: 1px solid var(--rule);
+}
+
+.row:last-child {
+  border-block-end: 0;
+}
+
+.time {
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}
