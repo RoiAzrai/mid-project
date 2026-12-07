@@ -18,6 +18,9 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 # The dev login's users and last-login files. A new named volume copies this folder's owner and mode.
 RUN install -d -o node -g node -m 700 /data/users
+# npm run create-therapist (deploy/README.md): the script and the two files it imports.
+COPY --from=build /app/scripts/create-therapist.mjs ./scripts/
+COPY --from=build /app/src/lib/dev-users.ts /app/src/lib/passwords.ts ./src/lib/
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]
