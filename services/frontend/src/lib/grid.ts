@@ -24,6 +24,8 @@ export type GridCell = {
   name: string | null;
   /** An appointment that has ended. */
   past: boolean;
+  /** The hour has not started yet: only then may the availability editor change it. */
+  upcoming: boolean;
 };
 
 export type GridDay = { date: string; weekday: number; cells: GridCell[] };
@@ -83,6 +85,7 @@ export function buildScheduleGrid({ dates, timeZone, now, slots, patients }: Inp
     date,
     weekday: weekdayOf(date),
     cells: GRID_HOURS.map((hour): GridCell => {
+      const start = zonedToIso(date, `${pad(hour)}:00`, timeZone);
       const empty: GridCell = {
         hour,
         state: "empty",
@@ -93,6 +96,7 @@ export function buildScheduleGrid({ dates, timeZone, now, slots, patients }: Inp
         patientId: null,
         name: null,
         past: false,
+        upcoming: start !== null && Date.parse(start) > now.getTime(),
       };
       const slot = byCell.get(`${date}T${hour}`);
       if (!slot) return empty;
@@ -109,13 +113,21 @@ export function buildScheduleGrid({ dates, timeZone, now, slots, patients }: Inp
         };
       }
       // A free slot that has started can no longer be booked or changed.
-      const start = zonedToIso(date, empty.startText, timeZone);
-      if (start === null || Date.parse(start) <= now.getTime()) return empty;
+      if (!empty.upcoming) return empty;
       return slot.published
         ? { ...empty, state: "open", endText: clockIn(slot.end_time, timeZone), slotId: slot.slot_id }
         : { ...empty, hidden: true, slotId: slot.slot_id };
     }),
   }));
+}
+
+export type CellAction = "open" | "hide" | "publish" | "cancel";
+
+/** What the availability editor offers. Never anything on a booked or a started hour. */
+export function cellActions(cell: GridCell): CellAction[] {
+  if (cell.state === "booked" || !cell.upcoming) return [];
+  if (cell.state === "open") return ["hide", "cancel"];
+  return cell.hidden ? ["publish", "cancel"] : ["open"];
 }
 
 export type DayAppointment = {

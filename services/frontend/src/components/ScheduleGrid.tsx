@@ -11,19 +11,21 @@ import styles from "./ScheduleGrid.module.css";
 
 const EMPTY_NAME = "אין פגישה ואין שעה פתוחה";
 const NOTHING_IN_DAY = "אין פגישות או שעות פתוחות";
+const HIDDEN_LABEL = "מוסתר";
 
 type Props = {
   days: GridDay[];
   caption: string;
-  /** For the availability editor: a control under a cell's content. */
+  /** For the availability editor: a control under a cell's content. With it, hidden slots are drawn too. */
   renderAction?: (day: GridDay, cell: GridCell) => ReactNode;
 };
 
 const clock = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 
 /** Day, date, time range and state; an appointment also names the patient. */
-export function gridCellName(day: Pick<GridDay, "date">, cell: GridCell): string {
+export function gridCellName(day: Pick<GridDay, "date">, cell: GridCell, editing = false): string {
   const when = `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText} עד ${cell.endText}`;
+  if (editing && cell.hidden) return `${when}, ${HIDDEN_LABEL}`;
   if (cell.state === "booked") return `${when}, ${SCHEDULED_LABEL}${cell.past ? ", עבר" : ""}, ${cell.name}`;
   return `${when}, ${cell.state === "open" ? OPEN_LABEL : EMPTY_NAME}`;
 }
@@ -36,9 +38,13 @@ function Time({ cell }: { cell: GridCell }) {
   );
 }
 
-function CellContent({ day, cell }: { day: GridDay; cell: GridCell }) {
-  const name = gridCellName(day, cell);
-  if (cell.state === "empty") return <span className="visually-hidden">{name}</span>;
+/** What a cell shows: only the editor tells a hidden slot from an empty hour. */
+const lookOf = (cell: GridCell, editing: boolean) => (editing && cell.hidden ? "hidden" : cell.state);
+
+function CellContent({ day, cell, editing }: { day: GridDay; cell: GridCell; editing: boolean }) {
+  const name = gridCellName(day, cell, editing);
+  const look = lookOf(cell, editing);
+  if (look === "empty") return <span className="visually-hidden">{name}</span>;
 
   const visible = (
     <>
@@ -49,11 +55,11 @@ function CellContent({ day, cell }: { day: GridDay; cell: GridCell }) {
           <Badge>{SCHEDULED_LABEL}</Badge>
         </>
       ) : (
-        <span className={styles.openText}>{OPEN_LABEL}</span>
+        <span className={styles.openText}>{look === "hidden" ? HIDDEN_LABEL : OPEN_LABEL}</span>
       )}
     </>
   );
-  const className = `${styles.box} ${styles[cell.state]} ${cell.past ? styles.past : ""}`;
+  const className = `${styles.box} ${styles[look]} ${cell.past ? styles.past : ""}`;
   if (cell.patientId) {
     return (
       <Link className={className} href={`/therapist/patients/${encodeURIComponent(cell.patientId)}`} aria-label={name}>
@@ -72,6 +78,15 @@ function CellContent({ day, cell }: { day: GridDay; cell: GridCell }) {
 }
 
 export function ScheduleGrid({ days, caption, renderAction }: Props) {
+  const editing = renderAction !== undefined;
+  const columns = days.map((day) => ({
+    day,
+    cells: day.cells.map((cell) => {
+      const action = renderAction?.(day, cell);
+      const look = lookOf(cell, editing);
+      return { cell, action, look, drawn: look !== "empty" || Boolean(action) };
+    }),
+  }));
   return (
     <>
       <section
@@ -90,22 +105,22 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
             {clock(LAST_HOUR + 1)}
           </bdi>
         </div>
-        {days.map((day) => (
+        {columns.map(({ day, cells }) => (
           <section key={day.date} className={styles.day} aria-labelledby={`grid-${day.date}`}>
             <h2 id={`grid-${day.date}`} className={styles.dayHead}>
               <span>{weekdayName(day.date)}</span>
               <span className={styles.date}>{dayMonth(day.date)}</span>
             </h2>
             <ul className={styles.cells}>
-              {day.cells.map((cell) => (
-                <li key={cell.hour} className={cell.state === "empty" ? styles.emptyCell : styles.cell} data-state={cell.state}>
-                  <CellContent day={day} cell={cell} />
-                  {renderAction?.(day, cell)}
+              {cells.map(({ cell, action, look, drawn }) => (
+                <li key={cell.hour} className={drawn ? styles.cell : styles.emptyCell} data-state={look}>
+                  <CellContent day={day} cell={cell} editing={editing} />
+                  {action}
                 </li>
               ))}
             </ul>
             {/* Only a narrow screen needs this: there the empty hours are not drawn. */}
-            {day.cells.every((cell) => cell.state === "empty") && <p className={styles.nothing}>{NOTHING_IN_DAY}</p>}
+            {cells.every(({ drawn }) => !drawn) && <p className={styles.nothing}>{NOTHING_IN_DAY}</p>}
           </section>
         ))}
       </section>
@@ -120,6 +135,12 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
             <span className={`${styles.swatch} ${styles.open}`} aria-hidden="true" />
             {OPEN_LABEL}
           </li>
+          {editing && (
+            <li>
+              <span className={`${styles.swatch} ${styles.hidden}`} aria-hidden="true" />
+              {HIDDEN_LABEL}
+            </li>
+          )}
           <li>
             <span className={`${styles.swatch} ${styles.blank}`} aria-hidden="true" />
             {EMPTY_NAME}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Note } from "./api/schemas";
-import { isNoteId, isPatientId, noteViews, therapistErrorMessage } from "./therapist-text";
+import { availabilityErrorMessage, isNoteId, isPatientId, isSlotId, noteViews, therapistErrorMessage } from "./therapist-text";
 
 const ZONE = "Asia/Jerusalem";
 const ID = "20261207T080000000000Z-0123456789abcdef";
@@ -65,5 +65,28 @@ describe("the note list model", () => {
     const views = noteViews([note({ s3_key: "pdf/secret-key.pdf" }), note({ patient_id: "patient-2" })], "patient-1", ZONE);
     expect(views).toHaveLength(1);
     expect(JSON.stringify(views)).not.toContain("secret-key");
+  });
+});
+
+describe("availability error messages", () => {
+  const CONFLICT =
+    "לא ניתן לבצע את הפעולה: ייתכן שהשעה חופפת לשעה אחרת, גם כזו שאינה מופיעה בטבלה, או שמצבה השתנה בינתיים. הנתונים עודכנו.";
+  it.each([
+    ["forbidden", "אין לך הרשאה לפעולה הזו."],
+    ["not-found", "השעה לא נמצאה. הנתונים עודכנו."],
+    ["conflict", CONFLICT],
+    ["invalid-input", "לא ניתן לבצע את הפעולה על השעה הזו. ייתכן שהיא כבר עברה."],
+    ["failed", "אירעה שגיאה. נסו שוב."],
+    ["timeout", "אירעה שגיאה. נסו שוב."],
+    ["unavailable", "אירעה שגיאה. נסו שוב."],
+    ["bad-response", "אירעה שגיאה. נסו שוב."],
+  ] as const)("%s", (kind, message) => {
+    expect(availabilityErrorMessage(kind)).toBe(message);
+  });
+
+  it("accepts only the service's slot id format", () => {
+    expect(isSlotId("2026-12-14T07:00:00Z")).toBe(true);
+    for (const bad of ["", "../x", "2026-12-14T07:00:00+02:00", "2026-12-14T07:00:00Z/booking", " 2026-12-14T07:00:00Z", 5, null])
+      expect(isSlotId(bad)).toBe(false);
   });
 });

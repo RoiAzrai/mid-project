@@ -14,6 +14,7 @@ const cell = (hour: number, over: Partial<GridCell> = {}): GridCell => ({
   patientId: null,
   name: null,
   past: false,
+  upcoming: true,
   ...over,
 });
 const booked = (hour: number, over: Partial<GridCell> = {}) =>
@@ -100,6 +101,33 @@ describe("ScheduleGrid", () => {
     );
     expect(html.match(/<button/g)).toHaveLength(1);
     expect(render(days)).not.toContain("<button");
+  });
+
+  const edit = (cells: GridCell[]) =>
+    renderToStaticMarkup(
+      <ScheduleGrid days={[day("2026-12-07", cells)]} caption="c" renderAction={(_, c) => (c.upcoming && c.state !== "booked" ? <button>x</button> : null)} />,
+    );
+
+  it("shows a hidden slot to the editor: its time, the word and its name", () => {
+    const html = edit([cell(11, { hidden: true, slotId: "s" })]);
+    expect(html).toMatch(/<bdi dir="ltr"[^>]*>11:00–11:50<\/bdi>/);
+    expect(html).toMatch(/class="[^"]*hidden[^"]*"/);
+    expect(html).toContain('<span class="visually-hidden">יום שני, 7 בדצמבר, 11:00 עד 11:50, מוסתר</span>');
+    expect(html).toContain('data-state="hidden"');
+  });
+
+  it('adds "מוסתר" to the editor\'s legend', () => {
+    const legend = edit([cell(8)]).split('id="schedule-legend"')[1];
+    expect(legend.match(/<li/g)).toHaveLength(4);
+    expect(legend).toContain("מוסתר");
+  });
+
+  // A narrow screen does not draw the cells with this class.
+  it("keeps an empty hour with an action drawn on a narrow screen, and not one without", () => {
+    expect(edit([cell(8)])).not.toMatch(/<li[^>]*class="[^"]*emptyCell/);
+    expect(edit([cell(8)])).not.toContain("אין פגישות או שעות פתוחות");
+    expect(edit([cell(8, { upcoming: false })])).toMatch(/<li[^>]*class="[^"]*emptyCell/);
+    expect(edit([cell(8, { upcoming: false })])).toContain("אין פגישות או שעות פתוחות");
   });
 
   it("names a cell by day, date, time range and state", () => {

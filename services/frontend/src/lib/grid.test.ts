@@ -4,6 +4,7 @@ import type { Patient, Slot } from "./api/schemas";
 import {
   boundsText,
   buildScheduleGrid,
+  cellActions,
   dayBounds,
   type GridDay,
   isWorkingDay,
@@ -72,6 +73,7 @@ describe("the schedule grid model", () => {
       patientId: "p1",
       name: "נועה דמו",
       past: false,
+      upcoming: true,
     });
   });
 
@@ -307,5 +309,36 @@ describe("the day view", () => {
     expect(["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"].every(isWorkingDay)).toBe(true);
     expect(isWorkingDay("2026-12-11")).toBe(false);
     expect(isWorkingDay("2026-12-12")).toBe(false);
+  });
+});
+
+describe("what the availability editor offers on a cell", () => {
+  const now = new Date("2026-12-07T09:00:00Z"); // Monday 11:00 in Jerusalem
+  const actions = (slots: Slot[], hour: number, date = "2026-12-07") => cellActions(at(build(slots, { now }), date, hour));
+  const AT_NOON = "2026-12-07T10:00:00Z"; // 12:00
+
+  it("offers opening an empty future hour", () => {
+    expect(actions([], 12)).toEqual(["open"]);
+    expect(actions([slot(AT_NOON, { status: "cancelled" })], 12)).toEqual(["open"]);
+  });
+
+  it("offers hiding or cancelling an open slot", () => {
+    expect(actions([free(AT_NOON)], 12)).toEqual(["hide", "cancel"]);
+  });
+
+  it("offers publishing or cancelling a hidden slot", () => {
+    expect(actions([free(AT_NOON, { published: false })], 12)).toEqual(["publish", "cancel"]);
+  });
+
+  it("offers nothing on a booked slot, so a booking is never cancelled from here", () => {
+    expect(actions([slot(AT_NOON)], 12)).toEqual([]);
+  });
+
+  it("offers nothing on an hour that has started or passed", () => {
+    expect(actions([], 11)).toEqual([]); // starts now
+    expect(actions([], 9)).toEqual([]);
+    expect(actions([], 16, "2026-12-06")).toEqual([]);
+    expect(actions([free("2026-12-07T08:00:00Z")], 10)).toEqual([]);
+    expect(actions([free("2026-12-07T08:00:00Z", { published: false })], 10)).toEqual([]);
   });
 });

@@ -1,0 +1,26 @@
+/* The status line stays in view while the therapist works down the grid. */
+.live {
+  position: sticky;
+  inset-block-start: var(--s2);
+  z-index: 1;
+}
+
+.live:not(:empty) {
+  margin-block-end: var(--s4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: var(--s1);
+  padding-block: var(--s1);
+}
+
+.actions button {
+  min-block-size: 2rem;
+  padding-block: var(--s1);
+  padding-inline: var(--s2);
+  font-size: var(--text-sm);
+}

@@ -93,6 +93,14 @@ a.booked:focus-visible {
   color: var(--harbor);
 }
 
+/* A hidden slot, in the editor only: dashed and named, so it is not told by colour alone. */
+.hidden {
+  border-style: dashed;
+  border-color: var(--ochre);
+  background: var(--ochre-bg);
+  color: var(--ochre);
+}
+
 /* An ended appointment: grey and dashed, so it is not told by colour alone. */
 .booked.past {
   border-style: dashed;

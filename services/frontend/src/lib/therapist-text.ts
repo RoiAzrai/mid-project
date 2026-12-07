@@ -33,7 +33,39 @@ export function therapistErrorMessage(kind: ApiErrorKind): string {
   });
 }
 
+export const AVAILABILITY_MESSAGES = {
+  forbidden: "אין לך הרשאה לפעולה הזו.",
+  slotMissing: "השעה לא נמצאה. הנתונים עודכנו.",
+  conflict:
+    "לא ניתן לבצע את הפעולה: ייתכן שהשעה חופפת לשעה אחרת, גם כזו שאינה מופיעה בטבלה, או שמצבה השתנה בינתיים. הנתונים עודכנו.",
+  refused: "לא ניתן לבצע את הפעולה על השעה הזו. ייתכן שהיא כבר עברה.",
+  generic: THERAPIST_MESSAGES.generic,
+} as const;
+
+/** The status line of the availability editor after a write succeeded. */
+export const AVAILABILITY_SUCCESS = {
+  open: "השעה נפתחה",
+  hide: "השעה הוסתרה",
+  publish: "השעה פורסמה",
+  cancel: "השעה בוטלה",
+} as const;
+
+export function availabilityErrorMessage(kind: ApiErrorKind): string {
+  return messageFor(kind, {
+    forbidden: AVAILABILITY_MESSAGES.forbidden,
+    "not-found": AVAILABILITY_MESSAGES.slotMissing,
+    conflict: AVAILABILITY_MESSAGES.conflict,
+    "invalid-input": AVAILABILITY_MESSAGES.refused,
+    failed: AVAILABILITY_MESSAGES.generic,
+    timeout: AVAILABILITY_MESSAGES.generic,
+    unavailable: AVAILABILITY_MESSAGES.generic,
+    "bad-response": AVAILABILITY_MESSAGES.generic,
+  });
+}
+
 // Checked before an id becomes part of a service path.
+// A slot's id is its UTC start time (appointments-service slots.py).
+export const isSlotId = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value);
 export const isPatientId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const isNoteId = (value: unknown): value is string => typeof value === "string" && /^\d{8}T\d{12}Z-[0-9a-f]{16}$/.test(value);
 
