@@ -29,7 +29,6 @@ readonly NOTES_TABLE="therabrief-notes"
 readonly APPOINTMENTS_TABLE="therabrief-appointments"
 readonly APPOINTMENTS_INDEX="patient-index"
 readonly -a TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE")
-readonly -a REPOS=(records appointments ai frontend)
 readonly SECRET_NAME="therabrief/dev/dev-jwt-secret"
 readonly BUCKET_PREFIX="therabrief-files"
 readonly PORT_FORWARD_LOCAL_PORT=8080

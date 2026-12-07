@@ -90,7 +90,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 | G5 | **Variable** `CD_ENABLED` = `true` | After the first manual deploy passed (so `last-good-sha` exists) |
 | G6 | Settings → Actions → General: workflow permissions **read**; fork pull request workflows **require approval** | Any time |
 | G7 | No GitHub environment: it would change the OIDC subject the role trusts. If you add one, the trust `sub` must become `repo:RoiAzrai/mid-project:environment:<name>` | — |
-| G8 | Review day: set `CD_ENABLED` = `false` **before** running the teardown | 15-12 |
+| G8 | Teardown day: set `CD_ENABLED` = `false` **before** running the teardown | Wed 16-12 |
 
 ## How settings reach the instance
 
@@ -114,6 +114,8 @@ Then open `http://localhost:8080`. The bucket's CORS already allows this origin.
 
 ## Teardown
 
+On **Wed 16-12**, the day after the review.
+
 **First set the GitHub variable `CD_ENABLED` to `false` (MANUAL G8).** Otherwise every push to `main` fails with "no running instance".
 
 ```bash
@@ -121,7 +123,9 @@ deploy/99-teardown.sh                                  # dry run: lists what it 
 DRY_RUN=0 deploy/99-teardown.sh --yes <account-id>     # deletes
 ```
 
-It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the ECR repositories with their images, the bucket after emptying every object version, the 3 tables, and the secret (`--force-delete-without-recovery`, so the name is free again at once). Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
+It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the bucket after emptying every object version, the 3 tables, the secret (`--force-delete-without-recovery`, so the name is free again at once) and the transcription jobs named `therabrief-*`. Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
+
+**Manual:** the script does not touch ECR (nothing here uses it). Check the ECR console in us-east-1 for repositories left from earlier runs.
 
 ## Monthly cost (us-east-1, on-demand, approximate)
 

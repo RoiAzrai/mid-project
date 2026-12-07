@@ -134,6 +134,19 @@
       "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/*"
     },
     {
+      "Sid": "TranscribeListForTeardown",
+      "Effect": "Allow",
+      "Action": "transcribe:ListTranscriptionJobs",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
+      "Sid": "TranscribeDeleteOwnJobs",
+      "Effect": "Allow",
+      "Action": "transcribe:DeleteTranscriptionJob",
+      "Resource": "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*"
+    },
+    {
       "Sid": "SsmOnOwnInstance",
       "Effect": "Allow",
       "Action": ["ssm:StartSession", "ssm:SendCommand"],

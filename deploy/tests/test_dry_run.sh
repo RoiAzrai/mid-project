@@ -76,6 +76,8 @@ case "$1 ${2:-}" in
     elif [[ ! -f $FAKE_DIR/listed ]]; then : >"$FAKE_DIR/listed"; echo '{"Objects":[{"Key":"pdf/x","VersionId":"null"}],"Quiet":true}'
     else echo '{"Objects":[],"Quiet":true}'; fi ;;
   "secretsmanager describe-secret") have || missing ResourceNotFoundException ;;
+  # One name that only contains the prefix: the teardown must leave it alone.
+  "transcribe list-transcription-jobs") if have; then printf 'therabrief-job1\ttherabrief-job2\tother-therabrief-job\n'; fi ;;
   "iam get-role") have || missing NoSuchEntity ;;
   "iam get-instance-profile") if have; then echo therabrief-ec2; else missing NoSuchEntity; fi ;;
   "iam get-open-id-connect-provider")
@@ -575,7 +577,10 @@ done
 FAKE_OIDC_TAG=None deploy 99-teardown.sh existing 0
 check "teardown leaves an OIDC provider that is not tagged Project=therabrief" \
   bash -c "grep -q 'not tagged Project=therabrief: left in place' '$TMP/out' && ! grep -q delete-open-id-connect-provider '$TMP/out'"
-check "teardown dry run prints 4 delete-repository" [ "$(grep -c 'delete-repository' "$TMP/out")" -eq 4 ]
+check "teardown dry run prints 2 delete-transcription-job" [ "$(grep -c 'delete-transcription-job' "$TMP/out")" -eq 2 ]
+check "teardown never deletes a transcription job that is not therabrief-*" bash -c "! grep -q 'other-therabrief-job' '$TMP/out'"
+check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
+check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
 check "teardown dry run prints 3 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 3 ]
 
 deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
@@ -590,8 +595,8 @@ check "teardown --yes under DRY_RUN=1 stays a dry run" log_has_no_changes
 deploy 99-teardown.sh existing 0 --yes "$ACCT"
 order=(terminate-instances release-address delete-security-group remove-role-from-instance-profile
   delete-instance-profile delete-role-policy detach-role-policy "iam delete-role " \
-  "iam delete-role --role-name therabrief-github-deploy" delete-open-id-connect-provider delete-repository
-  delete-objects delete-bucket delete-table delete-secret describe-volumes)
+  "iam delete-role --role-name therabrief-github-deploy" delete-open-id-connect-provider
+  delete-objects delete-bucket delete-table delete-secret delete-transcription-job describe-volumes)
 last=0 in_order=1
 for op in "${order[@]}"; do
   line=$(grep -nF -- "$op" "$TMP/log" | head -1 | cut -d: -f1)
@@ -600,7 +605,7 @@ for op in "${order[@]}"; do
 done
 check "teardown --yes deletes in the planned order" [ "$in_order" -eq 1 ]
 deploy 99-teardown.sh empty 0
-check "teardown on an empty account finds nothing" bash -c "grep -q 'no instances' '$TMP/out' && grep -q 'no bucket' '$TMP/out'"
+check "teardown on an empty account finds nothing" bash -c "grep -q 'no instances' '$TMP/out' && grep -q 'no bucket' '$TMP/out' && grep -q 'no transcription jobs' '$TMP/out'"
 check "teardown on an empty account finds no GitHub role or OIDC provider" \
   bash -c "grep -q 'no role therabrief-github-deploy' '$TMP/out' && grep -q 'no OIDC provider' '$TMP/out'"
 

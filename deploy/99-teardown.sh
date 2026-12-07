@@ -112,17 +112,7 @@ else
   info "no OIDC provider"
 fi
 
-# 4. ECR repositories, with their images.
-for repo in "${REPOS[@]}"; do
-  if exists RepositoryNotFoundException aws ecr describe-repositories --repository-names "$repo"; then
-    info "found repository $repo"
-    run aws ecr delete-repository --repository-name "$repo" --force --query repository.repositoryName --output text
-  else
-    info "no repository $repo"
-  fi
-done
-
-# 5. Bucket: every object version and delete marker first, then the bucket.
+# 4. Bucket: every object version and delete marker first, then the bucket.
 owner=(--expected-bucket-owner "$EXPECTED_ACCOUNT_ID")
 if exists '\(404\)|Not Found|NoSuchBucket' aws s3api head-bucket --bucket "$BUCKET" "${owner[@]}"; then
   info "found bucket $BUCKET"
@@ -146,7 +136,7 @@ else
   info "no bucket"
 fi
 
-# 6. Tables.
+# 5. Tables.
 for table in "${TABLES[@]}"; do
   if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$table"; then
     info "found table $table"
@@ -157,7 +147,7 @@ for table in "${TABLES[@]}"; do
   fi
 done
 
-# 7. Secret, without the recovery window, so a fresh setup can reuse the name at once.
+# 6. Secret, without the recovery window, so a fresh setup can reuse the name at once.
 if exists ResourceNotFoundException aws secretsmanager describe-secret --secret-id "$SECRET_NAME"; then
   info "found secret $SECRET_NAME"
   run aws secretsmanager delete-secret --secret-id "$SECRET_NAME" --force-delete-without-recovery \
@@ -165,6 +155,20 @@ if exists ResourceNotFoundException aws secretsmanager describe-secret --secret-
 else
   info "no secret"
 fi
+
+# 7. Transcription jobs named therabrief-*. They cost nothing to keep, so they come after everything that
+# does: a missing Transcribe permission then leaves nothing billable behind.
+jobs=$(lookup aws transcribe list-transcription-jobs --job-name-contains "$PROJECT-" \
+  --query 'TranscriptionJobSummaries[].TranscriptionJobName' --output text)
+found_jobs=0
+for job in $jobs; do
+  # "contains" also matches a name that only has the prefix in the middle.
+  [[ $job == "$PROJECT"-* ]] || continue
+  found_jobs=1
+  info "found transcription job $job"
+  run aws transcribe delete-transcription-job --transcription-job-name "$job"
+done
+(( found_jobs )) || info "no transcription jobs"
 
 # 8. No volume may be left behind (the instance disk is deleted on terminate).
 volumes=$(lookup aws ec2 describe-volumes --filters "Name=tag:Project,Values=$PROJECT" \
@@ -179,6 +183,7 @@ else
   info "no volumes left"
 fi
 
+info "manual step: this script does not touch ECR, check the ECR console yourself for old repositories"
 if is_dry; then
   info "DRY RUN finished: nothing was deleted"
 else
