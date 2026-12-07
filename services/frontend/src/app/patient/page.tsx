@@ -12,6 +12,8 @@ import { upcoming } from "../../lib/upcoming";
 import styles from "./appointments.module.css";
 import { CancelControl } from "./UpcomingAppointments";
 
+export const dynamic = "force-dynamic";
+
 export default async function PatientHome() {
   const timeZone = getConfig().APP_TIME_ZONE;
   const { session, appointments } = await withSession("patient", async (session) => ({
