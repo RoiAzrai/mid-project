@@ -63,8 +63,13 @@ Only after the instructor approves. Run from the repo root.
    aws ssm start-session --target <instance-id>
    cd /opt/therabrief && sudo docker compose exec frontend npm run --silent create-therapist
    ```
-   The password is shown once, in that session. Write it down, then close the session. Run it once: it refuses if the login exists. Never run it through Run Command (it refuses without a terminal).
-9. Open the app through [SSM port-forwarding](#review-day-15-12) (`http://localhost:8080/login`). Plain `http://<EIP>/login` from your IP also works, but sends the password unencrypted.
+   The password is shown once, in that session. Run it once: it refuses if the login exists. Never run it through Run Command (it refuses without a terminal).
+9. **Create the demo data**, in the same session:
+   ```bash
+   sudo docker compose exec frontend npm run --silent seed-demo
+   ```
+   It adds 3 synthetic patients, their notes, 6 slots on the next 3 working days and a login for each patient. Write the passwords down, then close the session. Running it again duplicates nothing: existing logins keep their password (it is not shown again), and slots are added only when there is no future slot. A lost password cannot be recovered: `sudo docker compose exec frontend rm /data/users/dev-users.json` removes **all** logins, then repeat steps 8 and 9.
+10. Open the app through [SSM port-forwarding](#review-day-15-12) (`http://localhost:8080/login`). Plain `http://<EIP>/login` from your IP also works, but sends the password unencrypted.
 
 The logins live on the `users` volume: they survive a deploy and a rollback, and are deleted with the instance.
 

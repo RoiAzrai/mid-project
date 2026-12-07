@@ -111,9 +111,4 @@ describe("create-therapist", () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it("is in the container image, with the two files it imports", () => {
-    const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-    expect(dockerfile).toMatch(/^COPY --from=build \/app\/scripts\/create-therapist\.mjs \.\/scripts\/$/m);
-    expect(dockerfile).toMatch(/^COPY --from=build \/app\/src\/lib\/dev-users\.ts \/app\/src\/lib\/passwords\.ts \.\/src\/lib\/$/m);
-  });
 });

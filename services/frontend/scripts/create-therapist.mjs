@@ -8,9 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { addUser, readUsers } from "../src/lib/dev-users.ts";
 import { hashPassword, newPassword } from "../src/lib/passwords.ts";
-
-// An invented name (synthetic data only), the same as seed-local.mjs uses.
-const THERAPIST_NAME = "ד״ר דנה דמו";
+import { THERAPIST_NAME } from "./demo-data.mjs";
 
 export async function createTherapist({ env, args, interactive, write }) {
   if (!interactive) throw new Error("run it in an interactive terminal: it shows a password");

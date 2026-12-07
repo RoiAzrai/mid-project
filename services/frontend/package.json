@@ -9,7 +9,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "seed:local": "node --experimental-strip-types --no-warnings=ExperimentalWarning --env-file=.env scripts/seed-local.mjs",
-    "create-therapist": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/create-therapist.mjs"
+    "create-therapist": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/create-therapist.mjs",
+    "seed-demo": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/seed-demo.mjs"
   },
   "dependencies": {
     "next": "16.4.6",
