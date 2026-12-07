@@ -19,7 +19,7 @@ x-runtime: &runtime
 services:
   records:
     <<: *runtime
-    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}records:${IMAGE_TAG:-local}
+    image: records:${IMAGE_TAG:-local}
     build: ./services/records-service
     env_file: ${APP_ENV_FILE:-.env}
     expose: ["8002"]
@@ -29,7 +29,7 @@ services:
 
   appointments:
     <<: *runtime
-    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}appointments:${IMAGE_TAG:-local}
+    image: appointments:${IMAGE_TAG:-local}
     build: ./services/appointments-service
     env_file: ${APP_ENV_FILE:-.env}
     expose: ["8001"]
@@ -39,7 +39,7 @@ services:
 
   ai:
     <<: *runtime
-    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}ai:${IMAGE_TAG:-local}
+    image: ai:${IMAGE_TAG:-local}
     build: ./services/ai-service
     env_file: ${APP_ENV_FILE:-.env}
     expose: ["8003"]
@@ -49,7 +49,7 @@ services:
 
   frontend:
     <<: *runtime
-    image: ${ECR_REGISTRY:+${ECR_REGISTRY}/}frontend:${IMAGE_TAG:-local}
+    image: frontend:${IMAGE_TAG:-local}
     build: ./services/frontend
     env_file: ${APP_ENV_FILE:-.env}
     ports: ["80:3000"]

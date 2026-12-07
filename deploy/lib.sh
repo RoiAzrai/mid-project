@@ -2,8 +2,9 @@
 # Shared by every script in deploy/. Sourced, never run. See deploy/README.md.
 # (SC2034 is off for this file: most names here are used only by the scripts that source it.)
 #
-# DRY_RUN=1: AWS commands that change something are printed, not run. EC2 ones are also sent with
-# --dry-run, which checks the permission and creates nothing. Read-only lookups still run.
+# DRY_RUN=1 (the default when DRY_RUN is unset): AWS commands that change something are printed, not
+# run. EC2 ones are also sent with --dry-run, which checks the permission and creates nothing. Read-only
+# lookups still run. DRY_RUN=0 makes the changes: only a real run says so explicitly.
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   echo "lib.sh is sourced by the other scripts, not run" >&2
@@ -49,9 +50,9 @@ DEPLOY_ENV="${DEPLOY_ENV:-$DEPLOY_DIR/deploy.env}"
 [[ -f $DEPLOY_ENV ]] || die "missing $DEPLOY_ENV: copy deploy/deploy.env.example to deploy/deploy.env and fill it in"
 # shellcheck source=/dev/null
 source "$DEPLOY_ENV"
-DRY_RUN="${DRY_RUN:-0}"
+DRY_RUN="${DRY_RUN:-1}"
 
-# The EC2 settings (INSTANCE_TYPE, VOLUME_GB, SWAP_MB, COMPOSE_*) are checked by 50-ec2.sh, their only
+# The EC2 settings (INSTANCE_TYPE, VOLUME_GB, SWAP_MB, COMPOSE_*, BUILDX_*) are checked by 50-ec2.sh, their only
 # user, so the CD workflow's deploy/deploy.ci.env needs none of them.
 for _key in EXPECTED_ACCOUNT_ID EXPECTED_USER_ARN_SUFFIX AWS_REGION \
   DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS; do
@@ -69,7 +70,6 @@ unset _key
 # The CLI reads the region from here, so a different profile region cannot be used by mistake.
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" AWS_PAGER=""
 BUCKET="$BUCKET_PREFIX-$EXPECTED_ACCOUNT_ID-$AWS_REGION"
-ECR_REGISTRY="$EXPECTED_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
 OIDC_PROVIDER_ARN="arn:aws:iam::$EXPECTED_ACCOUNT_ID:oidc-provider/$OIDC_HOST"
 
 # --- Safety --------------------------------------------------------------------------------------
@@ -82,7 +82,7 @@ check_identity() {
   [[ $arn != *":root" ]] || die "refusing to run as the root user"
   [[ $arn == *"$EXPECTED_USER_ARN_SUFFIX" ]] || die "wrong identity: the ARN must end in $EXPECTED_USER_ARN_SUFFIX"
   if is_dry; then
-    info "identity ok, region $AWS_REGION. DRY RUN: nothing will be changed"
+    info "identity ok, region $AWS_REGION. DRY RUN: nothing will be changed (DRY_RUN=0 for a real run)"
   else
     info "identity ok, region $AWS_REGION"
   fi

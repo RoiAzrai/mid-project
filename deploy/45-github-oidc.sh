@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Step 4b (free). GitHub Actions CD (M4.4): the OIDC identity provider for token.actions.githubusercontent.com
 # and the role therabrief-github-deploy that .github/workflows/cd.yaml assumes. Trust: deploy/iam/github-trust.json
-# (only this repository's main branch). Inline policy: deploy/iam/github-deploy-policy.json (ECR push to the
-# 4 repositories, SSM Run Command on the therabrief instance). An account has one provider per URL: if one
-# already exists (for example another project's), it is reused and left untagged.
+# (only this repository's main branch). Inline policy: deploy/iam/github-deploy-policy.json (SSM Run
+# Command on the therabrief instance, nothing else: the instance builds the images itself, there is no
+# registry). An account has one provider per URL: if one already exists (for example another project's),
+# it is reused and left untagged.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"

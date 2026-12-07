@@ -10,7 +10,7 @@ Every script:
 - stops unless `aws sts get-caller-identity` returns `EXPECTED_ACCOUNT_ID` **and** an ARN ending in `EXPECTED_USER_ARN_SUFFIX` (`:user/roi`), and the region is `us-east-1`. Root is always refused
 - is safe to re-run: it finds existing resources by name or tag and doesn't create them again
 - tags what it creates with `Project=therabrief` and `Name=<name>`
-- supports `DRY_RUN=1`: changes are printed, not made. EC2 changes are also sent with `--dry-run`, which checks your permission and creates nothing. Read-only lookups still run.
+- is a **dry run unless `DRY_RUN=0`**: with `DRY_RUN` unset (or `=1`) changes are printed, not made. EC2 changes are also sent with `--dry-run`, which checks your permission and creates nothing. Read-only lookups still run. Every real run below says `DRY_RUN=0`.
 
 ## Manual steps (before any script)
 
@@ -29,14 +29,12 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | 0 | `deploy/00-preflight.sh` | Read-only: AWS CLI v2, session-manager-plugin, Docker, identity, region, default VPC | free |
 | 1 | `deploy/10-network.sh <your IP>` | Security group `therabrief-web` (port 80 from your `/32`, outbound 443 only, no port 22) and Elastic IP `therabrief-eip` | 💰 EIP |
 | 2 | `deploy/20-data.sh` | 3 DynamoDB tables, S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
-| 3 | `deploy/30-ecr.sh` | 4 ECR repositories: tags can't be overwritten, scan on push, lifecycle rule | 💰 once images are pushed |
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile | free |
-| 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (ECR push to the 4 repos, SSM Run Command on the `therabrief` instance). **Ask the instructor first** whether OIDC is allowed | free |
+| 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
 | 5 | `deploy/50-ec2.sh` | Instance `therabrief-app` (`t3.small`, 20 GB encrypted gp3, IMDSv2, `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
 | any time | `deploy/set-my-ip.sh [IP]` | Port 80 open to this IP only. No IP: detects yours and asks | free |
-| any time | `deploy/push-images.sh` | Builds the 4 images (`linux/amd64`) at a clean `HEAD` and pushes them tagged with the full SHA | 💰 ECR storage |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
-| last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `--yes <account-id>` | stops the costs |
+| last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
 
 ## First deploy
 
@@ -45,19 +43,18 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
    ```bash
    DRY_RUN=1 deploy/10-network.sh <your IP>
    DRY_RUN=1 deploy/20-data.sh
-   DRY_RUN=1 deploy/30-ecr.sh
    DRY_RUN=1 deploy/40-iam.sh
    DRY_RUN=1 deploy/45-github-oidc.sh
    DRY_RUN=1 deploy/50-ec2.sh
    ```
    In a dry run on an empty account, later steps can't see what earlier steps would have created. They use `*-DRYRUN` placeholder ids and only print those commands.
-3. **After instructor approval**, run them for real in the same order, without `DRY_RUN`. Wait about 15 seconds between `40-iam.sh` and `50-ec2.sh`, because a new instance profile takes a moment to reach EC2.
+3. **After instructor approval**, run them for real in the same order, each with `DRY_RUN=0` (for example `DRY_RUN=0 deploy/10-network.sh <your IP>`). Wait about 15 seconds between `40-iam.sh` and `50-ec2.sh`, because a new instance profile takes a moment to reach EC2.
 4. Wait until the instance is `Online` in SSM, then until first boot is done:
    ```bash
    aws ssm describe-instance-information --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text
    aws ssm start-session --target <instance-id>     # then: sudo cloud-init status --wait   (must say: done)
    ```
-5. From a clean tree: `deploy/push-images.sh`, then `deploy/ssm-deploy.sh $(git rev-parse HEAD)`.
+5. `DRY_RUN=0 deploy/ssm-deploy.sh <full SHA>`. The instance fetches that commit from GitHub (it must be on `DEPLOY_BRANCH` there, so push it first) and builds the images itself.
 6. From home, open `http://<EIP>/login`.
 
 `<instance-id>`:
@@ -72,7 +69,7 @@ On every push to `main` (and by hand), `.github/workflows/cd.yaml`:
 
 1. **gate**: `deploy/cd-check.sh gate`. If the repository variable `CD_ENABLED` is not `true`, the run is skipped with a notice and stays green. If it is `true` but the secret or the region is missing, the run fails.
 2. **ci**: the full `ci.yaml`, as a reusable workflow.
-3. **deploy**: checks the commit is on `main`, assumes `therabrief-github-deploy` through OIDC (session `therabrief-cd`, which is what `deploy/deploy.ci.env` expects), writes `deploy.env` to `$RUNNER_TEMP`, then runs `deploy/push-images.sh` and `deploy/ssm-deploy.sh <SHA>`. The run summary says: deployed, rolled back, or rollback failed.
+3. **deploy**: checks the commit is on `main`, assumes `therabrief-github-deploy` through OIDC (session `therabrief-cd`, which is what `deploy/deploy.ci.env` expects), writes `deploy.env` to `$RUNNER_TEMP`, then runs `deploy/ssm-deploy.sh <SHA>`: the instance fetches that commit from the public repository and builds the images itself (the workflow builds and pushes nothing). The run summary says: deployed, rolled back, or rollback failed.
 
 The logs are public. The role ARN is a secret, the account ID is masked before anything runs, and `ssm-deploy.sh` masks the instance ID. Only the region is a plain variable.
 
@@ -86,7 +83,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 | # | MANUAL | When |
 |---|---|---|
-| G1 | `DRY_RUN=1 deploy/45-github-oidc.sh`, read it, then run it for real | After instructor approval, after `40-iam.sh` |
+| G1 | `DRY_RUN=1 deploy/45-github-oidc.sh`, read it, then run it for real: `DRY_RUN=0 deploy/45-github-oidc.sh` | After instructor approval, after `40-iam.sh` |
 | G2 | Repository → Settings → Secrets and variables → Actions → **secret** `AWS_DEPLOY_ROLE_ARN` = output of `aws iam get-role --role-name therabrief-github-deploy --query Role.Arn --output text` | After G1 |
 | G3 | **Variable** `AWS_REGION` = `us-east-1` | Any time |
 | G4 | **Branch protection on `main`:** require a pull request, require the check `ci / all checks passed`, block force-pushes and deletion, no bypass. The deploy role can run commands as root on the instance, so check this is really on | Before G5 |
@@ -113,15 +110,15 @@ aws ssm start-session --target <instance-id> \
 
 Then open `http://localhost:8080`. The bucket's CORS already allows this origin.
 
-**Fallback:** `deploy/set-my-ip.sh` from the laptop on site. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
+**Fallback:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
 
 ## Teardown
 
 **First set the GitHub variable `CD_ENABLED` to `false` (MANUAL G8).** Otherwise every push to `main` fails with "no running instance".
 
 ```bash
-deploy/99-teardown.sh                        # dry run: lists what it found and what it would delete
-deploy/99-teardown.sh --yes <account-id>     # deletes
+deploy/99-teardown.sh                                  # dry run: lists what it found and what it would delete
+DRY_RUN=0 deploy/99-teardown.sh --yes <account-id>     # deletes
 ```
 
 It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the ECR repositories with their images, the bucket after emptying every object version, the 3 tables, and the secret (`--force-delete-without-recovery`, so the name is free again at once). Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
