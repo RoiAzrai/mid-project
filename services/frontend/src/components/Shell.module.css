@@ -114,6 +114,7 @@
 @media (max-width: 48rem) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr; /* on a short page the free height goes to the content, not the top bar */
   }
 
   .sidebar {
