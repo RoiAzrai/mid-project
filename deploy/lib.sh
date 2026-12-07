@@ -19,7 +19,7 @@ readonly REQUIRED_REGION="us-east-1"
 readonly PROJECT=therabrief
 readonly SG_NAME="therabrief-web"
 readonly EIP_NAME="therabrief-eip"
-readonly INSTANCE_NAME="therabrief-app"
+readonly INSTANCE_NAME="RoiAzrai-TheraBrief"
 readonly ROLE_NAME="therabrief-ec2"
 readonly PROFILE_NAME="therabrief-ec2"
 readonly ROLE_POLICY_NAME="therabrief-ec2-app"
@@ -155,7 +155,7 @@ sg_id() {
     --query 'SecurityGroups[0].GroupId' --output text
 }
 
-# instance_ids STATES: ids of the therabrief-app instance in those states (comma separated).
+# instance_ids STATES: ids of the RoiAzrai-TheraBrief instance in those states (comma separated).
 instance_ids() {
   lookup aws ec2 describe-instances \
     --filters "Name=tag:Name,Values=$INSTANCE_NAME" "Name=tag:Project,Values=$PROJECT" \

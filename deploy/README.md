@@ -31,7 +31,7 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | 2 | `deploy/20-data.sh` | 3 DynamoDB tables, S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile. Needs the two Bedrock model IDs in `deploy.env` | free |
 | 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
-| 5 | `deploy/50-ec2.sh` | Instance `therabrief-app` (`INSTANCE_TYPE`, default `t3.large`; `VOLUME_GB`, default 30 GB encrypted gp3; IMDSv2; `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
+| 5 | `deploy/50-ec2.sh` | Instance `RoiAzrai-TheraBrief` (`INSTANCE_TYPE`, default `t3.large`; `VOLUME_GB`, default 30 GB encrypted gp3; IMDSv2; `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
 | any time | `deploy/set-my-ip.sh [IP]` | Port 80 open to this IP only. No IP: detects yours and asks | free |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
 | last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
@@ -86,7 +86,7 @@ The course account may block some regions, which also blocks a `us.` profile tha
 
 `<instance-id>`:
 ```bash
-aws ec2 describe-instances --filters Name=tag:Name,Values=therabrief-app Name=instance-state-name,Values=running \
+aws ec2 describe-instances --filters Name=tag:Name,Values=RoiAzrai-TheraBrief Name=instance-state-name,Values=running \
   --query 'Reservations[].Instances[].InstanceId' --output text
 ```
 
