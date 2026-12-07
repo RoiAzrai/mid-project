@@ -84,6 +84,6 @@ describe("cancelling", () => {
 
   it("409: nothing to cancel", async () => {
     fetchMock.mockResolvedValue(jsonResponse({}, 409));
-    expect(await cancelAppointmentAction(SLOT)).toEqual({ ok: false, message: "אין תור לבטל. הרשימה רועננה." });
+    expect(await cancelAppointmentAction(SLOT)).toEqual({ ok: false, message: "לא ניתן לבטל את התור. הנתונים עודכנו." });
   });
 });

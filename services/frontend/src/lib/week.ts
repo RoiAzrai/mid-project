@@ -129,7 +129,8 @@ export function buildWeek({ startDate, timeZone, now, open, mine }: Input): Week
           const startIso = zonedToIso(date, `${pad(hour)}:00`, timeZone);
           const isPast = startIso === null || Date.parse(startIso) <= now.getTime();
           const slot = openByCell.get(key(date, hour));
-          const state: CellState = mineByCell.has(key(date, hour))
+          const own = mineByCell.get(key(date, hour));
+          const state: CellState = own
             ? "mine"
             : isPast
               ? "past"
@@ -139,7 +140,8 @@ export function buildWeek({ startDate, timeZone, now, open, mine }: Input): Week
           return {
             hour,
             state,
-            slotId: state === "free" ? slot!.slot_id : null,
+            // Only a cell that can be acted on has an id: free to book, or mine and not yet ended to cancel.
+            slotId: state === "free" ? slot!.slot_id : own && Date.parse(own.end_time) > now.getTime() ? own.slot_id : null,
             startText: `${pad(hour)}:00`,
             endText: `${pad(hour)}:${pad(SLOT_MINUTES)}`,
             startIso,

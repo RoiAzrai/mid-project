@@ -65,12 +65,20 @@ describe("what is listed", () => {
     expect(html).not.toContain("–");
   });
 
-  it("marks my own with a check and disables it; a free one is enabled", () => {
+  it("marks my own with a check; it and a free one are enabled and focusable", () => {
     const thursday = dayHtml("2026-12-10");
     expect(thursday).toMatch(/>10:00 ✓</);
     const [free, own] = buttons(thursday);
     expect(free).not.toContain("disabled");
-    expect(own).toContain("disabled");
+    expect(own).not.toContain("disabled");
+    expect(own).not.toContain("tabindex");
+  });
+
+  it("disables my own appointment once it has ended", () => {
+    const over = buildWeek({ startDate: "2026-12-06", timeZone: TZ, now: NOW, open: [], mine: [{ ...mine, ...slot("old", "2026-12-07T08:00:00Z") }] });
+    const markup = renderToStaticMarkup(<WeekGrid week={over} caption="x" selectedIso={null} busy={false} onPick={noop} />);
+    expect(buttons(markup)).toHaveLength(1);
+    expect(buttons(markup)[0]).toContain("disabled");
   });
 
   it("does not list a past hour even if the service returned a slot for it", () => {
@@ -96,6 +104,15 @@ describe("the day badges", () => {
     const markup = renderToStaticMarkup(<WeekGrid week={empty} caption="x" selectedIso={null} busy={false} onPick={noop} />);
     expect(markup.match(/>אין שעות</g)).toHaveLength(5);
     expect(markup.match(/אין שעות פנויות/g)).toHaveLength(5);
+  });
+
+  it("says יש לך תור on a day with only my own appointment", () => {
+    const only = buildWeek({ startDate: "2026-12-06", timeZone: TZ, now: NOW, open: [], mine: [mine] });
+    const markup = renderToStaticMarkup(<WeekGrid week={only} caption="x" selectedIso={null} busy={false} onPick={noop} />);
+    const start = markup.indexOf('<section aria-labelledby="day-2026-12-10"');
+    const thursday = markup.slice(start, markup.indexOf("</section>", start));
+    expect(thursday).toContain(">יש לך תור<");
+    expect(thursday).not.toContain("אין שעות");
   });
 
   it("says עבר when the whole day is past", () => {
@@ -146,6 +163,10 @@ describe("the legend", () => {
     expect(html).toContain("שעה פנויה");
     expect(html).toContain("התור שלי");
     expect(html).toContain("שעה שלא מופיעה אינה זמינה");
+  });
+
+  it("starts with the visible label מקרא, which names the list", () => {
+    expect(html).toMatch(/<p id="legend-title"[^>]*>מקרא<\/p><ul aria-labelledby="legend-title">/);
   });
 
   it("uses no left or right in the class names it renders", () => {

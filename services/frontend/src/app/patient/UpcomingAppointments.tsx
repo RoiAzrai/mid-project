@@ -5,11 +5,13 @@ import { useState, useTransition } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
-import { cancelAppointmentAction } from "./actions";
+import { cancelAppointmentAction, type CancelResult } from "./actions";
 import styles from "./appointments.module.css";
 
-/** Two steps: "ביטול התור" asks, and only "כן, לבטל את התור" cancels. */
-export function CancelControl({ slotId, when }: { slotId: string; when: string }) {
+type Props = { slotId: string; when: string; onDone?: (result: CancelResult) => void };
+
+/** Two steps: "ביטול התור" asks, and only "כן, לבטל את התור" cancels. With onDone, the caller shows the result. */
+export function CancelControl({ slotId, when, onDone }: Props) {
   const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +20,8 @@ export function CancelControl({ slotId, when }: { slotId: string; when: string }
   function cancel() {
     startTransition(async () => {
       const result = await cancelAppointmentAction(slotId);
-      if (!result.ok) setError(result.message);
+      if (onDone) onDone(result);
+      else if (!result.ok) setError(result.message);
       setAsking(false);
       router.refresh(); // the list shows what the service holds, also after a 409
     });

@@ -13,14 +13,15 @@ type Props = {
 /** A time button shows only the start. The accessible name has the day, date, range and state. */
 function TimeButton({ day, cell, selectedIso, busy, onPick }: { day: Day; cell: Cell } & Pick<Props, "selectedIso" | "busy" | "onPick">) {
   const free = cell.state === "free";
-  const selected = free && cell.startIso === selectedIso;
+  const actionable = cell.slotId !== null;
+  const selected = actionable && cell.startIso === selectedIso;
   return (
     <button
       type="button"
       className={`${styles.time} ${free ? styles.free : styles.mine} ${selected ? styles.selected : ""}`}
-      disabled={!free || busy}
+      disabled={!actionable || busy}
       aria-label={cellName(day, cell)}
-      aria-pressed={free ? selected : undefined}
+      aria-pressed={actionable ? selected : undefined}
       onClick={() => onPick(day, cell)}
     >
       {/* An isolated left-to-right run, so "09:00 ✓" is not reordered by the RTL page. */}
@@ -68,21 +69,24 @@ export function WeekGrid({ week, caption, ...rest }: Props) {
           <DayColumn key={day.date} day={day} {...rest} />
         ))}
       </section>
-      <ul className={styles.legend} aria-label="מקרא">
-        <li>
-          <span className={`${styles.swatch} ${styles.free}`} aria-hidden="true">
-            08:00
-          </span>
-          שעה פנויה
-        </li>
-        <li>
-          <span className={`${styles.swatch} ${styles.mine}`} aria-hidden="true">
-            09:00 ✓
-          </span>
-          התור שלי
-        </li>
-        <li>שעה שלא מופיעה אינה זמינה</li>
-      </ul>
+      <div className={styles.legend}>
+        <p id="legend-title" className={styles.legendTitle}>מקרא</p>
+        <ul aria-labelledby="legend-title">
+          <li>
+            <span className={`${styles.swatch} ${styles.free}`} aria-hidden="true">
+              08:00
+            </span>
+            שעה פנויה
+          </li>
+          <li>
+            <span className={`${styles.swatch} ${styles.mine}`} aria-hidden="true">
+              09:00 ✓
+            </span>
+            התור שלי
+          </li>
+          <li>שעה שלא מופיעה אינה זמינה</li>
+        </ul>
+      </div>
     </>
   );
 }

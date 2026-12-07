@@ -8,7 +8,7 @@ export const BOOKING_MESSAGES = {
   taken: "השעה נתפסה, בחר שעה אחרת",
   unavailable: "השעה אינה זמינה",
   cancelForbidden: "אין לך הרשאה לבטל את התור הזה.",
-  cancelNothing: "אין תור לבטל. הרשימה רועננה.",
+  cancelNothing: "לא ניתן לבטל את התור. הנתונים עודכנו.",
   generic: "אירעה שגיאה. נסו שוב.",
 } as const;
 
@@ -71,14 +71,15 @@ export function cellName(day: Pick<Day, "date">, cell: Cell): string {
   return `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText} עד ${cell.endText}, ${STATE_TEXT[cell.state]}`;
 }
 
-export type DayStatus = "free" | "none" | "past" | "inactive";
-const DAY_STATUS_TEXT: Record<DayStatus, string> = { free: "פנוי", none: "אין שעות", past: "עבר", inactive: "לא פעיל" };
+export type DayStatus = "free" | "mine" | "none" | "past" | "inactive";
+const DAY_STATUS_TEXT: Record<DayStatus, string> = { free: "פנוי", mine: "יש לך תור", none: "אין שעות", past: "עבר", inactive: "לא פעיל" };
 
-/** The badge in a day's header. Free wins over past; a day with nothing left is "none". */
+/** The badge in a day's header. Free wins over past; with nothing free, my coming appointment wins over "none". */
 export function dayStatus(day: Day): DayStatus {
   if (!day.active) return "inactive";
   if (day.cells.some((cell) => cell.state === "free")) return "free";
-  return day.past ? "past" : "none";
+  if (day.past) return "past";
+  return day.cells.some((cell) => cell.state === "mine" && cell.slotId) ? "mine" : "none";
 }
 export const dayStatusText = (status: DayStatus) => DAY_STATUS_TEXT[status];
 

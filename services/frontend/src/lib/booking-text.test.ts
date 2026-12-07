@@ -98,7 +98,8 @@ describe("day status and listed cells", () => {
   });
 
   it("is אין שעות for an active day with nothing free, and עבר when the whole day is past", () => {
-    expect(dayStatusText(dayStatus(day({}, ["unavailable", "mine"])))).toBe("אין שעות");
+    expect(dayStatusText(dayStatus(day({}, ["unavailable", "mine"])))).toBe("יש לך תור");
+    expect(dayStatusText(dayStatus(day({}, ["unavailable"])))).toBe("אין שעות");
     expect(dayStatusText(dayStatus(day({ past: true }, ["past"])))).toBe("עבר");
   });
 

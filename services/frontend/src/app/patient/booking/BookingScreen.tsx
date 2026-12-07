@@ -7,19 +7,23 @@ import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { CalendarLinks } from "../../../components/CalendarLinks";
 import { Panel } from "../../../components/Panel";
-import { appointmentWhen, confirmText } from "../../../lib/booking-text";
+import { appointmentWhen, confirmText, dayMonth, weekdayName } from "../../../lib/booking-text";
 import type { Cell, Day, Week } from "../../../lib/week";
-import { bookSlotAction } from "../actions";
+import { bookSlotAction, type CancelResult } from "../actions";
+import { CancelControl } from "../UpcomingAppointments";
 import styles from "./booking.module.css";
 import { WeekGrid } from "./WeekGrid";
 
 type Props = { week: Week; caption: string; timeZone: string; therapistName: string | null };
 type Picked = { day: Day; cell: Cell };
 type Message =
-  | { tone: "success"; text: string; event: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
+  | { tone: "success"; text: string; event?: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
   | { tone: "danger"; text: string };
 
-/** Pick a free cell, confirm, book. Nothing is booked before the confirm button. */
+/** The day and time of a picked cell, as the home page writes them. */
+const cellWhen = ({ day, cell }: Picked) => `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText}–${cell.endText}`;
+
+/** Pick a free cell, confirm, book; or pick my own and cancel. Nothing changes before a confirm button. */
 export function BookingScreen({ week, caption, timeZone, therapistName }: Props) {
   const router = useRouter();
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -51,19 +55,44 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
     });
   }
 
+  function cancelled(result: CancelResult, when: string) {
+    setPicked(null);
+    setMessage(result.ok ? { tone: "success", text: `התור בוטל: ${when}.` } : { tone: "danger", text: result.message });
+  }
+
   return (
     <>
       {/* Always in the page, so a screen reader announces what is put into it. */}
       <div aria-live="polite" className={styles.live}>
         {message?.tone === "success" && (
           <Alert tone="success">
-            {message.text} <CalendarLinks event={message.event} />
+            {message.text} {message.event && <CalendarLinks event={message.event} />}
           </Alert>
         )}
         {message?.tone === "danger" && <Alert tone="danger">{message.text}</Alert>}
       </div>
 
-      {picked && (
+      {picked?.cell.state === "mine" && picked.cell.slotId && (
+        <div ref={panel} tabIndex={-1} className={styles.confirm}>
+          <Panel aria-label="ביטול תור קיים">
+            <p className={styles.confirmText}>התור שלך: {cellWhen(picked)}</p>
+            <div className={styles.actions}>
+              {/* Keyed by slot: another appointment starts again at the first step. */}
+              <CancelControl
+                key={picked.cell.slotId}
+                slotId={picked.cell.slotId}
+                when={cellWhen(picked)}
+                onDone={(result) => cancelled(result, cellWhen(picked))}
+              />
+              <Button variant="secondary" onClick={() => setPicked(null)}>
+                חזרה
+              </Button>
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {picked?.cell.state === "free" && (
         <div ref={panel} tabIndex={-1} className={styles.confirm}>
           <Panel aria-label="אישור קביעת תור">
             <p className={styles.confirmText}>{confirmText(picked.day, picked.cell)}</p>

@@ -126,7 +126,12 @@ describe("the grid", () => {
 
   it("marks my own booked appointment mine, never free", () => {
     const week = build([], [mineAt("m1", "2026-12-10T07:00:00Z")]);
-    expect(cell(week, "2026-12-10", 9)).toMatchObject({ state: "mine", slotId: null });
+    expect(cell(week, "2026-12-10", 9)).toMatchObject({ state: "mine", slotId: "m1" });
+  });
+
+  it("gives an ended appointment of mine no slot id, so it cannot be cancelled", () => {
+    const week = build([], [mineAt("m1", "2026-12-07T06:00:00Z")]);
+    expect(cell(week, "2026-12-07", 8)).toMatchObject({ state: "mine", slotId: null });
   });
 
   it("does not show a cancelled appointment as mine", () => {

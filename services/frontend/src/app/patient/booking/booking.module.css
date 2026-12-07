@@ -185,6 +185,21 @@
   color: var(--olive);
 }
 
+.mine:not(:disabled) {
+  cursor: pointer;
+}
+
+.mine.selected {
+  background: var(--olive);
+  color: var(--olive-bg);
+}
+
+.badge-mine {
+  border-color: var(--olive);
+  background: var(--olive-bg);
+  color: var(--olive);
+}
+
 .none {
   color: var(--stone);
   font-size: var(--text-sm);
@@ -211,9 +226,22 @@
   margin: var(--s5) 0 0;
   padding: var(--s3) 0 0;
   border-block-start: 1px solid var(--rule);
-  list-style: none;
   color: var(--stone);
   font-size: var(--text-sm);
+}
+
+.legendTitle {
+  font-weight: 600;
+}
+
+.legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .legend li {
