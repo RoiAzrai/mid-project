@@ -169,6 +169,47 @@ def test_summary_settings_have_the_approved_defaults():
     assert settings.langfuse_log_content is False
 
 
+def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
+    # None of these is set here: a CD deploy must pass before they are.
+    settings = create_app().state.settings
+    assert settings.records_url is None
+    assert settings.appointments_url is None
+    assert settings.bedrock_embedding_model_id is None
+    assert settings.app_time_zone == "Asia/Jerusalem"
+    assert (settings.service_timeout_seconds, settings.service_max_tries) == (10, 2)
+    assert (settings.rag_chunk_chars, settings.rag_chunk_overlap_chars) == (800, 100)
+    assert (settings.rag_records_top_k, settings.rag_handbook_top_k) == (8, 3)
+    assert settings.rag_min_similarity == 0.30
+    assert (settings.brief_max_tokens, settings.brief_temperature) == (2000, 0.2)
+    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1000, 0.1)
+    assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (3, 12)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("SERVICE_TIMEOUT_SECONDS", "0"),
+        ("SERVICE_MAX_TRIES", "0"),
+        ("RAG_CHUNK_CHARS", "0"),
+        ("RAG_CHUNK_OVERLAP_CHARS", "-1"),
+        ("RAG_RECORDS_TOP_K", "0"),
+        ("RAG_HANDBOOK_TOP_K", "0"),
+        ("RAG_MIN_SIMILARITY", "-0.1"),
+        ("RAG_MIN_SIMILARITY", "1.1"),
+        ("BRIEF_MAX_TOKENS", "0"),
+        ("BRIEF_TEMPERATURE", "1.1"),
+        ("ASSISTANT_MAX_TOKENS", "0"),
+        ("ASSISTANT_TEMPERATURE", "-0.1"),
+        ("ASSISTANT_MAX_TOOL_ROUNDS", "0"),
+        ("ASSISTANT_MAX_MESSAGES", "0"),
+    ],
+)
+def test_out_of_range_brief_or_assistant_setting_stops_startup(monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
 def test_env_example_starts_the_service(tmp_path, monkeypatch):
     # Every key in .env.example is a real setting, commented ones too.
     clear_settings_env(monkeypatch)

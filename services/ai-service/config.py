@@ -36,6 +36,25 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str | None = None
     langfuse_log_content: bool = False
+    # Brief and assistant. Nothing here is needed to start: without a URL or the embedding
+    # model ID the new routes fail.
+    records_url: str | None = None
+    appointments_url: str | None = None
+    app_time_zone: str = Field("Asia/Jerusalem", min_length=1)
+    service_timeout_seconds: float = Field(10, gt=0)
+    service_max_tries: int = Field(2, gt=0)
+    bedrock_embedding_model_id: str | None = None
+    rag_chunk_chars: int = Field(800, gt=0)
+    rag_chunk_overlap_chars: int = Field(100, ge=0)
+    rag_records_top_k: int = Field(8, gt=0)
+    rag_handbook_top_k: int = Field(3, gt=0)
+    rag_min_similarity: float = Field(0.30, ge=0, le=1)
+    brief_max_tokens: int = Field(2000, gt=0)
+    brief_temperature: float = Field(0.2, ge=0, le=1)
+    assistant_max_tokens: int = Field(1000, gt=0)
+    assistant_temperature: float = Field(0.1, ge=0, le=1)
+    assistant_max_tool_rounds: int = Field(3, gt=0)
+    assistant_max_messages: int = Field(12, gt=0)
 
     @model_validator(mode="after")
     def check_tracing(self) -> "Settings":
