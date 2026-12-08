@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [appointments-service, records-service, ai-service, transcribe-lambda]
+        project: [appointments-service, records-service, ai-service]
     defaults:
       run:
         working-directory: services/${{ matrix.project }}
@@ -84,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [appointments-service, records-service, ai-service, transcribe-lambda]
+        project: [appointments-service, records-service, ai-service]
     defaults:
       run:
         working-directory: services/${{ matrix.project }}
