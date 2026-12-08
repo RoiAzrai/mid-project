@@ -1,5 +1,5 @@
-// Consent, from both sides: each screen changes only its own. The service picks the side by the
-// token's role, so what matters here is whose token and which patient the request carries.
+// The patient's consent screen, and the two consent actions. The service picks the side by the token's
+// role, so what matters here is whose token, which patient and which appointment the request carries.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
@@ -24,26 +24,41 @@ vi.mock("next/navigation", () => ({
 
 const pageModule = await import("./page");
 const Page = pageModule.default;
-const { ConsentControl } = await import("../../../components/ConsentControl");
 const { setPatientConsentAction } = await import("../actions");
 const { setTherapistConsentAction } = await import("../../therapist/actions");
 
-const side = (granted: boolean) => ({ granted, updated_at: null });
-const consent = (patient: boolean, therapist: boolean) => ({ patient: side(patient), therapist: side(therapist) });
-const URL_ = "http://records.test:8002/patients/patient-1/consent";
-const GRANT = "אני מסכים/ה להקלטה";
-const WITHDRAW = "ביטול ההסכמה שלי";
+const PAST = "2026-12-01T08:00:00Z";
+const FUTURE = "2099-01-05T08:00:00Z";
+const appointment = (start: string, status = "booked") => ({
+  slot_id: start,
+  start_time: start,
+  end_time: start.replace(":00:00Z", ":50:00Z"),
+  status,
+});
+const entry = (patient: boolean, therapist: boolean, locked = false) => ({ patient, therapist, locked });
+
+const RECORDS = "http://records.test:8002/patients/patient-1/consents";
+const APPOINTMENTS = "http://appointments.test:8001/patients/patient-1/appointments";
+const urlOf = (slotId: string) => `${RECORDS}/${encodeURIComponent(slotId)}`;
+const NOTICE =
+  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
+const GRANT = /^אני מסכים\/ה להקלטה/;
+const WITHDRAW = /^ביטול ההסכמה שלי/;
 const CONFIRM = "כן, לבטל את ההסכמה";
 
 let fetchMock: ReturnType<typeof vi.fn>;
-const serve = (patient: boolean, therapist: boolean) => fetchMock.mockImplementation(async () => jsonResponse(consent(patient, therapist)));
+const serve = (appointments: unknown[], consents: object = {}) =>
+  fetchMock.mockImplementation(async (url: string, init: RequestInit) =>
+    jsonResponse(init.method === "PUT" ? entry(true, true) : url === APPOINTMENTS ? appointments : consents),
+  );
 const puts = () => fetchMock.mock.calls.filter(([, init]) => init.method === "PUT");
+const buttons = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.type === "button");
 
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   token = patientToken;
   fetchMock = vi.fn();
-  serve(false, false);
+  serve([appointment(PAST)]);
   vi.stubGlobal("fetch", fetchMock);
   refresh.mockClear();
 });
@@ -53,96 +68,123 @@ afterEach(() => {
 });
 
 describe("the patient's consent screen", () => {
-  it("reads the session patient's consent, uncached", async () => {
+  // Named: the patient's screen never asks for notes, recordings or transcripts.
+  it("reads only the session patient's appointments and consents, uncached", async () => {
     await Page();
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([URL_]);
+    expect(fetchMock.mock.calls.map(([url]) => url as string).sort()).toEqual([APPOINTMENTS, RECORDS]);
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
-  // Named: the patient changes only their own consent.
-  it.each([true, false])("sends only the choice, with the patient's token (%s)", async (give) => {
-    serve(!give, true);
+  it("shows every booked appointment, past and upcoming, each with its own control", async () => {
+    serve([appointment(PAST), appointment(FUTURE), appointment("2026-12-02T08:00:00Z", "cancelled")]);
     const screen = mount(await Page());
-    screen.click(give ? GRANT : WITHDRAW);
+    const names = buttons(screen).map((n) => n.props["aria-label"] as string);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toContain("5 בינואר");
+    expect(names[1]).toContain("1 בדצמבר");
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it("shows the notice before any consent is given", async () => {
+    expect(mount(await Page()).text()).toContain(NOTICE);
+    expect(puts()).toEqual([]);
+  });
+
+  // Named: the patient changes only their own consent, of the appointment they chose.
+  it.each([true, false])("sends only the choice, for that appointment, with the patient's token (%s)", async (give) => {
+    serve([appointment(PAST), appointment(FUTURE)], { [FUTURE]: entry(!give, true), [PAST]: entry(!give, true) });
+    const screen = mount(await Page());
+    screen.click(give ? GRANT : WITHDRAW); // the first row: the later appointment
     if (!give) screen.click(CONFIRM);
     await settle();
     const [[url, init]] = puts();
-    expect(url).toBe(URL_);
+    expect(puts()).toHaveLength(1);
+    expect(url).toBe(urlOf(FUTURE));
     expect(JSON.parse(init.body)).toEqual({ consent: give });
     expect(init.headers.Authorization).toBe(`Bearer ${patientToken}`);
     expect(refresh).toHaveBeenCalledOnce();
   });
 
   it("asks before withdrawing, and 'no' sends nothing", async () => {
-    serve(true, true);
+    serve([appointment(PAST)], { [PAST]: entry(true, true) });
     const screen = mount(await Page());
     screen.click(WITHDRAW);
-    expect(screen.text()).toContain("ההקלטות והתמלולים יימחקו, וסיכומים שלא אושרו יבוטלו.");
+    expect(screen.text()).toContain("לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק.");
+    expect(screen.text()).not.toContain("והתמלולים יימחקו");
     screen.click("לא, להשאיר");
     await settle();
     expect(puts()).toEqual([]);
   });
 
   it("shows each side's state, and no control over the therapist's", async () => {
-    serve(false, true);
+    serve([appointment(PAST)], { [PAST]: entry(false, true) });
     const screen = mount(await Page());
     expect(screen.text()).toContain("ההסכמה שלך: לא ניתנה");
     expect(screen.text()).toContain("הסכמת המטפל/ת: ניתנה");
-    expect(screen.nodes().filter((n) => n.type === "button")).toHaveLength(1);
+    expect(buttons(screen)).toHaveLength(1);
   });
 
-  it("shows a fixed message when consent cannot be loaded", async () => {
-    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
+  it("shows a locked appointment with no control", async () => {
+    serve([appointment(PAST)], { [PAST]: entry(true, true, true) });
+    const screen = mount(await Page());
+    expect(screen.text()).toContain("ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.");
+    expect(buttons(screen)).toEqual([]);
+  });
+
+  it("says there are no appointments", async () => {
+    serve([]);
+    expect(mount(await Page()).text()).toContain("אין לך פגישות שנקבעו.");
+  });
+
+  it.each(["/appointments", "/consents"])("shows a fixed message when %s cannot be loaded", async (path) => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith(path) ? jsonResponse({ detail: "RAW-BODY" }, 500) : jsonResponse(url === APPOINTMENTS ? [] : {}),
+    );
     const screen = mount(await Page());
     expect(screen.text()).toContain("לא הצלחנו לטעון את ההסכמה");
     expect(screen.text()).not.toContain("RAW-BODY");
   });
 
-  it("shows a fixed message when saving fails", async () => {
+  it.each([
+    [500, "ההסכמה לא נשמרה. נסו שוב."],
+    [409, "ההסכמה לא שונתה: ההקלטה כבר הועלתה, או שהמצב השתנה."],
+  ])("shows a fixed message when saving fails (%i)", async (status, message) => {
     const screen = mount(await Page());
-    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, status));
     screen.click(GRANT);
     await settle();
-    expect(screen.text()).toContain("ההסכמה לא נשמרה. נסו שוב.");
+    expect(screen.text()).toContain(message);
     expect(screen.text()).not.toContain("RAW-BODY");
-  });
-
-  it("a therapist's session cannot use the patient's action", async () => {
-    token = therapistToken;
-    await expect(setPatientConsentAction(true)).rejects.toMatchObject({ url: "/login" });
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
-describe("the therapist's consent control", () => {
-  const control = (mine: boolean) =>
-    mount(<ConsentControl mine={mine} other={false} otherName="הסכמת המטופל/ת" action={setTherapistConsentAction.bind(null, "patient-1")} />);
-
-  // Named: the therapist changes only their own consent.
-  it.each([true, false])("sends only the choice, with the therapist's token (%s)", async (give) => {
+describe("the consent actions", () => {
+  it("a therapist's session cannot use the patient's action", async () => {
     token = therapistToken;
-    const screen = control(!give);
-    screen.click(give ? GRANT : WITHDRAW);
-    if (!give) screen.click(CONFIRM);
-    await settle();
-    const [[url, init]] = puts();
-    expect(url).toBe(URL_);
-    expect(JSON.parse(init.body)).toEqual({ consent: give });
-    expect(init.headers.Authorization).toBe(`Bearer ${therapistToken}`);
-  });
-
-  it.each([
-    ["../x", true],
-    ["patient-1", "yes"],
-  ])("refuses %j / %j without calling the service", async (patientId, give) => {
-    token = therapistToken;
-    const result = await setTherapistConsentAction(patientId, give as boolean);
-    expect(result.ok).toBe(false);
+    await expect(setPatientConsentAction(PAST, true)).rejects.toMatchObject({ url: "/login" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("a patient's session cannot use the therapist's action", async () => {
-    await expect(setTherapistConsentAction("patient-1", true)).rejects.toMatchObject({ url: "/login" });
+    await expect(setTherapistConsentAction("patient-1", PAST, true)).rejects.toMatchObject({ url: "/login" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["../x", true],
+    [PAST, "yes"],
+  ])("the patient's action refuses %j / %j without calling the service", async (slotId, give) => {
+    expect((await setPatientConsentAction(slotId, give as boolean)).ok).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["../x", PAST, true],
+    ["patient-1", "../x", true],
+    ["patient-1", PAST, "yes"],
+  ])("the therapist's action refuses %j / %j / %j without calling the service", async (patientId, slotId, give) => {
+    token = therapistToken;
+    expect((await setTherapistConsentAction(patientId, slotId, give as boolean)).ok).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -2,8 +2,10 @@
 // appointments-service slots.py). A response that does not match is refused by the API client.
 import { z } from "zod";
 
-export const ConsentSide = z.object({ granted: z.boolean(), updated_at: z.string().nullable() });
-export const Consent = z.object({ patient: ConsentSide, therapist: ConsentSide });
+/** One appointment's recording consent. `locked`: the upload is confirmed, so it cannot be withdrawn. */
+export const AppointmentConsent = z.object({ patient: z.boolean(), therapist: z.boolean(), locked: z.boolean() });
+/** Keyed by slot id. An appointment that is not here has no consent from either side. */
+export const Consents = z.record(z.string(), AppointmentConsent);
 
 export const Patient = z.object({
   patient_id: z.string(),
@@ -11,7 +13,6 @@ export const Patient = z.object({
   treatment_approaches: z.array(z.string()),
   focus_topics: z.array(z.string()),
   index_event: z.string().nullable(),
-  consent: Consent,
 });
 
 const NoteType = z.enum(["written", "pdf", "audio"]);
@@ -73,7 +74,8 @@ export const Appointment = PatientSlot.extend({ status: SlotStatus });
 export const Slot = Appointment.extend({ published: z.boolean(), patient_id: z.string().nullable() });
 
 export type Patient = z.infer<typeof Patient>;
-export type Consent = z.infer<typeof Consent>;
+export type AppointmentConsent = z.infer<typeof AppointmentConsent>;
+export type Consents = z.infer<typeof Consents>;
 export type Note = z.infer<typeof Note>;
 export type PatientNote = z.infer<typeof PatientNote>;
 export type NoteUpload = z.infer<typeof NoteUpload>;

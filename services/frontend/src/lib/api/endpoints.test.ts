@@ -36,8 +36,14 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
     { display_name: "x", treatment_approaches: [], focus_topics: [], index_event: null },
   ],
   ["getPatient", () => records.getPatient("t", P), "GET", `${R}/patients/${P}`, undefined],
-  ["getConsent", () => records.getConsent("t", P), "GET", `${R}/patients/${P}/consent`, undefined],
-  ["setConsent", () => records.setConsent("t", P, true), "PUT", `${R}/patients/${P}/consent`, { consent: true }],
+  ["getConsents", () => records.getConsents("t", P), "GET", `${R}/patients/${P}/consents`, undefined],
+  [
+    "setConsent",
+    () => records.setConsent("t", P, "2026-12-10T07:00:00Z", true),
+    "PUT",
+    `${R}/patients/${P}/consents/2026-12-10T07%3A00%3A00Z`,
+    { consent: true },
+  ],
   ["listNotes", () => records.listNotes("t", P), "GET", `${R}/patients/${P}/notes`, undefined],
   ["listPublishedNotes", () => records.listPublishedNotes("t", P), "GET", `${R}/patients/${P}/notes`, undefined],
   [
@@ -80,6 +86,7 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
     `${A}/slots?from=2026-12-04T10%3A00%3A00Z&to=2026-12-11T10%3A00%3A00Z`,
     undefined,
   ],
+  ["listSlots (all)", () => appointments.listSlots("t"), "GET", `${A}/slots`, undefined],
   ["listOpenSlots", () => appointments.listOpenSlots("t"), "GET", `${A}/slots`, undefined],
   [
     "publishSlot",

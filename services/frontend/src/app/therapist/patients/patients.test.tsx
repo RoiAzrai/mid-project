@@ -19,14 +19,12 @@ const ERROR_TEXT = "לא הצלחנו לטעון את רשימת המטופלי�
 const EMPTY_TEXT = "אין מטופלים עדיין";
 const render = async () => renderToStaticMarkup(await Page());
 
-const side = { granted: false, updated_at: null };
 const patient = (patient_id: string, display_name: string) => ({
   patient_id,
   display_name,
   treatment_approaches: ["CBT"],
   focus_topics: ["SECRET-TOPIC"],
   index_event: "SECRET-EVENT",
-  consent: { patient: side, therapist: side },
 });
 let fetchMock: ReturnType<typeof vi.fn>;
 

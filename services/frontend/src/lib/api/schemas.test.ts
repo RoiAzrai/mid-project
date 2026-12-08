@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   Appointment,
+  AppointmentConsent,
   AudioUrl,
-  Consent,
+  Consents,
   Note,
   NoteUpload,
   Patient,
@@ -15,17 +16,13 @@ import {
   Transcript,
 } from "./schemas";
 
-const CONSENT = {
-  patient: { granted: true, updated_at: "2026-12-01T08:00:00.000000+00:00" },
-  therapist: { granted: false, updated_at: null },
-};
+const CONSENT = { patient: true, therapist: false, locked: false };
 const PATIENT = {
   patient_id: "1f0c7a52-4c1e-4a7b-9d5e-2b9f0a3c4d5e",
   display_name: "מטופלת בדויה",
   treatment_approaches: ["CBT"],
   focus_topics: ["שינה"],
   index_event: null,
-  consent: CONSENT,
 };
 const NOTE = {
   note_id: "20261201T080000123456Z-0123456789abcdef",
@@ -56,7 +53,9 @@ const SLOT = {
 describe("response schemas", () => {
   it("parse the records-service shapes", () => {
     expect(Patient.parse(PATIENT)).toEqual(PATIENT);
-    expect(Consent.parse(CONSENT)).toEqual(CONSENT);
+    expect(AppointmentConsent.parse(CONSENT)).toEqual(CONSENT);
+    const consents = { "2026-12-10T07:00:00Z": CONSENT };
+    expect(Consents.parse(consents)).toEqual(consents);
     expect(Note.parse(NOTE)).toEqual(NOTE);
     const patientNote = { note_id: NOTE.note_id, patient_id: NOTE.patient_id, type: "written", text: "t", homework: null, created_at: NOTE.created_at };
     expect(PatientNote.parse(patientNote)).toEqual(patientNote);

@@ -12,7 +12,7 @@ import boto3
 import httpx
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
-from conftest import approve, audio_note, create_patient, grant_both, put_file, therapist
+from conftest import APPOINTMENT, approve, audio_note, create_patient, put_file, therapist
 from pydantic import SecretStr
 from test_recordings import (
     SIDES,
@@ -534,116 +534,44 @@ def test_without_the_service_secret_the_summary_waits(aws, summarizing, ai, make
 
 
 # --- consent ----------------------------------------------------------------------------
+# A confirmed recording is locked: it runs to the end, and a withdrawal is refused.
 
 
-def assert_withdrawn(aws, note: dict) -> None:
-    item = stored(aws, note["note_id"])
-    assert item["status"] == "withdrawn" and item.get("text") is None
-    # Still in the index: its files are for the cleanup to delete.
-    assert (item["cleanup_pending"], item["processing"]) == (True, "1")
-
-
-@pytest.mark.parametrize("side", SIDES)
-def test_withdrawn_recording_is_never_summarized(
-    client, aws, summarizing, ai, make_poller, side
-):
-    patient_id, note = summarizing
-    withdraw(client, patient_id, side)
-    make_poller().run_once()
-    make_poller().run_once()
-    assert ai.requests == []
-    assert_withdrawn(aws, note)
+def flip_consent(aws, patient_id: str) -> None:
+    """Not reachable through the API once confirmed: written straight to the table."""
+    aws.patients.update_item(
+        Key={"therapist_id": "dev-t1", "patient_id": patient_id},
+        UpdateExpression="SET consents.#slot.patient = :no",
+        ExpressionAttributeNames={"#slot": APPOINTMENT},
+        ExpressionAttributeValues={":no": False},
+    )
 
 
 @pytest.mark.parametrize("side", SIDES)
-def test_no_job_is_started_without_both_consents(
-    client, aws, transcribing, transcribe, make_poller, side
-):
-    patient_id, note = transcribing
-    withdraw(client, patient_id, side)
-    make_poller().run_once()
-    assert transcribe.starts == []
-    assert_withdrawn(aws, note)
-
-
-@pytest.mark.parametrize("side", SIDES)
-def test_summary_arriving_after_withdrawal_is_discarded(
+def test_confirmed_recording_is_summarized_after_a_refused_withdrawal(
     client, aws, summarizing, ai, make_poller, side
 ):
     patient_id, note = summarizing
 
     def withdraw_during_the_call():
-        withdraw(client, patient_id, side)
+        withdraw(client, patient_id, side, status=409)
         return (200, GOOD)
 
     ai.answers = [withdraw_during_the_call]
     make_poller().run_once()
-    assert_withdrawn(aws, note)
-    assert stored(aws, note["note_id"]).get("homework") is None
+    item = stored(aws, note["note_id"])
+    assert (item["status"], item.get("cleanup_pending")) == ("draft", None)
 
 
-def test_summary_is_discarded_even_if_consent_is_granted_again_meanwhile(
-    client, aws, summarizing, ai, make_poller
-):
-    patient_id, note = summarizing
-
-    def withdraw_and_grant_during_the_call():
-        withdraw(client, patient_id, "patient")
-        grant_both(client, patient_id)
-        return (200, GOOD)
-
-    ai.answers = [withdraw_and_grant_during_the_call]
-    make_poller().run_once()
-    assert_withdrawn(aws, note)
-
-
-def test_poller_withdraws_a_recording_the_request_did_not_reach(
-    aws, summarizing, ai, make_poller
-):
-    patient_id, note = summarizing
-    # The flag only, as left by a service that stopped in the middle of a withdrawal.
-    aws.patients.update_item(
-        Key={"therapist_id": "dev-t1", "patient_id": patient_id},
-        UpdateExpression="SET consent.patient.granted = :no",
-        ExpressionAttributeValues={":no": False},
-    )
-    set_attributes(aws, note, text="synthetic summary", homework="synthetic task")
-    make_poller().run_once()
-    assert_withdrawn(aws, note)
-    assert not {"text", "homework"} & set(stored(aws, note["note_id"]))
-    assert ai.requests == []
-
-
-def test_no_retry_after_withdrawal(client, aws, summarizing, ai, make_poller):
-    patient_id, note = summarizing
-
-    def withdraw_then_fail():
-        withdraw(client, patient_id, "patient")
-        return (502, {})
-
-    ai.answers = [withdraw_then_fail]
-    make_poller().run_once()
-    assert len(ai.requests) == 1
-    make_poller().run_once()
-    assert_withdrawn(aws, note)
-
-
-def test_transcript_arriving_after_withdrawal_is_not_used(
-    client, aws, transcribing, transcribe, make_poller, monkeypatch
-):
+def test_poller_does_not_read_consent(client, aws, transcribing, transcribe, make_poller, ai):
     patient_id, note = transcribing
+    flip_consent(aws, patient_id)
+    ai.answers = [(200, GOOD)]
     make_poller().run_once()
     transcribe.complete(*SPOKEN)
-    read = client.app.state.storage.read
-
-    def withdraw_then_read(key):
-        withdraw(client, patient_id, "therapist")
-        return read(key)
-
-    monkeypatch.setattr(client.app.state.storage, "read", withdraw_then_read)
     make_poller().run_once()
-    item = stored(aws, note["note_id"])
-    assert item["status"] == "withdrawn" and "transcript_key" not in item
+    make_poller().run_once()
+    assert stored(aws, note["note_id"])["status"] == "draft"
 
 
 # --- the loop and hygiene ---------------------------------------------------------------
@@ -656,7 +584,7 @@ def test_one_broken_item_does_not_stop_the_others(client, aws, transcribing, tra
     put_file(aws, second["s3_key"])
     finish_upload(client, patient_id, second["note_id"])
     item = stored(aws, first["note_id"])
-    del item["therapist_id"]
+    del item["stage_started_at"]
     aws.notes.put_item(Item=item)
     make_poller().run_once()
     assert [start["TranscriptionJobName"] for start in transcribe.starts] == [job_name(second)]

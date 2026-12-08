@@ -2,6 +2,7 @@ import re
 
 import pytest
 from conftest import (
+    APPOINTMENT,
     approve,
     create_patient,
     patient,
@@ -29,8 +30,8 @@ def app_routes() -> set[tuple[str, str]]:
 # A valid body per route, so only the permission check can refuse the call.
 BODIES = {
     ("GET", "/patients/{patient_id}"): None,
-    ("GET", "/patients/{patient_id}/consent"): None,
-    ("PUT", "/patients/{patient_id}/consent"): {"consent": True},
+    ("GET", "/patients/{patient_id}/consents"): None,
+    ("PUT", "/patients/{patient_id}/consents/{slot_id}"): {"consent": True},
     ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic"},
     ("POST", "/patients/{patient_id}/notes/upload"): {"type": "pdf", "content_type": "application/pdf"},
     ("GET", "/patients/{patient_id}/notes"): None,
@@ -42,15 +43,15 @@ BODIES = {
     ("GET", "/patients/{patient_id}/notes/{note_id}/audio-url"): None,
 }
 PATIENT_ALLOWED = {
-    ("GET", "/patients/{patient_id}/consent"),
-    ("PUT", "/patients/{patient_id}/consent"),
+    ("GET", "/patients/{patient_id}/consents"),
+    ("PUT", "/patients/{patient_id}/consents/{slot_id}"),
     ("GET", "/patients/{patient_id}/notes"),
 }
 
 
 def call(client, route, patient_id: str, note_id: str, headers=None, body="default"):
     method, template = route
-    path = template.format(patient_id=patient_id, note_id=note_id)
+    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT)
     json = BODIES.get(route) if body == "default" else body
     return client.request(method, path, json=json, headers=headers or {})
 

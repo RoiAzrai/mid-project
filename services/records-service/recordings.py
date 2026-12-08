@@ -28,13 +28,16 @@ class AudioUrl(BaseModel):
     expires_in_seconds: int
 
 
-def withdraw_recordings(db: Database, patient_id: str) -> None:
-    """Runs after a consent is written as withdrawn, so no recording can move forward any more."""
+def withdraw_recordings(db: Database, patient_id: str, appointment_id: str) -> None:
+    """Runs after a consent is written as withdrawn, so no upload of the appointment can be confirmed.
+
+    Only an unconfirmed upload is withdrawn: nothing happens to a confirmed recording.
+    """
     for note in db.list_notes(patient_id):
-        if note["type"] != "audio" or note.get("files_deleted_at"):
+        if note.get("appointment_id") != appointment_id:
             continue
-        # False: the poller moved the note after it was read. Read it and write again.
-        while not db.mark_for_cleanup(note):
+        # False: the note was written after it was read. Read it again.
+        while note["status"] == "uploaded" and not db.mark_for_cleanup(note):
             note = db.get_note(patient_id, note["sk"])
 
 
@@ -49,18 +52,12 @@ def register(app: FastAPI) -> None:
         if note["status"] == "uploaded":
             if not request.app.state.storage.exists(note["s3_key"]):
                 raise HTTPException(409, "The file has not been uploaded")
-            # processing puts the note in the poller's index; the poller finds the consents
-            # by therapist_id.
-            request.app.state.db.advance_audio_note(
+            # The confirmation: it locks the appointment's consents. processing puts the note
+            # in the poller's index.
+            request.app.state.db.confirm_recording(
                 patient["therapist_id"],
                 note,
-                "uploaded",
-                {
-                    "status": "transcribing",
-                    "processing": PROCESSING,
-                    "stage_started_at": utc_now(),
-                    "therapist_id": patient["therapist_id"],
-                },
+                {"status": "transcribing", "processing": PROCESSING, "stage_started_at": utc_now()},
             )
             # Read again: a repeat of this request may have moved the note first.
             note = find_note(request, patient["patient_id"], note_id)

@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 import { callService } from "./client";
-import { AudioUrl, Consent, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
+import { AppointmentConsent, AudioUrl, Consents, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
 
 const patient = (patientId: string) => `/patients/${encodeURIComponent(patientId)}`;
 const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes/${encodeURIComponent(noteId)}`;
@@ -23,11 +23,17 @@ export const createPatient = (token: string, input: PatientInput) =>
 export const getPatient = (token: string, patientId: string) =>
   callService("records", patient(patientId), { token, schema: Patient });
 
-export const getConsent = (token: string, patientId: string) =>
-  callService("records", `${patient(patientId)}/consent`, { token, schema: Consent });
+export const getConsents = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/consents`, { token, schema: Consents });
 
-export const setConsent = (token: string, patientId: string, consent: boolean) =>
-  callService("records", `${patient(patientId)}/consent`, { token, method: "PUT", body: { consent }, schema: Consent });
+/** Writes the caller's own side only. appointmentId is the appointments-service slot id. */
+export const setConsent = (token: string, patientId: string, appointmentId: string, consent: boolean) =>
+  callService("records", `${patient(patientId)}/consents/${encodeURIComponent(appointmentId)}`, {
+    token,
+    method: "PUT",
+    body: { consent },
+    schema: AppointmentConsent,
+  });
 
 /** The therapist's view: every note of the patient. */
 export const listNotes = (token: string, patientId: string) =>

@@ -40,6 +40,13 @@ MAX_TEXT_LENGTH = 20_000  # keeps an item well under DynamoDB's 400 KB
 SLOT_ID = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
+def check_slot_id(value: str) -> str:
+    if not SLOT_ID.fullmatch(value):
+        raise ValueError("appointment_id must look like 2026-12-01T07:00:00Z")
+    datetime.fromisoformat(value)  # a real date and time
+    return value
+
+
 class WrittenNoteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -58,11 +65,7 @@ class UploadIn(BaseModel):
     @field_validator("appointment_id")
     @classmethod
     def check_appointment_id(cls, value: str | None) -> str | None:
-        if value is not None:
-            if not SLOT_ID.fullmatch(value):
-                raise ValueError("appointment_id must look like 2026-12-01T07:00:00Z")
-            datetime.fromisoformat(value)  # a real date and time
-        return value
+        return value if value is None else check_slot_id(value)
 
     @model_validator(mode="after")
     def check_type_fields(self) -> "UploadIn":
@@ -228,9 +231,8 @@ def register(app: FastAPI) -> None:
                 note["patient_id"], note["sk"], "status", "approved"
             )
         if note["type"] == "audio" and note["status"] == "draft":
-            request.app.state.db.advance_audio_note(
-                patient["therapist_id"], note, "draft", {"status": "approved"}
-            )
+            # No consent check: the recording was confirmed, and that is final.
+            request.app.state.db.update_recording(note, {"status": "approved"})
             note = find_note(request, patient["patient_id"], note_id)
         # A written note is created approved, so it is returned unchanged.
         if note["status"] != "approved":

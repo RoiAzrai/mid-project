@@ -45,14 +45,12 @@ const OPEN = "2026-12-08T07:00:00Z"; // Tuesday 09:00
 const HIDDEN = "2026-12-08T08:00:00Z"; // Tuesday 10:00
 const BOOKED = "2026-12-08T09:00:00Z"; // Tuesday 11:00
 const SLOTS = [slot(OPEN), slot(HIDDEN, { published: false }), slot(BOOKED, { status: "booked", patient_id: "patient-1" })];
-const side = { granted: false, updated_at: null };
 const patient = {
   patient_id: "patient-1",
   display_name: "נועה דמו",
   treatment_approaches: [],
   focus_topics: [],
   index_event: null,
-  consent: { patient: side, therapist: side },
 };
 const days = buildScheduleGrid({ dates: weekDates("2026-12-06"), timeZone: TZ, now: NOW, slots: SLOTS, patients: [patient] });
 const tuesday = (hour: string) => `יום שלישי, 8 בדצמבר, ${hour}`;

@@ -2,6 +2,7 @@
   display: grid;
   justify-items: start;
   gap: var(--s3);
+  margin-block-start: var(--s3);
 }
 
 .confirm {

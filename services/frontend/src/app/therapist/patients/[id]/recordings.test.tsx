@@ -18,6 +18,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }), redirect: () => {} }));
 
 const { Recordings } = await import("./Recordings");
+const { CONSENT_NOTICE } = await import("../../../../lib/recordings");
 
 const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
 const SLOT_ID = "2026-12-01T08:00:00Z";
@@ -46,6 +47,11 @@ const NOTE = {
   files_deleted_at: null,
 };
 const FORM = { url: S3, fields: { key: "k", "Content-Type": "audio/mp4", policy: "p" } };
+const BOTH = { patient: true, therapist: true, locked: false };
+const NONE = { patient: false, therapist: false, locked: false };
+const CONSENT_URL = `http://records.test:8002/patients/patient-1/consents/${encodeURIComponent(SLOT_ID)}`;
+const GRANT = `אני מסכים/ה להקלטה: ${TITLE}`;
+const WITHDRAW = `ביטול ההסכמה שלי: ${TITLE}`;
 const recording = (over: Partial<RecordingView> = {}): RecordingView => ({
   noteId: NOTE_ID,
   status: "draft",
@@ -65,13 +71,13 @@ const session = (over: Partial<SessionView> = {}): SessionView => ({
   time: "10:00",
   recording: null,
   canUpload: true,
+  consent: BOTH,
   ...over,
 });
 const ready = (over: Partial<RecordingView> = {}) => session({ recording: recording(over), canUpload: false });
 
 type Screen = ReturnType<typeof mount>;
-const open = (sessions = [session()], consented = true) =>
-  mount(<Recordings patientId="patient-1" sessions={sessions} consented={consented} refreshMs={5000} />);
+const open = (sessions = [session()]) => mount(<Recordings patientId="patient-1" sessions={sessions} refreshMs={5000} />);
 const choose = (screen: Screen, name: string, content = "x") => {
   const input = screen.nodes().find((n) => n.type === "input")!;
   (input.props.onChange as (event: object) => void)({ target: { files: [new File([content], name)] } });
@@ -184,13 +190,14 @@ describe("uploading a recording", () => {
     const screen = open();
     choose(screen, "a.mp3");
     await upload(screen);
-    expect(alertText(screen)).toBe("לא ניתן להעלות: חסרה הסכמה של אחד הצדדים, או שלפגישה כבר יש הקלטה.");
+    expect(alertText(screen)).toBe("לא ניתן להעלות: חסרה הסכמה של אחד הצדדים לפגישה זו, או שלפגישה כבר יש הקלטה.");
     expect(calls()).toHaveLength(1);
   });
 
-  it("is disabled without both consents", () => {
-    const screen = open([session()], false);
+  it.each(["patient", "therapist"])("is disabled while the %s has not consented to this appointment", (side) => {
+    const screen = open([session({ consent: { ...BOTH, [side]: false } })]);
     expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
+    expect(screen.text()).toContain("נדרשת הסכמה להקלטה משני הצדדים.");
   });
 
   it("can continue an upload that was not reported, without sending the file again", async () => {
@@ -236,7 +243,7 @@ describe("a failed or withdrawn recording", () => {
 
   it("offers no playback or transcript once withdrawn", () => {
     const screen = open([session({ recording: recording({ status: "withdrawn", text: null, hasAudio: false, hasTranscript: false }) })]);
-    expect(screen.text()).toContain("העיבוד בוטל כי ההסכמה להקלטה בוטלה.");
+    expect(screen.text()).toContain("ההעלאה בוטלה כי ההסכמה להקלטה בוטלה.");
     expect(screen.find(OPEN)).toBeUndefined();
   });
 
@@ -248,14 +255,64 @@ describe("a failed or withdrawn recording", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  // The service marks the files deleted only once the old upload form has expired.
-  it("offers no playback or transcript of an approved recording once consent is withdrawn", async () => {
-    const screen = open([ready({ status: "approved" })], false);
+  // Named: consent never hides a confirmed recording.
+  it("keeps playback and transcript of a confirmed recording whatever the consent says", async () => {
+    const screen = open([session({ recording: recording({ status: "approved" }), canUpload: false, consent: NONE })]);
     await click(screen, OPEN);
-    expect(audioOf(screen)).toBeUndefined();
-    expect(screen.find("הצגת התמליל")).toBeUndefined();
+    expect(audioOf(screen)).toBeDefined();
+    expect(screen.find("הצגת התמליל")).toBeDefined();
     expect(screen.text()).toContain("SUMMARY-TEXT");
+  });
+});
+
+describe("the consent of each appointment", () => {
+  const upcoming = (consent = NONE) => session({ canUpload: false, consent });
+
+  it("shows the notice and the control before the appointment starts, with no upload", () => {
+    const screen = open([upcoming()]);
+    expect(screen.text()).toContain(CONSENT_NOTICE);
+    expect(screen.find(GRANT)).toBeDefined();
+    expect(screen.find(UPLOAD)).toBeUndefined();
+    expect(screen.nodes().filter((n) => n.type === "input")).toEqual([]);
+  });
+
+  // Named: the therapist changes only their own consent, of that appointment.
+  it.each([true, false])("sends only the choice for this appointment (%s)", async (give) => {
+    services(() => jsonResponse(NONE));
+    const screen = open([upcoming({ ...NONE, therapist: !give })]);
+    screen.click(give ? GRANT : WITHDRAW);
+    if (!give) screen.click("כן, לבטל את ההסכמה");
+    await settle();
+    expect(calls()).toEqual([["PUT", CONSENT_URL]]);
+    expect(bodyOf(0)).toEqual({ consent: give });
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("says what a withdrawal does before sending it", () => {
+    const screen = open([upcoming(BOTH)]);
+    screen.click(WITHDRAW);
+    expect(screen.text()).toContain(
+      "לבטל את ההסכמה להקלטת הפגישה הזו? לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק. פגישות אחרות לא ישתנו.",
+    );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows a locked appointment with no control", () => {
+    const screen = open([ready({ status: "transcribing" })].map((s) => ({ ...s, consent: { ...BOTH, locked: true } })));
+    expect(screen.text()).toContain("ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.");
+    expect(screen.find(WITHDRAW)).toBeUndefined();
+    expect(screen.find(GRANT)).toBeUndefined();
+  });
+
+  it("explains a refused withdrawal (409) with a fixed message", async () => {
+    services(() => jsonResponse({ detail: "RAW-BODY" }, 409));
+    const screen = open([upcoming(BOTH)]);
+    screen.click(WITHDRAW);
+    await click(screen, "כן, לבטל את ההסכמה");
+    expect(alertText(screen)).toBe("ההסכמה לא שונתה: ההקלטה כבר הועלתה, או שהמצב השתנה.");
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(refresh).toHaveBeenCalled();
   });
 });
 
@@ -312,11 +369,10 @@ describe("the result view", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("cannot approve without both consents", async () => {
-    const screen = open([ready()], false);
+  it("approves a confirmed recording whatever the consent says", async () => {
+    const screen = open([{ ...ready(), consent: NONE }]);
     await click(screen, OPEN);
-    expect(screen.find(APPROVE)!.props.disabled).toBe(true);
-    expect(screen.text()).toContain("נדרשת הסכמה להקלטה משני הצדדים.");
+    expect(screen.find(APPROVE)!.props.disabled).toBe(false);
   });
 
   it("shows a fixed message when approval is refused (409)", async () => {
@@ -324,7 +380,7 @@ describe("the result view", () => {
     const screen = open([ready()]);
     await click(screen, OPEN);
     await click(screen, APPROVE);
-    expect(alertText(screen)).toBe("לא ניתן לאשר: הסיכום אינו מוכן, או שחסרה הסכמה.");
+    expect(alertText(screen)).toBe("לא ניתן לאשר: הסיכום אינו מוכן, או שמצבו השתנה.");
     expect(dialogOf(screen)).toBeUndefined();
   });
 

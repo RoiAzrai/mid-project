@@ -6,11 +6,13 @@ import { startTransition, useEffect, useState, useTransition } from "react";
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
 import { Button } from "../../../../components/Button";
+import { ConsentControl } from "../../../../components/ConsentControl";
 import { EmptyState } from "../../../../components/EmptyState";
 import type { Transcript } from "../../../../lib/api/schemas";
 import {
   AUDIO_ACCEPT,
   audioContentType,
+  CONSENT_NOTICE,
   isProcessing,
   RECORDING_MESSAGES,
   RECORDING_SUCCESS,
@@ -20,7 +22,7 @@ import {
   type SessionView,
 } from "../../../../lib/recordings";
 import { THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
-import { publishNoteAction } from "../../actions";
+import { publishNoteAction, setTherapistConsentAction } from "../../actions";
 import styles from "./patient.module.css";
 import { PATIENT_TITLE_ID } from "./PatientTitle";
 import {
@@ -33,10 +35,10 @@ import {
 import { SuccessDialog } from "./SuccessDialog";
 import { ShareControl } from "./TherapistNoteList";
 
-type Props = { patientId: string; sessions: SessionView[]; consented: boolean; refreshMs: number };
+type Props = { patientId: string; sessions: SessionView[]; refreshMs: number };
 
-/** The appointments and their recordings. Reloads on a timer while one is being processed. */
-export function Recordings({ patientId, sessions, consented, refreshMs }: Props) {
+/** The appointments, their consents and recordings. Reloads on a timer while one is being processed. */
+export function Recordings({ patientId, sessions, refreshMs }: Props) {
   const router = useRouter();
   const [success, setSuccess] = useState<string | null>(null);
   const processing = sessions.some((session) => session.recording && isProcessing(session.recording.status));
@@ -57,20 +59,23 @@ export function Recordings({ patientId, sessions, consented, refreshMs }: Props)
       {sessions.length === 0 ? (
         <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לאחר שפגישה שנקבעה התחילה.</EmptyState>
       ) : (
-        <ul className={styles.list}>
-          {sessions.map((session) => (
-            <SessionRow key={session.key} patientId={patientId} session={session} consented={consented} onSuccess={setSuccess} />
-          ))}
-        </ul>
+        <>
+          <p className={styles.note}>{CONSENT_NOTICE}</p>
+          <ul className={styles.list}>
+            {sessions.map((session) => (
+              <SessionRow key={session.key} patientId={patientId} session={session} onSuccess={setSuccess} />
+            ))}
+          </ul>
+        </>
       )}
       {success && <SuccessDialog message={success} onDone={done} />}
     </>
   );
 }
 
-type RowProps = { patientId: string; session: SessionView; consented: boolean; onSuccess: (text: string) => void };
+type RowProps = { patientId: string; session: SessionView; onSuccess: (text: string) => void };
 
-function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
+function SessionRow({ patientId, session, onSuccess }: RowProps) {
   const router = useRouter();
   // Which recording is open: a new one on the same appointment starts closed.
   const [openId, setOpenId] = useState<string | null>(null);
@@ -80,14 +85,13 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
   const [pending, startAction] = useTransition();
   const [audio, setAudio] = useState<Audio>({});
   const [, startLoading] = useTransition();
-  const { recording, appointmentId } = session;
+  const { recording, appointmentId, consent } = session;
+  // For an upload that is not confirmed yet. A confirmed recording does not depend on consent.
+  const consented = consent.patient && consent.therapist;
   const open = recording !== null && openId === recording.noteId;
   const title = `${session.day}, ${session.time}`;
   const detailsId = `recording-${session.key}`;
   const badge = recording && statusBadge(recording.status);
-  // Without both consents the files are being deleted, also before the service says they are gone.
-  const hasAudio = consented && recording?.hasAudio;
-  const hasTranscript = consented && recording?.hasTranscript;
   const hasDetails = recording !== null && recording.status !== "uploaded" && recording.status !== "withdrawn";
 
   /** The file goes from the browser straight to S3; the services only issue the form and are told. */
@@ -145,7 +149,7 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
 
   function toggle(view: RecordingView) {
     setOpenId(open ? null : view.noteId);
-    if (!open && consented && view.hasAudio) loadAudio(view.noteId);
+    if (!open && view.hasAudio) loadAudio(view.noteId);
   }
 
   /** One write, then a reload: the row shows what the service holds, also after a failure. */
@@ -180,6 +184,16 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
           </Button>
         )}
       </div>
+      {appointmentId && (
+        <ConsentControl
+          mine={consent.therapist}
+          other={consent.patient}
+          otherName="הסכמת המטופל/ת"
+          locked={consent.locked}
+          when={title}
+          action={(give) => setTherapistConsentAction(patientId, appointmentId, give)}
+        />
+      )}
       {recording?.status === "failed" && <p className={styles.note}>{recordingErrorText(recording.errorCode)}</p>}
       {recording?.status === "withdrawn" && <p className={styles.note}>{RECORDING_MESSAGES.withdrawn}</p>}
       {recording?.filesDeleted && <p className={styles.note}>{RECORDING_MESSAGES.filesDeleted}</p>}
@@ -214,11 +228,11 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
         <div id={detailsId} className={styles.body} hidden={!open}>
           {open && (
             <>
-              {hasAudio && (
+              {recording.hasAudio && (
                 <Player audio={audio} onBroken={() => setAudio({ ...audio, broken: true })} reload={() => loadAudio(recording.noteId)} />
               )}
-              {hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
-              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} consented={consented} pending={pending} act={act} />
+              {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
+              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} act={act} />
             </>
           )}
         </div>
@@ -295,13 +309,12 @@ type SummaryProps = {
   patientId: string;
   recording: RecordingView;
   title: string;
-  consented: boolean;
   pending: boolean;
   act: (action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string) => void;
 };
 
 /** The summary as the model wrote it: approved as it is (no editing), then shared. */
-function Summary({ patientId, recording, title, consented, pending, act }: SummaryProps) {
+function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
   const [asking, setAsking] = useState(false);
   const { noteId, status } = recording;
 
@@ -332,13 +345,12 @@ function Summary({ patientId, recording, title, consented, pending, act }: Summa
         <div className={styles.share}>
           <Button
             onClick={() => act(() => approveRecordingAction(patientId, noteId), RECORDING_SUCCESS.approved)}
-            disabled={pending || !consented}
+            disabled={pending}
             aria-busy={pending}
             aria-label={`אישור הסיכום: ${title}`}
           >
             אישור הסיכום
           </Button>
-          {!consented && <p className={styles.note}>{RECORDING_MESSAGES.needsConsent}</p>}
         </div>
       )}
       {status === "approved" && (

@@ -329,23 +329,34 @@ def create_patient(client: TestClient, therapist_id: str = "dev-t1", **overrides
     return response.json()["patient_id"]
 
 
-def set_consent(client: TestClient, patient_id: str, headers: dict, consent: bool = True):
-    return client.put(f"/patients/{patient_id}/consent", json={"consent": consent}, headers=headers)
+APPOINTMENT = "2026-12-01T07:00:00Z"
+OTHER_APPOINTMENT = "2026-12-08T07:00:00Z"
 
 
-def grant_both(client: TestClient, patient_id: str) -> None:
-    assert set_consent(client, patient_id, patient(patient_id)).status_code == 200
-    assert set_consent(client, patient_id, therapist()).status_code == 200
+def set_consent(
+    client: TestClient,
+    patient_id: str,
+    headers: dict,
+    consent: bool = True,
+    appointment_id: str = APPOINTMENT,
+):
+    return client.put(
+        f"/patients/{patient_id}/consents/{appointment_id}",
+        json={"consent": consent},
+        headers=headers,
+    )
+
+
+def grant_both(client: TestClient, patient_id: str, appointment_id: str = APPOINTMENT) -> None:
+    for headers in (patient(patient_id), therapist()):
+        response = set_consent(client, patient_id, headers, appointment_id=appointment_id)
+        assert response.status_code == 200, response.text
 
 
 def written_note(client: TestClient, patient_id: str, text: str = "synthetic note") -> str:
     response = client.post(f"/patients/{patient_id}/notes", json={"text": text}, headers=therapist())
     assert response.status_code == 201, response.text
     return response.json()["note_id"]
-
-
-APPOINTMENT = "2026-12-01T07:00:00Z"
-OTHER_APPOINTMENT = "2026-12-08T07:00:00Z"
 
 
 def upload_body(kind: str, content_type: str, appointment_id: str = APPOINTMENT) -> dict:
@@ -376,9 +387,9 @@ def pdf_note(client: TestClient, patient_id: str) -> dict:
     return response.json()["note"]
 
 
-def audio_note(client: TestClient, patient_id: str) -> dict:
-    grant_both(client, patient_id)
-    response = upload(client, patient_id, "audio", "audio/mpeg")
+def audio_note(client: TestClient, patient_id: str, appointment_id: str = APPOINTMENT) -> dict:
+    grant_both(client, patient_id, appointment_id)
+    response = upload(client, patient_id, "audio", "audio/mpeg", appointment_id=appointment_id)
     assert response.status_code == 201, response.text
     return response.json()["note"]
 

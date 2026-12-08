@@ -40,18 +40,58 @@ class Database:
     def list_patients(self, therapist_id: str) -> list[dict]:
         return self._query(self._patients, "therapist_id", therapist_id)
 
-    def set_consent(self, therapist_id: str, patient_id: str, side: str, granted: bool) -> dict:
-        """Writes one side only and returns the whole consent."""
-        response = self.client.update_item(
-            TableName=self._patients,
-            Key={"therapist_id": therapist_id, "patient_id": patient_id},
-            UpdateExpression="SET #consent.#side = :value",
-            ConditionExpression="attribute_exists(patient_id)",
-            ExpressionAttributeNames={"#consent": "consent", "#side": side},
-            ExpressionAttributeValues={":value": {"granted": granted, "updated_at": utc_now()}},
-            ReturnValues="ALL_NEW",
-        )
-        return response["Attributes"]["consent"]
+    def set_consent(
+        self, therapist_id: str, patient_id: str, slot_id: str, side: str, granted: bool
+    ) -> dict:
+        """Writes one side of one appointment and returns that appointment's consent.
+
+        409 for a withdrawal from a locked appointment: its recording is already confirmed.
+        """
+
+        def update(expression: str, condition: str, names: dict, values: dict) -> dict:
+            return self.client.update_item(
+                TableName=self._patients,
+                Key={"therapist_id": therapist_id, "patient_id": patient_id},
+                UpdateExpression=expression,
+                ConditionExpression=condition,
+                ExpressionAttributeNames={"#consents": "consents", **names},
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+
+        slot = {"#slot": slot_id}
+        blank = {"patient": False, "therapist": False, "locked": False}
+        try:
+            # A nested value needs its maps first, and one expression cannot create and fill them.
+            update(
+                "SET #consents = if_not_exists(#consents, :empty)",
+                "attribute_exists(patient_id)",
+                {},
+                {":empty": {}},
+            )
+            update(
+                "SET #consents.#slot = if_not_exists(#consents.#slot, :blank)",
+                "attribute_exists(patient_id)",
+                slot,
+                {":blank": blank},
+            )
+            condition, names, values = "attribute_exists(patient_id)", {}, {}
+            if not granted:
+                condition, names = "#consents.#slot.#locked = :no", {"#locked": "locked"}
+                values = {":no": False}
+            item = update(
+                "SET #consents.#slot.#side = :value",
+                condition,
+                {**slot, "#side": side, **names},
+                {":value": granted, **values},
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            raise HTTPException(
+                409, "The recording is already uploaded, so consent cannot be withdrawn"
+            ) from None
+        except self.client.exceptions.TransactionConflictException:
+            raise HTTPException(409, "The request collided with another change, try again") from None
+        return item["consents"][slot_id]
 
     # --- notes: PK patient_id, SK created_at#note_id (attribute "sk") --------------------
 
@@ -59,26 +99,20 @@ class Database:
         self.client.put_item(TableName=self._notes, Item=item)
 
     def put_audio_note(self, therapist_id: str, item: dict) -> None:
-        """Writes the note only if both sides consent at the moment of the write."""
+        """Writes the note only if both sides consent to its appointment at that moment."""
         put = {"Put": {"TableName": self._notes, "Item": item}}
-        self._write_if_consented(therapist_id, item["patient_id"], put)
+        self._write_if_consented(therapist_id, item["patient_id"], item["appointment_id"], put)
 
-    def advance_audio_note(
-        self,
-        therapist_id: str,
-        note: dict,
-        status: str,
-        changes: dict,
-        match: dict | None = None,
-        remove: tuple | list = (),
-    ) -> bool:
-        """Writes to a recording, only from `status` and only with both consents.
+    def confirm_recording(self, therapist_id: str, note: dict, changes: dict) -> bool:
+        """Moves an uploaded recording on and locks its appointment, in one transaction.
 
-        False if the note is no longer in `status`, or no longer has the values in `match`.
+        409 without both consents. False if the note is no longer `uploaded`.
         """
-        update = self._note_update(note, status, changes, match, remove)
+        update = {"Update": self._note_update(note, "uploaded", changes, None, ())}
         try:
-            self._write_if_consented(therapist_id, note["patient_id"], {"Update": update})
+            self._write_if_consented(
+                therapist_id, note["patient_id"], note["appointment_id"], update, lock=True
+            )
         except self.client.exceptions.TransactionCanceledException as exc:
             codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
             if codes != ["None", "ConditionalCheckFailed"]:
@@ -89,9 +123,9 @@ class Database:
     def update_recording(
         self, note: dict, changes: dict, match: dict | None = None, remove: tuple | list = ()
     ) -> bool:
-        """For the moves that need no consent: to failed and to withdrawn.
+        """Every move after the upload is confirmed, and the move to withdrawn.
 
-        False if the note is no longer in the status it was read in.
+        False if the note is no longer in the status it was read in, or no longer has `match`.
         """
         update = self._note_update(note, note["status"], changes, match, remove)
         try:
@@ -101,17 +135,12 @@ class Database:
         return True
 
     def mark_for_cleanup(self, note: dict) -> bool:
-        """Hands a recording to the poller to have its files deleted, after a withdrawal.
+        """Withdraws an unconfirmed recording and hands its file to the poller to delete.
 
-        Anything but an approved summary also becomes withdrawn and loses its draft.
         False if the note is no longer in the status it was read in.
         """
-        changes = {"cleanup_pending": True, "processing": PROCESSING}
-        remove: tuple = ()
-        if note["status"] != "approved":
-            changes["status"] = "withdrawn"
-            remove = ("text", "homework", "lease_token", "lease_until")
-        return self.update_recording(note, changes, remove=remove)
+        changes = {"status": "withdrawn", "cleanup_pending": True, "processing": PROCESSING}
+        return self.update_recording(note, changes)
 
     def claim_summary(self, note: dict, token: str, lease: timedelta) -> dict | None:
         """Takes the note for one summarizer, unless another holds an unexpired lease.
@@ -180,25 +209,33 @@ class Database:
             },
         }
 
-    def _write_if_consented(self, therapist_id: str, patient_id: str, write: dict) -> None:
-        """One write in a transaction with a check of both consents on the patient item."""
-        both_consented = {
+    def _write_if_consented(
+        self, therapist_id: str, patient_id: str, slot_id: str, write: dict, lock: bool = False
+    ) -> None:
+        """One write in a transaction that requires both consents to the appointment.
+
+        With `lock`, the same transaction locks the appointment's consents.
+        """
+        gate = {
             "TableName": self._patients,
             "Key": {"therapist_id": therapist_id, "patient_id": patient_id},
-            "ConditionExpression": "#consent.#patient.#granted = :yes"
-            " AND #consent.#therapist.#granted = :yes",
+            "ConditionExpression": "#consents.#slot.#patient = :yes"
+            " AND #consents.#slot.#therapist = :yes",
             "ExpressionAttributeNames": {
-                "#consent": "consent",
+                "#consents": "consents",
+                "#slot": slot_id,
                 "#patient": "patient",
                 "#therapist": "therapist",
-                "#granted": "granted",
             },
             "ExpressionAttributeValues": {":yes": True},
         }
+        kind = "ConditionCheck"
+        if lock:
+            kind = "Update"
+            gate["UpdateExpression"] = "SET #consents.#slot.#locked = :yes"
+            gate["ExpressionAttributeNames"]["#locked"] = "locked"
         try:
-            self.client.transact_write_items(
-                TransactItems=[{"ConditionCheck": both_consented}, write]
-            )
+            self.client.transact_write_items(TransactItems=[{kind: gate}, write])
         except self.client.exceptions.TransactionCanceledException as exc:
             codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
             if codes[0] == "ConditionalCheckFailed":

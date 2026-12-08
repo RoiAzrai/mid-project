@@ -8,7 +8,7 @@
 - Statuses: transcribing, summarizing, ready, failed (with retry).
 - Result per appointment: recording, transcript, summary, and homework tasks if any.
 - The summary is based on the transcript only.
-- Upload needs consent from both sides.
+- Upload needs consent from both sides, given per appointment.
 - Recording and transcript: therapist only. The patient sees a summary only after the therapist approves and publishes it.
 
 Fixed inputs: no Lambda and no EventBridge (a service polls the Transcribe job); Amazon Transcribe `he-IL` with 2 speakers; Bedrock `amazon.nova-pro-v1:0`; Langfuse tracing with no real names.
@@ -27,7 +27,7 @@ Prompt rules from the spike: keep exact numbers, frequencies and days; do not re
 | 6 | The API keeps the status `draft`; the UI shows it as "מוכן לעיון". |
 | 7 | One recording per appointment: 409 if it already has one that is not `failed` or `withdrawn`. No check against appointments-service. |
 | 8 | Langfuse content is behind a config switch. Masked by default. Content is shown only for synthetic demo data. |
-| 9 | Consent withdrawal also deletes the transcript of approved notes. The approved summary stays. |
+| 9 | **Replaced by 20.** Consent withdrawal also deletes the transcript of approved notes. The approved summary stays. |
 | 10 | Homework stays one string field, one task per line. |
 | 11 | "Edit before approval" is cut: a draft is approved as it is. Audio playback stays. |
 | 12 | CD on merge to `main` is a course requirement and is in the schedule. It is not enabled yet. |
@@ -38,6 +38,7 @@ Prompt rules from the spike: keep exact numbers, frequencies and days; do not re
 | 17 | ai-service refuses to start with Langfuse content on when `APP_ENV=production`. The EC2 demo runs `APP_ENV=dev`. |
 | 18 | Only booked appointments that have started get an upload. A demo booking is made in advance. |
 | 19 | The AI parameters and timings below are approved. |
+| 20 | Consent is per appointment. It can be withdrawn only until the upload is confirmed, which locks it. After that nothing is deleted, hidden or cancelled through the app. |
 
 ## What exists today (`main` at M4b)
 
@@ -75,7 +76,7 @@ The live instance role matches `deploy/iam/instance-policy.json`. It already all
 
 **Formats and size.** Transcribe batch takes AMR, FLAC, M4A, MP3, MP4, Ogg, WebM and WAV, up to 2 GB and 8 hours. We accept m4a, mp3, ogg, webm, wav and amr, up to `MAX_AUDIO_BYTES` (100 MiB). A 50-minute AAC recording is about 24 to 48 MB; the same in WAV is about 500 MB. Phones sometimes send an empty file type, so the frontend picks the content type from the extension. Browsers cannot play AMR: it is transcribed, but the player does not work for it.
 
-**Consent withdrawal.** A running Transcribe job cannot be stopped or deleted (`DeleteTranscriptionJob` rejects a job in progress, and there is no stop call). "Stop processing" means: the result is never saved, and everything is deleted once the job ends.
+**Consent.** One entry per appointment on the patient item: `{patient, therapist, locked}`. The confirmation ("upload finished") locks it in the same transaction that moves the note on, and a withdrawal is a write conditional on "not locked": both write one item, so they cannot both win. A withdrawal therefore only ever has an unconfirmed upload to delete, and the poller needs no consent check. Contracts: the build plan, "M7 contracts", Consent.
 
 **Names.** A transcript can contain names. Transcribe's PII redaction does not support Hebrew. So: only fictional content, a prompt that forbids personal names in the summary, and masked traces by default.
 
@@ -138,7 +139,7 @@ In this order:
 2. Retry always from the start, transcribing again (0.5 h).
 3. A manual refresh button instead of the automatic status refresh (0.5 h).
 
-Never cut: the consent rules, the permission rules, the withdrawal effects. Not cut without a new decision: audio playback, CD.
+Never cut: the consent rules, the permission rules, the withdrawal effects before confirmation. Not cut without a new decision: audio playback, CD.
 
 ## Risks
 
@@ -156,7 +157,7 @@ EC2 only while it runs (`t3.xlarge`, about $0.17 an hour), Transcribe about $0.0
 
 - §2, §3, FR5: no edit before approval.
 - §4: diagram (no Lambda), service-to-service auth, LLM (Nova Pro), Langfuse content rule.
-- §5: FR4 (what "stop" means, transcripts deleted), FR9 (an approved audio summary can be published).
+- §3, §5, §6, §8: consent per appointment with a lock (decision 20); FR9 (an approved audio summary can be published).
 - §6: note fields, statuses, index.
 - §7: no Lambda and no EventBridge; the new secret.
 - §8: the new key tests.

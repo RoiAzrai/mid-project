@@ -65,9 +65,9 @@ def set_attributes(aws, note: dict, **attributes) -> None:
     aws.notes.put_item(Item={**item, **attributes})
 
 
-def withdraw(client, patient_id: str, side: str) -> None:
+def withdraw(client, patient_id: str, side: str, status: int = 200) -> None:
     headers = patient(patient_id) if side == "patient" else therapist()
-    assert set_consent(client, patient_id, headers, consent=False).status_code == 200
+    assert set_consent(client, patient_id, headers, consent=False).status_code == status
 
 
 def word(speaker: int, content: str, start: str) -> dict:
@@ -183,6 +183,7 @@ def test_second_recording_for_an_appointment_is_rejected(client, aws):
     assert "upload" not in response.json()
     assert len(stored_notes(aws)) == 1
     # Another appointment, and another patient's recording at the same time, are fine.
+    grant_both(client, patient_id, OTHER_APPOINTMENT)
     other = upload(client, patient_id, "audio", "audio/mpeg", appointment_id=OTHER_APPOINTMENT)
     assert other.status_code == 201
     assert audio_note(client, create_patient(client))["appointment_id"] == APPOINTMENT
@@ -236,9 +237,8 @@ def test_upload_complete_starts_transcribing(client, aws, recording):
     # Poller state is stored, and never returned.
     item = stored(aws, note["note_id"])
     assert item["processing"] == "1"
-    assert item["therapist_id"] == "dev-t1"  # where the poller finds the consents
     assert note["updated_at"] < item["stage_started_at"] <= body["updated_at"]
-    assert not {"processing", "stage_started_at", "therapist_id"} & set(body)
+    assert not {"processing", "stage_started_at"} & set(body)
 
 
 def test_repeated_upload_complete_returns_the_note_unchanged(client, aws, recording):
@@ -297,7 +297,7 @@ def test_upload_complete_after_withdrawal_is_rejected(client, aws, recording, si
     item = stored(aws, note["note_id"])
     # Withdrawn, and in the poller's index only to be deleted.
     assert (item["status"], item["cleanup_pending"]) == ("withdrawn", True)
-    assert "therapist_id" not in item
+    assert "stage_started_at" not in item
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -312,6 +312,20 @@ def test_upload_complete_racing_withdrawal_is_rejected(client, aws, recording, m
 
     monkeypatch.setattr(storage, "exists", withdraw_then_check)
     assert finish_upload(client, patient_id, note["note_id"]).status_code == 409
+    assert stored(aws, note["note_id"])["status"] == "withdrawn"
+
+
+def test_approve_that_loses_a_race_returns_409(client, aws, draft, monkeypatch):
+    patient_id, note = draft
+    find = client.app.state.db.get_note
+
+    def read_then_withdraw(patient_id, sk):
+        item = find(patient_id, sk)
+        set_attributes(aws, note, status="withdrawn")
+        return item
+
+    monkeypatch.setattr(client.app.state.db, "get_note", read_then_withdraw)
+    assert approve(client, patient_id, note["note_id"]).status_code == 409
     assert stored(aws, note["note_id"])["status"] == "withdrawn"
 
 
@@ -354,11 +368,30 @@ def test_only_a_draft_recording_can_be_approved(client, aws, recording, status):
 
 
 @pytest.mark.parametrize("side", SIDES)
-def test_approve_audio_after_withdrawal_is_rejected(client, aws, draft, side):
+def test_approve_and_publish_do_not_depend_on_consent(client, aws, draft, side):
     patient_id, note = draft
-    withdraw(client, patient_id, side)
-    assert approve(client, patient_id, note["note_id"]).status_code == 409
-    assert stored(aws, note["note_id"])["status"] == "withdrawn"
+    # Not reachable through the API once confirmed: written straight to the table.
+    aws.patients.update_item(
+        Key={"therapist_id": "dev-t1", "patient_id": patient_id},
+        UpdateExpression="SET consents.#slot.#side = :no",
+        ExpressionAttributeNames={"#slot": APPOINTMENT, "#side": side},
+        ExpressionAttributeValues={":no": False},
+    )
+    assert approve(client, patient_id, note["note_id"]).status_code == 200
+    assert publish(client, patient_id, note["note_id"]).status_code == 200
+
+
+@pytest.mark.parametrize("status", ["transcribing", "summarizing", "draft", "approved", "failed"])
+def test_confirmed_recording_stays_served_after_a_refused_withdrawal(client, aws, recording, status):
+    patient_id, note = recording
+    assert finish_upload(client, patient_id, note["note_id"]).status_code == 200
+    put_transcript(aws, note, word(1, "one", "0.0"))
+    set_attributes(aws, note, status=status, text="synthetic summary")
+    before = stored(aws, note["note_id"])
+    withdraw(client, patient_id, "patient", status=409)
+    assert stored(aws, note["note_id"]) == before
+    assert audio_url(client, patient_id, note["note_id"]).status_code == 200
+    assert read_transcript(client, patient_id, note["note_id"]).status_code == 200
 
 
 @pytest.mark.parametrize("status", UNAPPROVED)

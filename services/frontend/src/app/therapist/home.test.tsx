@@ -36,14 +36,12 @@ const slot = (start: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const open = (start: string) => slot(start, { status: "free", patient_id: null });
-const side = { granted: false, updated_at: null };
 const patient = (patient_id: string, display_name: string) => ({
   patient_id,
   display_name,
   treatment_approaches: [],
   focus_topics: [],
   index_event: "SECRET-EVENT",
-  consent: { patient: side, therapist: side },
 });
 const PATIENTS = [patient("patient-1", "נועה דמו"), patient("patient-2", "איתי דמו")];
 

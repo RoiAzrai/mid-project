@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Note, Slot } from "./api/schemas";
+import type { Consents, Note, Slot } from "./api/schemas";
 import { audioContentType, recordingErrorText, recordingMessage, sessionViews, statusBadge } from "./recordings";
 
 const TZ = "Asia/Jerusalem";
@@ -34,7 +34,8 @@ const note = (over: Partial<Note> = {}): Note => ({
   files_deleted_at: null,
   ...over,
 });
-const views = (slots: Slot[], notes: Note[]) => sessionViews({ slots, notes, patientId: "patient-1", timeZone: TZ, now: NOW });
+const views = (slots: Slot[], notes: Note[], consents: Consents = {}) =>
+  sessionViews({ slots, notes, consents, patientId: "patient-1", timeZone: TZ, now: NOW });
 
 describe("the content type of a recording", () => {
   it.each([
@@ -93,7 +94,7 @@ describe("error messages", () => {
 });
 
 describe("sessions and their recordings", () => {
-  it("lists this patient's booked appointments that have started, newest first", () => {
+  it("lists this patient's booked appointments, newest first, with an upload only once started", () => {
     const later = "2026-12-08T09:00:00Z";
     const list = views(
       [
@@ -107,10 +108,18 @@ describe("sessions and their recordings", () => {
       [],
     );
     expect(list.map((s) => [s.appointmentId, s.recording, s.canUpload])).toEqual([
+      ["2026-12-08T13:00:00Z", null, false],
       [later, null, true],
       [SLOT_ID, null, true],
     ]);
-    expect([list[1].day, list[1].time]).toEqual(["פגישה מתאריך 7 בדצמבר 2026", "10:00"]);
+    expect([list[2].day, list[2].time]).toEqual(["פגישה מתאריך 7 בדצמבר 2026", "10:00"]);
+  });
+
+  it("gives each appointment its own consent, none when there is no entry", () => {
+    const later = "2026-12-08T09:00:00Z";
+    const mine = { patient: true, therapist: false, locked: false };
+    const list = views([slot(), slot({ slot_id: later, start_time: later })], [], { [SLOT_ID]: mine });
+    expect(list.map((s) => s.consent)).toEqual([{ patient: false, therapist: false, locked: false }, mine]);
   });
 
   it("passes on no file key, and ignores notes that are not this patient's recordings", () => {

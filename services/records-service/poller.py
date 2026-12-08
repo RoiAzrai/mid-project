@@ -11,7 +11,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from botocore.exceptions import ClientError
-from fastapi import HTTPException
 
 from config import Settings
 from db import Database, utc_now
@@ -52,9 +51,6 @@ class Poller:
         for key in self._db.list_processing():
             try:
                 self._process(key)
-            except HTTPException:
-                # A consent was withdrawn, or the write collided: the next pass sees which.
-                logger.warning("Poller: a write for %s was refused", key["sk"])
             except Exception as exc:
                 logger.warning("Poller: %s failed with %s", key["sk"], _error_name(exc))
 
@@ -65,19 +61,11 @@ class Poller:
             return
         if note.get("cleanup_pending"):
             return self._cleanup(note)
-        if note["status"] not in ("transcribing", "summarizing"):
-            return
-        if not self._consented(note):
-            # A withdrawal that did not reach this note: the next pass deletes its files.
-            self._db.mark_for_cleanup(note)
-        elif note["status"] == "transcribing":
+        # No consent check: both statuses are only reached after the upload was confirmed.
+        if note["status"] == "transcribing":
             self._transcription(note)
-        else:
+        elif note["status"] == "summarizing":
             self._summary(note)
-
-    def _consented(self, note: dict) -> bool:
-        patient = self._db.get_patient(note["therapist_id"], note["patient_id"])
-        return all(patient["consent"][side]["granted"] for side in ("patient", "therapist"))
 
     def _fail(self, note: dict, stage: str, error_code: str, match: dict | None = None) -> None:
         self._db.update_recording(
@@ -189,10 +177,8 @@ class Poller:
             return self._fail(note, "transcription", "transcribe_failed")
         if not turns:
             return self._fail(note, "transcription", "no_speech")
-        self._db.advance_audio_note(
-            note["therapist_id"],
+        self._db.update_recording(
             note,
-            "transcribing",
             {
                 "status": "summarizing",
                 "transcript_key": output_key,
@@ -221,10 +207,8 @@ class Poller:
         error_code = "summary_failed"
         # The count is of calls already made, also by a claim that a restart cut short.
         for tries in range(int(claimed["summary_tries"]), self._settings.summary_max_tries):
-            # Counted before the call, and only with both consents: nothing is sent without them.
-            if not self._db.advance_audio_note(
-                note["therapist_id"], note, "summarizing", {"summary_tries": tries + 1}, match=claim
-            ):
+            # Counted before the call, and only while this claim still holds.
+            if not self._db.update_recording(note, {"summary_tries": tries + 1}, match=claim):
                 return
             try:
                 result = self._summaries.summarize(note["note_id"], turns)
@@ -244,9 +228,7 @@ class Poller:
             changes["homework"] = "\n".join(homework)
         else:
             remove.append("homework")
-        self._db.advance_audio_note(
-            note["therapist_id"], note, "summarizing", changes, match=claim, remove=remove
-        )
+        self._db.update_recording(note, changes, match=claim, remove=remove)
 
 
 def run_forever(poller: Poller, interval: float, stop: threading.Event) -> None:

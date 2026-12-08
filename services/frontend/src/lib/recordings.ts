@@ -1,7 +1,7 @@
 // Session recordings on the therapist's patient page: what is accepted, what each status says and
 // which recording an appointment shows. Used in the browser too: no server import, no file key.
 import type { ApiErrorKind } from "./api/client";
-import type { Note, Slot } from "./api/schemas";
+import type { AppointmentConsent, Consents, Note, Slot } from "./api/schemas";
 import { messageFor } from "./messages.he";
 
 // By extension, because phones sometimes send no file type (docs/m7-plan.md). records-service
@@ -63,11 +63,17 @@ export const RECORDING_MESSAGES = {
   uploadFailed: "ההעלאה נכשלה. אפשר לנסות שוב בעוד כמה דקות.",
   needsConsent: "נדרשת הסכמה להקלטה משני הצדדים.",
   playback: "לא ניתן לנגן את ההקלטה. ייתכן שהקישור פג, או שהדפדפן אינו תומך בסוג הקובץ.",
-  withdrawn: "העיבוד בוטל כי ההסכמה להקלטה בוטלה.",
+  withdrawn: "ההעלאה בוטלה כי ההסכמה להקלטה בוטלה.",
   filesDeleted: "ההקלטה והתמליל נמחקו.",
 } as const;
 
 export const CONSENT_NOT_SAVED = "ההסכמה לא נשמרה. נסו שוב.";
+export const CONSENT_NOTICE =
+  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
+export const NO_CONSENT: AppointmentConsent = { patient: false, therapist: false, locked: false };
+
+export const consentErrorMessage = (kind: ApiErrorKind) =>
+  kind === "conflict" ? "ההסכמה לא שונתה: ההקלטה כבר הועלתה, או שהמצב השתנה." : CONSENT_NOT_SAVED;
 
 export const RECORDING_SUCCESS = {
   uploaded: "הועלה בהצלחה",
@@ -79,9 +85,9 @@ export type RecordingStep = "upload" | "finish" | "approve" | "transcript" | "au
 
 // A 409 means something else on each step.
 const CONFLICT: Record<RecordingStep, string> = {
-  upload: "לא ניתן להעלות: חסרה הסכמה של אחד הצדדים, או שלפגישה כבר יש הקלטה.",
+  upload: "לא ניתן להעלות: חסרה הסכמה של אחד הצדדים לפגישה זו, או שלפגישה כבר יש הקלטה.",
   finish: "לא ניתן להתחיל בעיבוד: הקובץ לא הועלה, חסרה הסכמה, או שמצב ההקלטה השתנה.",
-  approve: "לא ניתן לאשר: הסיכום אינו מוכן, או שחסרה הסכמה.",
+  approve: "לא ניתן לאשר: הסיכום אינו מוכן, או שמצבו השתנה.",
   transcript: "אין תמליל זמין להקלטה הזו.",
   audio: "ההקלטה אינה זמינה.",
 };
@@ -120,6 +126,7 @@ export type SessionView = {
   time: string;
   recording: RecordingView | null;
   canUpload: boolean;
+  consent: AppointmentConsent;
 };
 
 // No new recording for the appointment while one is in another status (records-service has_recording).
@@ -143,13 +150,14 @@ function recordingView(note: Note): RecordingView {
   };
 }
 
-type Input = { slots: Slot[]; notes: Note[]; patientId: string; timeZone: string; now: Date };
+type Input = { slots: Slot[]; notes: Note[]; consents: Consents; patientId: string; timeZone: string; now: Date };
 
 /**
- * One row per booked appointment of this patient that has started, plus one for any recording whose
+ * One row per booked appointment of this patient, past and upcoming, plus one for any recording whose
  * appointment is not among them (so it stays reachable when appointments are unavailable). Newest first.
+ * Only an appointment that has started takes an upload.
  */
-export function sessionViews({ slots, notes, patientId, timeZone, now }: Input): SessionView[] {
+export function sessionViews({ slots, notes, consents, patientId, timeZone, now }: Input): SessionView[] {
   const date = new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" });
   const clock = new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
@@ -158,10 +166,9 @@ export function sessionViews({ slots, notes, patientId, timeZone, now }: Input):
     // Newest first: the note id starts with the creation time.
     .sort((a, b) => b.note_id.localeCompare(a.note_id));
 
-  const started = slots.filter(
-    (slot) => slot.patient_id === patientId && slot.status === "booked" && Date.parse(slot.start_time) <= now.getTime(),
-  );
-  const booked = new Set(started.map((slot) => slot.slot_id));
+  const own = slots.filter((slot) => slot.patient_id === patientId && slot.status === "booked");
+  const booked = new Set(own.map((slot) => slot.slot_id));
+  const started = new Set(own.filter((slot) => Date.parse(slot.start_time) <= now.getTime()).map((slot) => slot.slot_id));
 
   const byKey = new Map<string, Note[]>();
   for (const id of booked) byKey.set(id, []);
@@ -171,8 +178,8 @@ export function sessionViews({ slots, notes, patientId, timeZone, now }: Input):
   }
 
   return [...byKey]
-    .map(([key, own]) => {
-      const note = own.find((item) => !REPLACEABLE.includes(item.status)) ?? own[0];
+    .map(([key, attempts]) => {
+      const note = attempts.find((item) => !REPLACEABLE.includes(item.status)) ?? attempts[0];
       const appointmentId = booked.has(key) ? key : (note?.appointment_id ?? null);
       const start = new Date(appointmentId ?? note.created_at);
       return {
@@ -181,7 +188,8 @@ export function sessionViews({ slots, notes, patientId, timeZone, now }: Input):
         day: `פגישה מתאריך ${date.format(start)}`,
         time: clock.format(start),
         recording: note ? recordingView(note) : null,
-        canUpload: booked.has(key) && (!note || REPLACEABLE.includes(note.status)),
+        canUpload: started.has(key) && (!note || REPLACEABLE.includes(note.status)),
+        consent: (appointmentId && consents[appointmentId]) || NO_CONSENT,
         start: start.getTime(),
       };
     })

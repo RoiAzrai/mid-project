@@ -17,7 +17,7 @@ The spec itself is updated in a separate PR.
 | 6 | Agent conversation state: in memory (single worker). Turn cap: exactly 6. |
 | 7 | **Replaced by M7 decision 3.** Service-to-service auth: separate secrets for Lambda → ai-service and ai-service → records-service, each valid only for the endpoint it needs. Missing or wrong secret = 401. Secrets go to AWS Secrets Manager. The Lambda calls EC2 over HTTPS only. |
 | 8 | PDF text is extracted in ai-service, using a short-lived presigned download URL from records-service. Only records-service manages S3 files. |
-| 9 | Recording consent withdrawn: block new uploads, stop in-progress processing, delete audio files. Approved summaries stay. (Details: "M7 contracts", Consent withdrawal.) |
+| 9 | **Replaced by M7 decision 16.** Recording consent is per appointment and can be withdrawn only until the upload is confirmed. (Details: "M7 contracts", Consent.) |
 | 10 | Test coverage gate: 85%, plus a named test for every safety and permission rule. |
 | 11 | UI: Hebrew, right-to-left. |
 | 12 | CI must run on every pull request. No path filter that can leave a PR unchecked. |
@@ -338,13 +338,14 @@ Approved on 08-12-2026. Reasons, schedule and risks: `docs/m7-plan.md`.
 6. One recording per appointment. records-service does not check the appointment against appointments-service.
 7. Homework is one string, one task per line.
 8. Langfuse content is behind a switch and masked by default. Content is shown only for synthetic demo data.
-9. Consent withdrawal also deletes the transcripts of approved notes. Approved summaries stay.
+9. **Replaced by decision 16.** Consent withdrawal also deletes the transcripts of approved notes. Approved summaries stay.
 10. One new Secrets Manager secret. Approved by the owner; **not created until the owner confirms the instructor's approval**.
 11. New dependencies: `httpx` at runtime in records-service; `boto3` and `langfuse` in ai-service.
 12. Test recordings use fictional content and names only.
 13. CD on merge to `main` is a course requirement. It is the last M7 step and is not enabled before it.
 14. Deadline Fri 11-12-2026. Presentation work Sat 12-12; presentation 13-12.
 15. AI parameters and timings are approved: values in `docs/m7-plan.md`.
+16. Recording consent is per appointment, not per patient. Each side can withdraw until the upload is confirmed; the confirmation locks the appointment. After that nothing is deleted, hidden or cancelled through the app: a deletion request goes to the therapist.
 
 ## M7 contracts
 
@@ -354,14 +355,15 @@ Approved on 08-12-2026. Reasons, schedule and risks: `docs/m7-plan.md`.
 
 | Route | Who | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST {p}/notes/upload` (changed) | owner | `{type, content_type, appointment_id}`. `appointment_id` is required for `audio` and rejected for `pdf` | 201 `{note, upload: {url, fields}}` | 403; 409 (consent missing on a side, the appointment already has a recording, or a transaction conflict); 422 |
-| `POST {n}/uploaded` (new) | owner | none | 200 `Note`, status `transcribing` (a repeat while `transcribing` returns the note unchanged) | 403; 404; 409 (not audio, another status, no file in S3, consent missing) |
+| `POST {p}/notes/upload` (changed) | owner | `{type, content_type, appointment_id}`. `appointment_id` is required for `audio` and rejected for `pdf` | 201 `{note, upload: {url, fields}}` | 403; 409 (consent to this appointment missing on a side, the appointment already has a recording, or a transaction conflict); 422 |
+| `POST {n}/uploaded` (new) | owner | none | 200 `Note`, status `transcribing` (a repeat while `transcribing` returns the note unchanged). Confirms the upload and locks the appointment's consent in one transaction | 403; 404; 409 (not audio, another status, no file in S3, consent to this appointment missing) |
 | `GET {n}/transcript` (new) | owner | none | 200 `{note_id, segments: [{speaker: 1 or 2, start_seconds, text}]}` | 403; 404; 409 (not audio, no transcript yet, or deleted) |
 | `GET {n}/audio-url` (new) | owner | none | 200 `{url, expires_in_seconds}` (presigned GET) | 403; 404; 409 (not audio, no file, or deleted) |
-| `POST {n}/retry` (new) | owner | none | 200 `Note` | 403; 404; 409 (not `failed`, no attempts left, consent missing, or the appointment has another recording) |
-| `POST {n}/approve` (changed) | owner | none | 200 `Note` (a repeat returns it unchanged) | 403; 404; 409 (PDF: no file; audio: not `draft` or consent missing; written: never) |
+| `POST {n}/retry` (new) | owner | none | 200 `Note` | 403; 404; 409 (not `failed`, no attempts left, or the appointment has another recording) |
+| `POST {n}/approve` (changed) | owner | none | 200 `Note` (a repeat returns it unchanged) | 403; 404; 409 (PDF: no file; audio: not `draft`; written: never) |
 | `PUT {n}/publish` (changed) | owner | `{published: bool}` | 200 `Note` | 403; 404; 409 (publishing anything but an approved written note or an approved audio summary); 422 |
-| `PUT {p}/consent` (changed) | as in M2 | `{consent: bool}` | 200 consent; `false` also runs the withdrawal effects | as in M2 |
+| `GET {p}/consents` (replaces `GET {p}/consent`) | owner or that patient | none | 200 `{slot_id: {patient, therapist, locked}}`; an appointment that is not there has no consent | 403 |
+| `PUT {p}/consents/{slot_id}` (replaces `PUT {p}/consent`) | the patient writes only `patient`, the owner only `therapist`; a side or `locked` field in the body is rejected | `{consent: bool}` | 200 `{patient, therapist, locked}`; `false` also runs the withdrawal effects | 403; 409 (`false` on a locked appointment, or a transaction conflict); 422 (not a slot id, bad body) |
 | `GET {p}/notes`, `GET {n}` | as in M2 | none | `Note` has the new fields; `PatientNote` is unchanged (for audio, `text` is the summary) | as in M2 |
 
 - `appointment_id` is the appointments-service `slot_id` (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -406,28 +408,29 @@ New attributes on `Notes` items (audio only):
 | `error_code` | `transcribe_failed`, `transcribe_timeout`, `no_speech`, `summary_failed`, `summary_invalid` | yes (the UI shows a fixed Hebrew message) |
 | `files_deleted_at` | when the recording and transcript were deleted | yes |
 | `transcript_key` | `transcripts/{patient_id}/{note_id}/{attempt}.json` | no |
-| `therapist_id` | the owner, set when the upload finishes; the poller reads the consents with it | no |
 | `stage_started_at`, `summary_tries`, `lease_token`, `lease_until` | poller state | no |
 | `processing` | `"1"` while the poller has work on the item; absent otherwise | no |
 | `cleanup_pending` | files still to be deleted | no |
 
 The transcript itself is only in S3 (a DynamoDB item is at most 400 KB).
 
+On the `Patients` item: `consents`, a map keyed by slot id, each value `{patient, therapist, locked}` (booleans). It replaces `consent` {patient, therapist}; an old `consent` attribute is ignored. No new table or index.
+
 Statuses: `uploaded`, `transcribing`, `summarizing`, `draft` (shown as ready), `approved`, `failed`, `withdrawn`. PDF and written notes keep their M2 statuses.
 
-| From | To | When | Needs both consents |
+| From | To | When | Needs both consents to the appointment |
 |---|---|---|---|
 | (new) | `uploaded` | upload form issued | yes |
-| `uploaded` | `transcribing` | `POST {n}/uploaded` | yes |
-| `transcribing` | `summarizing` | the job completed; `transcript_key` saved | yes |
+| `uploaded` | `transcribing` | `POST {n}/uploaded`: the confirmation, which also sets `locked` | yes |
+| `transcribing` | `summarizing` | the job completed; `transcript_key` saved | |
 | `transcribing` | `failed` | the job failed, could not be started (4xx), timed out, or found no speech | |
-| `summarizing` | `draft` | the summary saved, with matching `attempt` and `lease_token` | yes |
+| `summarizing` | `draft` | the summary saved, with matching `attempt` and `lease_token` | |
 | `summarizing` | `failed` | ai-service answered 4xx, or `summary_tries` reached `SUMMARY_MAX_TRIES` | |
-| `failed` | `transcribing` or `summarizing` | retry, from the stage that failed, below `MAX_PROCESSING_ATTEMPTS` | yes |
-| `draft` | `approved` | therapist approves | yes |
-| any status but `approved` | `withdrawn` | consent withdrawn | |
+| `failed` | `transcribing` or `summarizing` | retry, from the stage that failed, below `MAX_PROCESSING_ATTEMPTS` | |
+| `draft` | `approved` | therapist approves | |
+| `uploaded` | `withdrawn` | consent to that appointment withdrawn | |
 
-No other transition exists. Every transition is a conditional write on the current status; where consent is needed, it is a transaction with a condition check on the patient item (as in M2).
+No other transition exists. Every transition is a conditional write on the current status; where consent is needed, it is a transaction that also checks (upload form) or locks (confirmation) the appointment's consent on the patient item.
 
 **Index `processing-index`** on `Notes`: partition key `processing` (string), no sort key, projection keys only. Sparse: only items with work. It is eventually consistent, so the poller re-reads each item with `ConsistentRead`.
 
@@ -435,20 +438,20 @@ No other transition exists. Every transition is a conditional write on the curre
 
 - `transcribing`: start the job `{TRANSCRIBE_JOB_PREFIX}{note_id}-{attempt}` if it does not exist (`ConflictException` means it was already started); its output goes to `transcript_key`. Then read its state.
 - `summarizing`: claim the item with a lease (conditional write), call ai-service, save the draft. A 5xx or timeout is retried within the same claim; a 4xx fails the item at once. `summary_tries` goes up before each call and never passes `SUMMARY_MAX_TRIES`, so after a restart the next claim (once the lease expires) has only the tries that are left.
-- A processing item whose patient lacks a consent becomes `withdrawn`.
+- The poller never reads consent: it only works on confirmed recordings and on cleanups.
 - `cleanup_pending`: see below.
 
-### Consent withdrawal
+### Consent
 
-Either side setting `false`, in this order:
+Per appointment (decision 16). Either side setting `false`, in this order:
 
-1. The consent flag is written first, so no new upload and no transition that needs consent can pass.
-2. Every audio note of the patient that is not `approved` becomes `withdrawn`; `text` and `homework` are removed. Approved notes keep their status, summary and publication.
-3. Every audio note, approved ones too, gets `cleanup_pending` and `processing`.
-4. The poller deletes the audio object and every attempt's transcript. A running Transcribe job cannot be stopped: its result is never used, and once it ends the job and its output are deleted.
-5. Cleanup is finished (`files_deleted_at` set, keys and `processing` removed) only when no job is running **and** the upload form has expired, so a late upload with an old form is deleted too.
+1. The flag is written, on the condition that the appointment is not locked (409 if it is). From here on no upload for it can be issued or confirmed. A confirmation and a withdrawal write the same item, so only one of them wins.
+2. The appointment's unconfirmed (`uploaded`) recording becomes `withdrawn` and gets `cleanup_pending` and `processing`. Other appointments and processed recordings are not touched.
+3. The poller deletes the audio object. Cleanup is finished (`files_deleted_at` set, keys and `processing` removed) only once the upload form has expired, so a late upload with an old form is deleted too.
 
-Granting consent again does not bring anything back. The request can safely be repeated. Known limit: if records-service stops between steps 1 and 3, the files of a note outside the index stay until the withdrawal is sent again.
+After the confirmation nothing is deleted, hidden or cancelled, and approve and publish do not depend on consent. The patient never sees the recording or the transcript. Granting again brings nothing back. Known limit: if records-service stops between steps 1 and 2, the file stays until the withdrawal is sent again (the upload cannot be confirmed while a flag is off).
+
+The poller still deletes the jobs and transcripts of items marked under the earlier per-patient rule.
 
 ### Config keys
 
@@ -485,11 +488,13 @@ One trace per summary: `note_id`, prompt version, model ID, input and output len
 
 | Screen | Who | Adds |
 |---|---|---|
-| `/therapist/patients/[id]` | therapist | the therapist's consent; the patient's booked appointments that have started (approved: only these get an upload; from A `GET /slots`, filtered by `patient_id`; no appointments-service change) with an upload per appointment; status; recording, transcript, summary and homework; approve, publish, retry |
-| `/patient/consent` | patient | the patient's consent |
+| `/therapist/patients/[id]` | therapist | the patient's booked appointments, past and upcoming (from A `GET /slots`, filtered by `patient_id`; no appointments-service change), each with the therapist's consent control and a locked state; an upload once it has started and both consented (approved: only started ones get an upload); status; recording, transcript, summary and homework; approve, publish, retry |
+| `/patient/consent` | patient | every booked appointment, past and upcoming (A `GET {p}/appointments`), each with the patient's consent control and a locked state |
 | `/patient/notes` | patient | published audio summaries appear as notes |
 
 The browser posts the file straight to S3 and plays it from a presigned URL; it gets no token and no service URL.
+
+Both consent screens show, before anyone consents: "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת."
 
 ### Named tests
 
@@ -497,10 +502,13 @@ Consent, permission and safety rules. Each route also has a test for every statu
 
 | Test | Expected |
 |---|---|
-| `test_audio_upload_without_consent_is_rejected` and the two one-side tests (exist) | 409 |
+| `test_audio_upload_without_consent_is_rejected` and the two one-side tests | 409 |
+| `test_consent_for_one_appointment_does_not_cover_another` | 409 |
+| `test_therapist_cannot_set_patient_consent`, `test_patient_cannot_set_therapist_consent` | only the caller's flag changes |
 | `test_upload_complete_after_withdrawal_is_rejected` | 409 |
-| `test_retry_without_consent_is_rejected` | 409 |
-| `test_approve_audio_after_withdrawal_is_rejected` | 409 |
+| `test_withdrawing_a_locked_appointment_is_rejected` | 409 |
+| `test_lock_and_withdrawal_cannot_both_win_*` (both orders) | one 409 |
+| `test_approve_and_publish_do_not_depend_on_consent` | 200 |
 | `test_patient_cannot_upload_complete_or_retry_a_recording` | 403 |
 | `test_patient_cannot_approve_a_recording_summary` | 403 |
 | `test_patient_cannot_read_transcript` | 403 |
@@ -509,12 +517,12 @@ Consent, permission and safety rules. Each route also has a test for every statu
 | `test_patient_sees_audio_summary_only_when_approved_and_published` | hidden before both |
 | `test_patient_note_has_no_transcript_or_file_key` | no such fields |
 | `test_unapproved_audio_cannot_be_published` | 409 |
-| `test_withdrawal_marks_unapproved_audio_withdrawn_and_removes_the_draft` | by either side |
-| `test_withdrawal_keeps_approved_summary` | still published |
-| `test_withdrawal_deletes_recording_and_transcript` | objects gone (moto) |
-| `test_summary_arriving_after_withdrawal_is_discarded` | no draft saved |
-| `test_withdrawn_recording_is_never_summarized` | ai-service not called |
+| `test_withdrawal_marks_the_unconfirmed_upload_withdrawn` | by either side |
+| `test_withdrawal_leaves_other_appointments_notes_and_patients` | unchanged |
+| `test_withdrawal_deletes_only_that_appointments_file` | that object only (moto) |
 | `test_late_upload_after_withdrawal_is_deleted` | object gone |
+| `test_confirmed_recording_stays_served_after_a_refused_withdrawal` | 409, then 200 |
+| `test_confirmed_recording_is_summarized_after_a_refused_withdrawal` | draft saved |
 | `test_retry_only_from_failed` | 409 |
 | `test_retry_is_capped` | 409 |
 | `test_second_recording_for_an_appointment_is_rejected` | 409 |
@@ -559,6 +567,7 @@ One PR per milestone (M4 has two, see its decisions), tests first. API contracts
 | Cut | Spec section | FR / decision | Not delivered | Spec §8 test not delivered |
 |---|---|---|---|---|
 | M7 (changed) | §2, §3, §5 | FR5 | Editing a draft before approval | none |
+| M7 (changed) | §3, §5, §6, §8 | FR4, decision 9 | Consent is per appointment and can be withdrawn only until the upload is confirmed; nothing is deleted after that (M7 decision 16) | "Consent withdrawn: approved summaries kept" is replaced by the lock tests |
 | M7 (changed) | §4, §7 | decision 7 | Lambda, EventBridge and their secret: records-service polls, and calls ai-service with its own secret | none |
 | M7 (changed) | §4, NFR6 | | Prompt and response are not in traces unless the content switch is on | none |
 | M5 deferred | §2, §3, §4, §5 | FR6, NFR2, NFR4, decision 3 | The pre-session brief (RAG) and its UI | Brief output; search for patient A; unapproved draft or deleted note; no relevant chunk |

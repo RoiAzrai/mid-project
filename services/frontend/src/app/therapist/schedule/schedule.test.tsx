@@ -27,14 +27,12 @@ const slot = {
   published: true,
   patient_id: "patient-1",
 };
-const side = { granted: false, updated_at: null };
 const patient = {
   patient_id: "patient-1",
   display_name: "נועה דמו",
   treatment_approaches: [],
   focus_topics: [],
   index_event: "SECRET-EVENT",
-  consent: { patient: side, therapist: side },
 };
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (slots: unknown, patients: unknown = [patient]) =>

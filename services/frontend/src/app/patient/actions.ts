@@ -4,8 +4,9 @@ import { ApiError } from "../../lib/api/client";
 import { bookSlot, cancelBooking } from "../../lib/api/appointments";
 import { setConsent } from "../../lib/api/records";
 import { bookingErrorMessage, cancelErrorMessage } from "../../lib/booking-text";
-import { CONSENT_NOT_SAVED } from "../../lib/recordings";
+import { CONSENT_NOT_SAVED, consentErrorMessage } from "../../lib/recordings";
 import { withSession } from "../../lib/session";
+import { isSlotId } from "../../lib/therapist-text";
 
 export type BookResult = { ok: true; slotId: string; startTime: string; endTime: string } | { ok: false; message: string };
 export type CancelResult = { ok: true } | { ok: false; message: string };
@@ -41,15 +42,16 @@ export async function cancelAppointmentAction(slotId: string): Promise<CancelRes
 }
 
 /** The patient's own side only: the id is the session's, and the service picks the side by the role. */
-export async function setPatientConsentAction(consent: boolean): Promise<CancelResult> {
-  const refused = { ok: false, message: CONSENT_NOT_SAVED } as const;
-  if (typeof consent !== "boolean") return refused;
+export async function setPatientConsentAction(slotId: string, consent: boolean): Promise<CancelResult> {
+  if (!isSlotId(slotId) || typeof consent !== "boolean") return { ok: false, message: CONSENT_NOT_SAVED };
   return withSession("patient", async (session) => {
     try {
-      await setConsent(session.token, session.patientId, consent);
+      await setConsent(session.token, session.patientId, slotId, consent);
       return { ok: true } as const;
     } catch (error) {
-      if (error instanceof ApiError && error.kind !== "unauthorized") return refused;
+      if (error instanceof ApiError && error.kind !== "unauthorized") {
+        return { ok: false, message: consentErrorMessage(error.kind) } as const;
+      }
       throw error;
     }
   });
