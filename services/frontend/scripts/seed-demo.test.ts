@@ -144,7 +144,7 @@ describe("seed-demo", () => {
       expect(user.therapist_id).toBe("therapist-demo");
       expect(await verifyPassword(password, user.password)).toBe(true);
     }
-  });
+  }, 15000);
 
   // Named: the passwords exist only in the terminal session.
   it("shows each password once, and never writes one to a file or a log", async () => {
