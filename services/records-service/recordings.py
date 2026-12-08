@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from access import THERAPIST_ONLY, require_patient
-from db import utc_now
+from db import PROCESSING, utc_now
 from notes import Note, find_note
 from transcript import speaker_turns
 
@@ -39,12 +39,18 @@ def register(app: FastAPI) -> None:
         if note["status"] == "uploaded":
             if not request.app.state.storage.exists(note["s3_key"]):
                 raise HTTPException(409, "The file has not been uploaded")
-            # processing puts the note in the poller's index.
+            # processing puts the note in the poller's index; the poller finds the consents
+            # by therapist_id.
             request.app.state.db.advance_audio_note(
                 patient["therapist_id"],
                 note,
                 "uploaded",
-                {"status": "transcribing", "processing": "1", "stage_started_at": utc_now()},
+                {
+                    "status": "transcribing",
+                    "processing": PROCESSING,
+                    "stage_started_at": utc_now(),
+                    "therapist_id": patient["therapist_id"],
+                },
             )
             # Read again: a repeat of this request may have moved the note first.
             note = find_note(request, patient["patient_id"], note_id)

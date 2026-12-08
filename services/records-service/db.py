@@ -1,7 +1,7 @@
 """DynamoDB access for the Patients and Notes tables."""
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import boto3
 from fastapi import HTTPException
@@ -16,12 +16,17 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
+# The only value of "processing": the attribute is there while the poller has work on a note.
+PROCESSING = "1"
+
+
 class Database:
     def __init__(self, settings: Settings):
         # The resource's client takes plain Python values and, unlike a Table, is thread-safe.
         self.client = boto3.resource("dynamodb", region_name=settings.aws_region).meta.client
         self._patients = settings.patients_table
         self._notes = settings.notes_table
+        self._processing_index = settings.processing_index
 
     # --- patients: PK therapist_id, SK patient_id ---------------------------------------
 
@@ -58,23 +63,20 @@ class Database:
         put = {"Put": {"TableName": self._notes, "Item": item}}
         self._write_if_consented(therapist_id, item["patient_id"], put)
 
-    def advance_audio_note(self, therapist_id: str, note: dict, status: str, changes: dict) -> bool:
-        """Moves a recording forward, only from `status` and only with both consents.
+    def advance_audio_note(
+        self,
+        therapist_id: str,
+        note: dict,
+        status: str,
+        changes: dict,
+        match: dict | None = None,
+        remove: tuple | list = (),
+    ) -> bool:
+        """Writes to a recording, only from `status` and only with both consents.
 
-        False if the note is no longer in `status`.
+        False if the note is no longer in `status`, or no longer has the values in `match`.
         """
-        changes = {**changes, "updated_at": utc_now()}
-        update = {
-            "TableName": self._notes,
-            "Key": {"patient_id": note["patient_id"], "sk": note["sk"]},
-            "UpdateExpression": "SET " + ", ".join(f"#{name} = :{name}" for name in changes),
-            "ConditionExpression": "#status = :from",
-            "ExpressionAttributeNames": {f"#{name}": name for name in changes},
-            "ExpressionAttributeValues": {
-                ":from": status,
-                **{f":{name}": value for name, value in changes.items()},
-            },
-        }
+        update = self._note_update(note, status, changes, match, remove)
         try:
             self._write_if_consented(therapist_id, note["patient_id"], {"Update": update})
         except self.client.exceptions.TransactionCanceledException as exc:
@@ -83,6 +85,87 @@ class Database:
                 raise
             return False
         return True
+
+    def update_recording(
+        self, note: dict, changes: dict, match: dict | None = None, remove: tuple | list = ()
+    ) -> bool:
+        """For the moves that need no consent: to failed and to withdrawn.
+
+        False if the note is no longer in the status it was read in.
+        """
+        update = self._note_update(note, note["status"], changes, match, remove)
+        try:
+            self.client.update_item(**update)
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def claim_summary(self, note: dict, token: str, lease: timedelta) -> dict | None:
+        """Takes the note for one summarizer, unless another holds an unexpired lease.
+
+        Returns the claimed note as it is now, or None.
+        """
+        try:
+            response = self.client.update_item(
+                TableName=self._notes,
+                Key={"patient_id": note["patient_id"], "sk": note["sk"]},
+                UpdateExpression="SET lease_token = :token, lease_until = :until",
+                ConditionExpression="#status = :summarizing AND attempt = :attempt"
+                " AND (attribute_not_exists(lease_until) OR lease_until < :now)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":token": token,
+                    ":until": (datetime.now(UTC) + lease).isoformat(timespec="microseconds"),
+                    ":summarizing": "summarizing",
+                    ":attempt": note["attempt"],
+                    ":now": utc_now(),
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return None
+        return response["Attributes"]
+
+    def list_processing(self) -> list[dict]:
+        """The keys of the notes with work for the poller. Eventually consistent."""
+        query = {
+            "TableName": self._notes,
+            "IndexName": self._processing_index,
+            "KeyConditionExpression": "processing = :processing",
+            "ExpressionAttributeValues": {":processing": PROCESSING},
+        }
+        items: list[dict] = []
+        while True:
+            page = self.client.query(**query)
+            items += page["Items"]
+            if "LastEvaluatedKey" not in page:
+                return items
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def _note_update(
+        self, note: dict, status: str, changes: dict, match: dict | None, remove: tuple | list
+    ) -> dict:
+        changes = {**changes, "updated_at": utc_now()}
+        match = match or {}
+        expression = "SET " + ", ".join(f"#{name} = :{name}" for name in changes)
+        if remove:
+            expression += " REMOVE " + ", ".join(f"#{name}" for name in remove)
+        return {
+            "TableName": self._notes,
+            "Key": {"patient_id": note["patient_id"], "sk": note["sk"]},
+            "UpdateExpression": expression,
+            "ConditionExpression": " AND ".join(
+                ["#status = :from", *(f"#{name} = :match_{name}" for name in match)]
+            ),
+            "ExpressionAttributeNames": {
+                f"#{name}": name for name in ["status", *changes, *match, *remove]
+            },
+            "ExpressionAttributeValues": {
+                ":from": status,
+                **{f":{name}": value for name, value in changes.items()},
+                **{f":match_{name}": value for name, value in match.items()},
+            },
+        }
 
     def _write_if_consented(self, therapist_id: str, patient_id: str, write: dict) -> None:
         """One write in a transaction with a check of both consents on the patient item."""

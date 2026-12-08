@@ -236,8 +236,9 @@ def test_upload_complete_starts_transcribing(client, aws, recording):
     # Poller state is stored, and never returned.
     item = stored(aws, note["note_id"])
     assert item["processing"] == "1"
+    assert item["therapist_id"] == "dev-t1"  # where the poller finds the consents
     assert note["updated_at"] < item["stage_started_at"] <= body["updated_at"]
-    assert not {"processing", "stage_started_at"} & set(body)
+    assert not {"processing", "stage_started_at", "therapist_id"} & set(body)
 
 
 def test_repeated_upload_complete_returns_the_note_unchanged(client, aws, recording):

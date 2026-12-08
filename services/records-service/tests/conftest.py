@@ -38,6 +38,17 @@ SETTING_KEYS = (
     "MAX_PDF_BYTES",
     "MAX_AUDIO_BYTES",
     "DOWNLOAD_URL_TTL_SECONDS",
+    "AI_URL",
+    "SUMMARY_SERVICE_SECRET",
+    "PROCESSING_INDEX",
+    "POLL_INTERVAL_SECONDS",
+    "TRANSCRIBE_LANGUAGE_CODE",
+    "TRANSCRIBE_MAX_SPEAKERS",
+    "TRANSCRIBE_JOB_PREFIX",
+    "TRANSCRIBE_TIMEOUT_MINUTES",
+    "SUMMARY_TIMEOUT_SECONDS",
+    "SUMMARY_MAX_TRIES",
+    "SUMMARY_LEASE_SECONDS",
 )
 
 AWS_ENV = {
@@ -118,11 +129,23 @@ def aws(monkeypatch: pytest.MonkeyPatch):
     key_before_moto = os.environ["AWS_ACCESS_KEY_ID"]
     with mock_aws():
         dynamodb = boto3.resource("dynamodb", region_name=AWS_ENV["AWS_REGION"])
-        for table, partition_key, sort_key in (
-            (AWS_ENV["PATIENTS_TABLE"], "therapist_id", "patient_id"),
-            (AWS_ENV["NOTES_TABLE"], "patient_id", "sk"),
+        # The notes table has the poller's sparse index: only items with work are in it.
+        processing_index = {
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": "processing-index",
+                    "KeySchema": [{"AttributeName": "processing", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "KEYS_ONLY"},
+                }
+            ]
+        }
+        for table, partition_key, sort_key, index in (
+            (AWS_ENV["PATIENTS_TABLE"], "therapist_id", "patient_id", {}),
+            (AWS_ENV["NOTES_TABLE"], "patient_id", "sk", processing_index),
         ):
+            indexed = [{"AttributeName": "processing", "AttributeType": "S"}] if index else []
             dynamodb.create_table(
+                **index,
                 TableName=table,
                 KeySchema=[
                     {"AttributeName": partition_key, "KeyType": "HASH"},
@@ -131,6 +154,7 @@ def aws(monkeypatch: pytest.MonkeyPatch):
                 AttributeDefinitions=[
                     {"AttributeName": partition_key, "AttributeType": "S"},
                     {"AttributeName": sort_key, "AttributeType": "S"},
+                    *indexed,
                 ],
                 BillingMode="PAY_PER_REQUEST",
             )

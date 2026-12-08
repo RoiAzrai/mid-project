@@ -166,6 +166,55 @@ def test_records_settings_defaults():
     assert settings.download_url_ttl_seconds == 300
 
 
+def test_poller_settings_defaults():
+    settings = create_app().state.settings
+    assert (settings.ai_url, settings.summary_service_secret) == ("http://localhost:8003", None)
+    assert (settings.processing_index, settings.poll_interval_seconds) == ("processing-index", 15)
+    assert (settings.transcribe_language_code, settings.transcribe_max_speakers) == ("he-IL", 2)
+    assert (settings.transcribe_job_prefix, settings.transcribe_timeout_minutes) == ("therabrief-", 60)
+    assert (settings.summary_timeout_seconds, settings.summary_max_tries) == (60, 3)
+    assert settings.summary_lease_seconds == 240
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "POLL_INTERVAL_SECONDS",
+        "TRANSCRIBE_TIMEOUT_MINUTES",
+        "SUMMARY_TIMEOUT_SECONDS",
+        "SUMMARY_MAX_TRIES",
+        "SUMMARY_LEASE_SECONDS",
+    ],
+)
+def test_non_positive_poller_setting_stops_startup(monkeypatch, key):
+    monkeypatch.setenv(key, "0")
+    with startup_error(key):
+        create_app()
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("AI_URL", ""),
+        ("PROCESSING_INDEX", ""),
+        ("TRANSCRIBE_LANGUAGE_CODE", ""),
+        ("TRANSCRIBE_MAX_SPEAKERS", "3"),  # a transcript and a summary know speakers 1 and 2
+        ("TRANSCRIBE_JOB_PREFIX", "has space"),
+    ],
+)
+def test_bad_poller_setting_stops_startup(monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
+@pytest.mark.parametrize("lease", ["180", "100"])
+def test_lease_that_does_not_outlast_the_tries_stops_startup(monkeypatch, lease):
+    monkeypatch.setenv("SUMMARY_LEASE_SECONDS", lease)  # 3 tries of 60 s
+    with startup_error("SUMMARY_LEASE_SECONDS must be longer"):
+        create_app()
+
+
 @pytest.mark.parametrize("key", sorted(AWS_ENV))
 @pytest.mark.parametrize("value", [None, ""])
 def test_missing_or_empty_aws_setting_stops_startup(monkeypatch, key, value):

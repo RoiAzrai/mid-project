@@ -406,6 +406,7 @@ New attributes on `Notes` items (audio only):
 | `error_code` | `transcribe_failed`, `transcribe_timeout`, `no_speech`, `summary_failed`, `summary_invalid` | yes (the UI shows a fixed Hebrew message) |
 | `files_deleted_at` | when the recording and transcript were deleted | yes |
 | `transcript_key` | `transcripts/{patient_id}/{note_id}/{attempt}.json` | no |
+| `therapist_id` | the owner, set when the upload finishes; the poller reads the consents with it | no |
 | `stage_started_at`, `summary_tries`, `lease_token`, `lease_until` | poller state | no |
 | `processing` | `"1"` while the poller has work on the item; absent otherwise | no |
 | `cleanup_pending` | files still to be deleted | no |
