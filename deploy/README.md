@@ -85,6 +85,17 @@ From the repo root on your computer, each first as a dry run and then with `DRY_
 
 On the EC2 demo `LANGFUSE_LOG_CONTENT` is on: transcript and summary text go to Langfuse Cloud. **Synthetic data only.**
 
+## Pre-session brief (M5) on a running setup
+
+No new resource, secret or script. From the repo root on your computer:
+
+1. Check that `BEDROCK_EMBEDDING_MODEL_ID` in `deploy.env` is `amazon.titan-embed-text-v2:0`, the one in `app.env.ec2`.
+2. **Bedrock:** do step 4 of the [console step](#bedrock-console-step) for that model.
+3. `deploy/40-iam.sh` (dry run). A `differs from` warning means step 1 is not done. The role already allows the embedding model that was in `deploy.env` at its last real run: if you changed it since, run it again with `DRY_RUN=0`.
+4. `deploy/ssm-deploy.sh <SHA>`. The deploy check does not create a brief: create one in the app.
+
+The similarity threshold is `RAG_MIN_SIMILARITY` (default 0.30). To change it on the instance, add the line to `app.env.ec2` and deploy that commit.
+
 ## Bedrock console step
 
 Needed before `40-iam.sh`. In the console, region **us-east-1**, with a user allowed to use Bedrock:
@@ -94,7 +105,7 @@ Needed before `40-iam.sh`. In the console, region **us-east-1**, with a user all
 3. Copy the model ID into `BEDROCK_CHAT_MODEL_ID`. If the model is only offered through cross-Region inference, copy the `us.` inference profile ID instead, and its destination regions into `BEDROCK_PROFILE_REGIONS`. `global.` profiles are not supported.
 4. Do the same for the embedding model (`BEDROCK_EMBEDDING_MODEL_ID`).
 
-The course account may block some regions, which also blocks a `us.` profile that routes there. The chat model writes the session summaries (M7). Nothing calls the embedding model yet (M5).
+The course account may block some regions, which also blocks a `us.` profile that routes there. The chat model writes the session summaries (M7) and the pre-session brief (M5). The embedding model is used by the brief's search.
 
 `<instance-id>`:
 ```bash

@@ -261,6 +261,19 @@ done
 for key in SUMMARY_SERVICE_SECRET LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
   check ".env.example names $key and leaves it empty" grep -qx "$key=" "$REPO/.env.example"
 done
+# M5: what the brief needs in the containers.
+for line in "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0" "RECORDS_URL=http://records:8002" \
+  "APPOINTMENTS_URL=http://appointments:8001"; do
+  check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
+  check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
+done
+# So each container, the frontend (AI_URL) and ai included, receives every line of the env file.
+# shellcheck disable=SC2016 # the ${...} is the literal line in the Compose file
+check "docker-compose.yml hands the env file to all 4 containers" \
+  [ "$(grep -cxF '    env_file: ${APP_ENV_FILE:-.env}' "$REPO/docker-compose.yml")" -eq 4 ]
+check "the ai image gets the clinic handbook" bash -c "
+  grep -qx 'COPY handbook ./handbook' '$REPO/services/ai-service/Dockerfile' &&
+  ! grep -Eq 'handbook|\\.md' '$REPO/services/ai-service/.dockerignore'"
 check "lib.sh names the notes index that app.env.ec2 uses" grep -qx 'readonly NOTES_INDEX="processing-index"' "$DEPLOY/lib.sh"
 
 # json_check FILE EXPR: a Python expression over the policy `d`, its statements `st` and all `actions`.
@@ -589,9 +602,15 @@ check "40-iam leaves no placeholder in the policy" bash -c "! grep -Eq 'ACCT|BUC
 
 deploy 40-iam.sh empty 1
 check "40-iam warns when the chat model differs from the one the app calls" out_has "differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2"
-iam_env "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0"
+check "40-iam warns when the embedding model differs from the one the app calls" \
+  out_has "differs from BEDROCK_EMBEDDING_MODEL_ID in app.env.ec2"
+iam_env "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0" "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 1
 check "40-iam does not warn when they match" bash -c "grep -q 'IAM done' '$TMP/out' && ! grep -q 'differs from' '$TMP/out'"
+rm -f "$TMP/policy.out"
+DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+check "40-iam allows invoking the models the app calls, the embedding model included" bedrock_resources \
+  "$FM/amazon.nova-pro-v1:0" "$FM/amazon.titan-embed-text-v2:0"
 
 deploy 45-github-oidc.sh empty 1
 check "45-github-oidc dry run: no change made" log_has_no_changes
@@ -995,6 +1014,36 @@ check "summary: rollback failed" grep -q 'rollback failed' "$TMP/out"
 rm -f "$TMP/deploy.log"
 bash "$DEPLOY/cd-check.sh" summary "$SHA_B" "$TMP/deploy.log" >"$TMP/out" 2>&1
 check "summary: no deploy log: not deployed" grep -q 'not deployed' "$TMP/out"
+
+# --- 9. scripts/local/make-env.sh, on a copy of the repository layout ------------------------------
+LOCAL="$TMP/local"
+mkdir -p "$LOCAL/scripts/local" "$LOCAL"/services/{records-service,appointments-service,ai-service,frontend}
+cp "$REPO/scripts/local/make-env.sh" "$LOCAL/scripts/local/"
+make_env() { rc=0; bash "$LOCAL/scripts/local/make-env.sh" >"$TMP/out" 2>&1 || rc=$?; }
+AI_ENV="$LOCAL/services/ai-service/.env"
+make_env
+check "make-env gives the local frontend the ai-service URL" \
+  grep -qx 'AI_URL=http://localhost:8003' "$LOCAL/services/frontend/.env"
+for line in "RECORDS_URL=http://localhost:8002" "APPOINTMENTS_URL=http://localhost:8001" \
+  "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"; do
+  check "make-env: ai-service gets $line" grep -qx "$line" "$AI_ENV"
+done
+# Without a region ai-service makes no Bedrock client, so a local run cannot reach a paid model.
+check "make-env: ai-service gets no AWS region" bash -c "[ -f '$AI_ENV' ] && ! grep -q '^AWS_' '$AI_ENV'"
+# shellcheck disable=SC2016
+check "make-env: one secret in all four files, mode 600, never printed" bash -c '
+  secret=$(sed -n "s/^DEV_JWT_SECRET=//p" "$1/services/records-service/.env"); [ ${#secret} -ge 32 ] || exit 1
+  for s in records-service appointments-service ai-service frontend; do
+    f="$1/services/$s/.env"
+    grep -qxF "DEV_JWT_SECRET=$secret" "$f" && [ "$(stat -c %a "$f")" = 600 ] || exit 1
+  done
+  ! grep -qF -- "$secret" "$2"' _ "$LOCAL" "$TMP/out"
+rm -f "$LOCAL"/services/{records-service,appointments-service,frontend}/.env
+echo "OWN=1" >"$AI_ENV"
+make_env
+check "make-env writes nothing when an ai-service .env exists" bash -c "
+  [ $rc -ne 0 ] && [ \"\$(cat '$AI_ENV')\" = 'OWN=1' ] && [ ! -e '$LOCAL/services/records-service/.env' ] &&
+  [ ! -e '$LOCAL/services/frontend/.env' ]"
 
 echo
 if (( failures )); then
