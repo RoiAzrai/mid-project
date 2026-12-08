@@ -1,5 +1,8 @@
 {
   "permissions": {
+    "ask": [
+      "mcp__aws"
+    ],
     "deny": [
       "Read(**/.env)",
       "Read(**/.env.local)",

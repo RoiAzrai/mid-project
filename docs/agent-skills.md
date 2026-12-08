@@ -14,9 +14,21 @@ Project skills live in `.claude/skills/` (hashes in `skills-lock.json`). All of 
 | `frontend-design` | Screens (steps 2b, 2c, 3) | Plugin, model-invoked | Already installed (user level) |
 | `superpowers` | Planning, TDD, debugging, verification | Plugin, model-invoked | Already installed (user level) |
 
+## MCP servers
+
+Project MCP servers are in `.mcp.json`. Each user approves them once with `/mcp`.
+
+| Server | What it can do |
+| --- | --- |
+| `aws` | **Uses the local AWS credentials and can change resources**, including ones that cost money. Every call requires approval: `mcp__aws` is in `permissions.ask` in `.claude/settings.json` |
+| `aws-knowledge` | AWS documentation only. No credentials |
+| `github` | Read-only: repository, pull requests and Actions. The token comes from the `GITHUB_PAT` environment variable, never from a file in git |
+
+The `mcp__aws` ask rule **does not cover AWS access through Bash** (the AWS CLI, boto3 scripts, `deploy/`). A Bash allow rule in anyone's own settings can run such a command without a prompt. The rule "nothing that costs money or changes AWS without approval" (`.claude/rules/repo.md`) applies to every path.
+
 ## Why the AWS Agent Toolkit waits
 
-Each plugin bundles an AWS MCP Server configuration. That server can call AWS APIs, which conflicts with the rule "nothing that costs money or changes AWS without approval" (`.claude/rules/repo.md`). Install it only at M5 or M8, only for documentation search, with no AWS credentials in the session.
+Each plugin bundles its own AWS MCP Server configuration. That server can call AWS APIs, and the `mcp__aws` ask rule does not match a plugin's server, so installing it would conflict with the rule above. Install it only at M5 or M8, only for documentation search, with no AWS credentials in the session.
 
 ## Notes
 
