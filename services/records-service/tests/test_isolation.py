@@ -30,6 +30,14 @@ def app_routes() -> set[tuple[str, str]]:
 # A valid body per route, so only the permission check can refuse the call.
 BODIES = {
     ("GET", "/patients/{patient_id}"): None,
+    ("GET", "/patients/{patient_id}/brief"): None,
+    ("PUT", "/patients/{patient_id}/brief"): {
+        "status": "not_enough_information",
+        "generated_at": "2026-12-08T07:00:00Z",
+        "prompt_version": "brief-v1",
+        "record_sentences": [],
+        "suggestions": [],
+    },
     ("GET", "/patients/{patient_id}/consents"): None,
     ("PUT", "/patients/{patient_id}/consents/{slot_id}"): {"consent": True},
     ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic"},
@@ -76,7 +84,7 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    assert len(routes - PUBLIC) == 15  # /me, the two /patients routes and the twelve above
+    assert len(routes - PUBLIC) == 17  # /me, the two /patients routes and the fourteen above
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)

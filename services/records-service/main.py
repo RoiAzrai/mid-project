@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import boto3
 from fastapi import Depends, FastAPI
 
+import brief
 import notes
 import patients
 import recordings
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     patients.register(app)
     notes.register(app)
     recordings.register(app)
+    brief.register(app)
     return app
 
 

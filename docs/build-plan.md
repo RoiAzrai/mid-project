@@ -585,6 +585,15 @@ Both sides reject unknown fields.
 
 `text` is 1 to 500 characters. `sources` has 1 to 10 items. On the `Patients` item it is the attribute `brief`.
 
+Every field above and below is required. `prompt_version` is only `brief-v1`. `status` `ok` with empty lists is accepted.
+
+| Source field | Type and limit |
+|---|---|
+| `note_id` | string in the note id format; records-service does not check that the note exists |
+| `note_date` | `YYYY-MM-DD` |
+| `doc_id`, `title`, `section` | string, 1 to 200 characters |
+| `version` | string, 1 to 20 characters |
+
 ### Assistant request and reply
 
 | Field | Rule |

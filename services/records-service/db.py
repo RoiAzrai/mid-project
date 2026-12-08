@@ -40,6 +40,14 @@ class Database:
     def list_patients(self, therapist_id: str) -> list[dict]:
         return self._query(self._patients, "therapist_id", therapist_id)
 
+    def set_brief(self, therapist_id: str, patient_id: str, brief: dict) -> None:
+        self.client.update_item(
+            TableName=self._patients,
+            Key={"therapist_id": therapist_id, "patient_id": patient_id},
+            UpdateExpression="SET brief = :brief",
+            ExpressionAttributeValues={":brief": brief},
+        )
+
     def set_consent(
         self, therapist_id: str, patient_id: str, slot_id: str, side: str, granted: bool
     ) -> dict:
