@@ -12,9 +12,15 @@ from assistant_fakes import (
     DANA_LEVI,
     NOAM,
     TOKEN,
+    TODAY,
     YOAV,
     Services,
     at,
+    brief_of,
+    calls,
+    handbook,
+    model_response,
+    says,
     slot,
 )
 from botocore.exceptions import ClientError
@@ -45,37 +51,6 @@ def assistant_env(monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("RECORDS_URL", "http://records.test")
     monkeypatch.setenv("APPOINTMENTS_URL", "http://appointments.test")
-
-
-def _response(content: list, stop_reason: str) -> dict:
-    return {
-        "output": {"message": {"role": "assistant", "content": content}},
-        "stopReason": stop_reason,
-        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
-    }
-
-
-def says(text: str, stop_reason: str = "end_turn") -> dict:
-    return _response([{"text": text}], stop_reason)
-
-
-def calls(*tool_uses: tuple[str, dict]) -> dict:
-    content = [
-        {"toolUse": {"toolUseId": f"u{number}", "name": name, "input": arguments}}
-        for number, (name, arguments) in enumerate(tool_uses)
-    ]
-    return _response(content, "tool_use")
-
-
-TODAY = ("todays_appointments", {})
-
-
-def brief_of(patient: str) -> tuple[str, dict]:
-    return ("get_patient_brief", {"patient": patient})
-
-
-def handbook(query: str = SLEEP) -> tuple[str, dict]:
-    return ("search_handbook", {"query": query})
 
 
 class FocusedServices(Services):
@@ -550,8 +525,8 @@ def test_a_model_that_is_not_configured(tmp_path, monkeypatch, missing):
         says("קטוע", "max_tokens"),
         says("", "end_turn"),
         says("<thinking>רק מחשבות</thinking>"),
-        _response([], "tool_use"),
-        _response([{"toolUse": {"name": "todays_appointments", "input": {}}}], "tool_use"),
+        model_response([], "tool_use"),
+        model_response([{"toolUse": {"name": "todays_appointments", "input": {}}}], "tool_use"),
         calls(("cancel_appointment", {})),
         calls(("get_patient_brief", {})),
         calls(("get_patient_brief", {"patient": 1})),
@@ -580,6 +555,25 @@ def test_assistant_has_no_write_tools(tmp_path):
         "get_patient_brief",
         "search_handbook",
     }
+
+
+@pytest.mark.parametrize("extra", ["report", "retrieved", "token", "therapist_id", "anything"])
+@pytest.mark.parametrize(
+    "tool,arguments", [TODAY, brief_of("P1"), handbook()], ids=["today", "brief", "handbook"]
+)
+def test_an_argument_outside_a_tools_definition_never_reaches_the_tool(
+    tmp_path, monkeypatch, tool, arguments, extra
+):
+    """The tool functions take more than the model may send: the token and the trace collectors."""
+    reached = []
+    for name in ("todays_appointments", "get_patient_brief", "search_handbook"):
+        monkeypatch.setattr(AssistantTools, name, lambda *args, **kwargs: reached.append(args))
+    # A good call comes first: one bad call stops them all.
+    setup = Setup(tmp_path, calls((tool, arguments), (tool, {**arguments, extra: "x"})))
+    with pytest.raises(InvalidOutput):
+        setup.run()
+    assert reached == []
+    assert setup.services.calls() == []
 
 
 def test_instructions_inside_tool_text_are_only_data(tmp_path):

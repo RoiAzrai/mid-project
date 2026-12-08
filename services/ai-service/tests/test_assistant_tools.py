@@ -332,10 +332,11 @@ def test_tools_take_no_therapist_id():
         name: list(inspect.signature(getattr(AssistantTools, name)).parameters)[1:]
         for name in TOOLS
     }
+    # `report` and `retrieved` only collect ids and numbers for the trace.
     assert arguments == {
         "todays_appointments": ["token"],
-        "get_patient_brief": ["token", "patient"],
-        "search_handbook": ["query"],
+        "get_patient_brief": ["token", "patient", "report"],
+        "search_handbook": ["query", "retrieved"],
     }
 
 

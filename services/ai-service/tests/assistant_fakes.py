@@ -95,3 +95,37 @@ class Services:
 def at(utc: str):
     """A clock that always reads `utc`."""
     return lambda: datetime.fromisoformat(utc).astimezone(UTC)
+
+
+# What the assistant model answers with.
+
+
+def model_response(content: list, stop_reason: str) -> dict:
+    return {
+        "output": {"message": {"role": "assistant", "content": content}},
+        "stopReason": stop_reason,
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+
+
+def says(text: str, stop_reason: str = "end_turn") -> dict:
+    return model_response([{"text": text}], stop_reason)
+
+
+def calls(*tool_uses: tuple[str, dict]) -> dict:
+    content = [
+        {"toolUse": {"toolUseId": f"u{number}", "name": name, "input": arguments}}
+        for number, (name, arguments) in enumerate(tool_uses)
+    ]
+    return model_response(content, "tool_use")
+
+
+TODAY = ("todays_appointments", {})
+
+
+def brief_of(patient: str) -> tuple[str, dict]:
+    return ("get_patient_brief", {"patient": patient})
+
+
+def handbook(query: str = SLEEP) -> tuple[str, dict]:
+    return ("search_handbook", {"query": query})

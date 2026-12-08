@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from assistant_model import AssistantModel
 from assistant_tools import AssistantTools, Candidates, PatientBrief, Refusal
-from brief_graph import OLD_TRACING_VARS
+from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from schemas import AssistantReply, ChatMessage, HandbookSource
 from summarizer import InvalidOutput
@@ -75,11 +75,27 @@ class _ToolCall:
 
 
 @dataclass
+class AssistantReport:
+    """What a run did, for its trace. It is filled as the run goes, so a failed run has it too.
+
+    Tool names, chunk ids and numbers only: no message, argument, tool result or model text.
+    """
+
+    tools: list[str] = field(default_factory=list)  # the tools run, in order
+    # (chunk id, score) of every search_handbook call
+    retrieved_handbook: list[tuple[str, float]] = field(default_factory=list)
+    # The assistant model's own tokens. The brief writer's are in `brief`.
+    input_tokens: int = 0
+    output_tokens: int = 0
+    brief: BriefReport | None = None  # set when get_patient_brief ran
+
+
+@dataclass
 class _Request:
     """One message's context. It is dropped with the reply: nothing is kept between messages."""
 
     token: str = field(repr=False)
-    brief_called: bool = False
+    report: AssistantReport
     patient: PatientBrief | None = None
     handbook_sources: list[HandbookSource] = field(default_factory=list)
     # The digits in every tool result of this message.
@@ -156,11 +172,13 @@ class AssistantGraph:
         self._model = model
         self._graph = self._build()
 
-    def run(self, token: str, messages: list[ChatMessage]) -> AssistantReply:
+    def run(
+        self, token: str, messages: list[ChatMessage], report: AssistantReport | None = None
+    ) -> AssistantReply:
         """The reply to the last message. A service or model failure raises."""
         for name in OLD_TRACING_VARS:
             os.environ.pop(name, None)
-        request = _Request(token)
+        request = _Request(token, report or AssistantReport())
         # Two steps a round, and room for the rewrite. This wins over the environment.
         config = {"recursion_limit": 2 * self._max_rounds + 20}
         with tracing_context(enabled=False):
@@ -190,8 +208,13 @@ class AssistantGraph:
         )
         return graph.compile()
 
-    def _call_model(self, state: _State) -> _State:
-        message, text, calls = _parse(self._model.converse(state["messages"]))
+    def _call_model(self, state: _State, runtime: Runtime[_Request]) -> _State:
+        response = self._model.converse(state["messages"])
+        usage = response.get("usage") or {}
+        report = runtime.context.report
+        report.input_tokens += usage.get("inputTokens", 0)
+        report.output_tokens += usage.get("outputTokens", 0)
+        message, text, calls = _parse(response)
         update: _State = {
             "messages": [*state["messages"], message],
             "text": text,
@@ -223,16 +246,20 @@ class AssistantGraph:
 
     def _run_tool(self, request: _Request, call: _ToolCall) -> dict:
         """What the model is told. No internal id is in it."""
+        report = request.report
+        report.tools.append(call.name)  # one of ARGUMENTS, never other model text
         if call.name == "todays_appointments":
             return asdict(self._tools.todays_appointments(request.token))
         if call.name == "search_handbook":
             return self._search_handbook(request, call.arguments.query)
         # Once, whatever the outcome: the model can neither pick one of several matches nor try
         # other names, and a reply has room for one brief.
-        if request.brief_called:
+        if report.brief is not None:
             return {"not_run": ONE_BRIEF_ONLY}
-        request.brief_called = True
-        outcome = self._tools.get_patient_brief(request.token, call.arguments.patient)
+        report.brief = BriefReport()
+        outcome = self._tools.get_patient_brief(
+            request.token, call.arguments.patient, report.brief
+        )
         if isinstance(outcome, Refusal):
             return {"refusal": outcome.message}
         if isinstance(outcome, Candidates):
@@ -256,7 +283,7 @@ class AssistantGraph:
         }
 
     def _search_handbook(self, request: _Request, query: str) -> dict:
-        chunks = self._tools.search_handbook(query)
+        chunks = self._tools.search_handbook(query, request.report.retrieved_handbook)
         for chunk in chunks:
             source = HandbookSource(
                 doc_id=chunk.doc_id,

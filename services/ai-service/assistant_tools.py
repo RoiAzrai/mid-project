@@ -10,7 +10,7 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from appointments_client import AppointmentsClient
-from brief_graph import BriefGraph
+from brief_graph import BriefGraph, BriefReport
 from config import Settings
 from handbook_loader import HandbookChunk
 from rag_index import HandbookIndex
@@ -110,7 +110,9 @@ class AssistantTools:
         ]
         return TodaysAppointments(len(appointments), appointments)
 
-    def get_patient_brief(self, token: str, patient: str) -> PatientBrief | Candidates | Refusal:
+    def get_patient_brief(
+        self, token: str, patient: str, report: BriefReport | None = None
+    ) -> PatientBrief | Candidates | Refusal:
         matches = _match(patient, self._records.list_patients(token))
         if not matches:
             return Refusal(NOT_FOUND)
@@ -120,15 +122,20 @@ class AssistantTools:
         try:
             # The graph's first call is GET /patients/{id}: records-service checks ownership
             # before a note is read or anything is generated.
-            brief = self._brief_graph.run(token, patient_id)
+            brief = self._brief_graph.run(token, patient_id, report)
         except RecordsError as exc:
             if exc.status == 403:
                 return Refusal(NO_ACCESS)
             raise
         return PatientBrief(patient_id, matches[0].display_name, brief)
 
-    def search_handbook(self, query: str) -> list[HandbookChunk]:
-        """The chunks above the threshold, best first."""
+    def search_handbook(
+        self, query: str, retrieved: list[tuple[str, float]] | None = None
+    ) -> list[HandbookChunk]:
+        """The chunks above the threshold, best first. Their ids and scores go to `retrieved`."""
         if not query.strip():
             return []
-        return [hit.chunk for hit in self._handbook_index.search([query])]
+        hits = self._handbook_index.search([query])
+        if retrieved is not None:
+            retrieved.extend((hit.chunk.chunk_id, hit.score) for hit in hits)
+        return [hit.chunk for hit in hits]

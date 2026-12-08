@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 
 def _one_line(value: str) -> str:
@@ -73,6 +73,18 @@ class Brief(_Strict):
 class ChatMessage(_Strict):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=2000, repr=False)  # never in a log
+
+
+class AssistantRequest(_Strict):
+    # The most messages is a setting (ASSISTANT_MAX_MESSAGES), so the route checks it.
+    messages: list[ChatMessage] = Field(min_length=1)
+
+    @field_validator("messages")
+    @classmethod
+    def check_last_is_the_user(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
+        if messages[-1].role != "user":
+            raise ValueError("the last message must be from the user")
+        return messages
 
 
 class AssistantReply(_Strict):

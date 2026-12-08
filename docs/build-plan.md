@@ -605,6 +605,8 @@ Every field above and below is required. `prompt_version` is only `brief-v1`. `s
 
 The assistant is stateless: the Next server sends the recent messages, and ai-service keeps no conversation.
 
+A request outside these rules, also one with any other field, is 422 with the fixed body `{"detail": "Invalid request"}`, which never echoes the input. The role is checked before the body is read.
+
 ### Tools
 
 No tool takes a `therapist_id`. Each calls the services with the caller's token only.
@@ -671,6 +673,8 @@ No new secret. The instance role already allows the embedding model in `deploy.e
 ### Tracing
 
 One trace per brief and per assistant message: prompt version, model ID, retrieved chunk ids and scores, source check result, attempts, tool names, tokens, cost, latency, error type. Names, notes, messages, tool results and model text are sent only when `LANGFUSE_LOG_CONTENT` is on (the M7 rule; synthetic data only). A tracing failure never fails a request. No request or response body is logged.
+
+The trace of an assistant message never carries content, also with `LANGFUSE_LOG_CONTENT` on: tool names, token counts, chunk ids and scores, and for a brief made on the way its attempts and source check result.
 
 ### Screens
 
