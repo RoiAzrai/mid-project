@@ -37,6 +37,7 @@ class TodaysAppointments:
 @dataclass(frozen=True)
 class PatientBrief:
     patient_id: str
+    patient_name: str = field(repr=False)
     brief: Brief = field(repr=False)
 
 
@@ -124,7 +125,7 @@ class AssistantTools:
             if exc.status == 403:
                 return Refusal(NO_ACCESS)
             raise
-        return PatientBrief(patient_id, brief)
+        return PatientBrief(patient_id, matches[0].display_name, brief)
 
     def search_handbook(self, query: str) -> list[HandbookChunk]:
         """The chunks above the threshold, best first."""

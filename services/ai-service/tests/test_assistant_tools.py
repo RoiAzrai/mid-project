@@ -188,7 +188,7 @@ def test_get_patient_brief_generates_and_saves(tmp_path, patient):
     setup = Setup(tmp_path)
     result = setup.tools.get_patient_brief(TOKEN, patient)
     assert isinstance(result, PatientBrief)
-    assert result.patient_id == "P1"
+    assert (result.patient_id, result.patient_name) == ("P1", DANA_LEVI)
     assert result.brief.status == "ok"
     assert setup.services.saved == [result.brief.model_dump()]
     # Ownership is checked before the notes are read or anything is written.

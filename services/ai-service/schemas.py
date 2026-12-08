@@ -65,3 +65,19 @@ class Brief(_Strict):
     prompt_version: Literal["brief-v1"]
     record_sentences: list[RecordSentence] = Field(max_length=12)
     suggestions: list[Suggestion] = Field(max_length=3)
+
+
+# The assistant. The request is stateless: the caller sends the recent messages.
+
+
+class ChatMessage(_Strict):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000, repr=False)  # never in a log
+
+
+class AssistantReply(_Strict):
+    reply: str = Field(repr=False)
+    # Set only when a brief was made. The brief is the saved one, never the model's wording.
+    patient_id: str | None
+    brief: Brief | None = Field(repr=False)
+    handbook_sources: list[HandbookSource]

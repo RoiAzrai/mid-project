@@ -1,0 +1,290 @@
+"""The therapist assistant as a small graph. Nothing here logs.
+
+model → tools → model … → check (→ model once more)
+
+Code, not the model, enforces the limits: the tool list, the round cap, one patient brief per
+message, the number check and the patient's name on a brief reply. Tool results go to the model
+only as tool results, and without internal ids. The therapist's token is never part of what the
+model sees.
+
+LangSmith tracing is forced off: its runs would carry names, messages and tool results.
+"""
+
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langsmith import tracing_context  # installed with langgraph
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from assistant_model import AssistantModel
+from assistant_tools import AssistantTools, Candidates, PatientBrief, Refusal
+from brief_graph import OLD_TRACING_VARS
+from config import Settings
+from schemas import AssistantReply, ChatMessage, HandbookSource
+from summarizer import InvalidOutput
+
+ROUND_CAP_MESSAGE = "לא הצלחתי להשלים את הבקשה בכמות הצעדים המותרת. נסו לשאול שאלה ממוקדת יותר."
+NUMBERS_MESSAGE = (
+    "לא הצלחתי לנסח תשובה שכל המספרים בה מבוססים על הנתונים. אפשר לבדוק במסכי האפליקציה."
+)
+REWRITE_PROMPT = (
+    "בתשובה יש מספרים שלא מופיעים בתוצאות הכלים: {numbers}. "
+    "כתוב את התשובה מחדש לפי תוצאות הכלים בלבד, בלי המספרים האלה."
+)
+ONE_BRIEF_ONLY = (
+    "get_patient_brief פועל פעם אחת בכל הודעה. ענה לפי התוצאה שכבר התקבלה. "
+    "אם התבקש תקציר למטופל/ת נוסף/ת, אמור למטפל/ת שאפשר להציג תקציר של מטופל/ת אחד/ת בלבד "
+    "בכל הודעה, ושאת המטופל/ת הנוסף/ת יש לבקש בהודעה חדשה."
+)
+
+# "1." or "2)" opening a line, with text after it. A time, date or decimal has no space there.
+LIST_MARKER = re.compile(r"^[ \t]*\d{1,2}[.)](?=[ \t]+\S)", re.MULTILINE)
+# Amazon Nova writes its reasoning into the answer.
+THINKING = re.compile(r"<thinking>.*?</thinking>", re.DOTALL)
+
+
+class _NoArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class _Patient(_NoArguments):
+    patient: str
+
+
+class _Query(_NoArguments):
+    query: str
+
+
+ARGUMENTS = {
+    "todays_appointments": _NoArguments,
+    "get_patient_brief": _Patient,
+    "search_handbook": _Query,
+}
+
+
+@dataclass(frozen=True)
+class _ToolCall:
+    tool_use_id: str
+    name: str
+    arguments: BaseModel = field(repr=False)
+
+
+@dataclass
+class _Request:
+    """One message's context. It is dropped with the reply: nothing is kept between messages."""
+
+    token: str = field(repr=False)
+    brief_called: bool = False
+    patient: PatientBrief | None = None
+    handbook_sources: list[HandbookSource] = field(default_factory=list)
+    # The digits in every tool result of this message.
+    numbers: set[str] = field(default_factory=set)
+
+
+class _State(TypedDict, total=False):
+    messages: list[dict]
+    calls: list[_ToolCall]
+    text: str
+    rounds: int
+    rewritten: bool
+    reply: str
+
+
+def _numbers(text: str) -> dict[str, str]:
+    """Each run of digits by its value, so "09" and "9" are the same number."""
+    runs = re.findall(r"\d+", text)
+    return {"".join(str(int(digit)) for digit in run).lstrip("0") or "0": run for run in runs}
+
+
+def _values(result) -> str:
+    """The values of a tool result, without its keys."""
+    if isinstance(result, dict):
+        result = list(result.values())
+    if isinstance(result, list):
+        return " ".join(_values(item) for item in result)
+    return "" if result is None else str(result)
+
+
+def _history(messages: list[ChatMessage]) -> list[dict]:
+    """Converse takes turns that start with the user and alternate."""
+    turns: list[dict] = []
+    for message in messages:
+        if not turns and message.role != "user":
+            continue
+        if turns and turns[-1]["role"] == message.role:
+            turns[-1]["content"].append({"text": message.content})
+        else:
+            turns.append({"role": message.role, "content": [{"text": message.content}]})
+    return turns
+
+
+def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
+    """The model's message, its text and its tool calls. Output of another shape raises."""
+    try:
+        stop_reason = response["stopReason"]
+        message = response["output"]["message"]
+        if stop_reason == "tool_use":
+            calls = []
+            for block in message["content"]:
+                if "toolUse" not in block:
+                    continue
+                use = block["toolUse"]
+                arguments = ARGUMENTS[use["name"]].model_validate(use["input"])
+                calls.append(_ToolCall(use["toolUseId"], use["name"], arguments))
+            if calls:
+                return message, "", calls
+        elif stop_reason == "end_turn":
+            text = "".join(block.get("text", "") for block in message["content"])
+            text = THINKING.sub("", text).strip()
+            if text:
+                return message, text, []
+    except (KeyError, TypeError, AttributeError, ValidationError):
+        # The error can quote the model's text, so it goes no further than this.
+        pass
+    raise InvalidOutput()
+
+
+class AssistantGraph:
+    def __init__(self, settings: Settings, tools: AssistantTools, model: AssistantModel):
+        self._max_rounds = settings.assistant_max_tool_rounds
+        self._tools = tools
+        self._model = model
+        self._graph = self._build()
+
+    def run(self, token: str, messages: list[ChatMessage]) -> AssistantReply:
+        """The reply to the last message. A service or model failure raises."""
+        for name in OLD_TRACING_VARS:
+            os.environ.pop(name, None)
+        request = _Request(token)
+        # Two steps a round, and room for the rewrite. This wins over the environment.
+        config = {"recursion_limit": 2 * self._max_rounds + 20}
+        with tracing_context(enabled=False):
+            state = self._graph.invoke(
+                {"messages": _history(messages), "rounds": 0}, config, context=request
+            )
+        reply, patient = state["reply"], request.patient
+        if patient and " ".join(patient.patient_name.split()) not in " ".join(reply.split()):
+            reply = f"לגבי {patient.patient_name}: {reply}"
+        return AssistantReply(
+            reply=reply,
+            patient_id=patient.patient_id if patient else None,
+            brief=patient.brief if patient else None,
+            handbook_sources=request.handbook_sources,
+        )
+
+    def _build(self):
+        graph = StateGraph(_State, context_schema=_Request)
+        graph.add_node("model", self._call_model)
+        graph.add_node("tools", self._run_tools)
+        graph.add_node("check", self._check)
+        graph.add_edge(START, "model")
+        graph.add_conditional_edges("model", self._after_model, ["tools", "check", END])
+        graph.add_edge("tools", "model")
+        graph.add_conditional_edges(
+            "check", lambda state: END if "reply" in state else "model", ["model", END]
+        )
+        return graph.compile()
+
+    def _call_model(self, state: _State) -> _State:
+        message, text, calls = _parse(self._model.converse(state["messages"]))
+        update: _State = {
+            "messages": [*state["messages"], message],
+            "text": text,
+            "calls": calls,
+        }
+        if calls and state["rounds"] >= self._max_rounds:
+            update["reply"] = ROUND_CAP_MESSAGE
+        return update
+
+    def _after_model(self, state: _State) -> str:
+        if "reply" in state:
+            return END
+        return "tools" if state["calls"] else "check"
+
+    def _run_tools(self, state: _State, runtime: Runtime[_Request]) -> _State:
+        request = runtime.context
+        results = []
+        for call in state["calls"]:
+            result = self._run_tool(request, call)
+            request.numbers |= _numbers(_values(result)).keys()
+            text = json.dumps(result, ensure_ascii=False)
+            results.append(
+                {"toolResult": {"toolUseId": call.tool_use_id, "content": [{"text": text}]}}
+            )
+        return {
+            "messages": [*state["messages"], {"role": "user", "content": results}],
+            "rounds": state["rounds"] + 1,
+        }
+
+    def _run_tool(self, request: _Request, call: _ToolCall) -> dict:
+        """What the model is told. No internal id is in it."""
+        if call.name == "todays_appointments":
+            return asdict(self._tools.todays_appointments(request.token))
+        if call.name == "search_handbook":
+            return self._search_handbook(request, call.arguments.query)
+        # Once, whatever the outcome: the model can neither pick one of several matches nor try
+        # other names, and a reply has room for one brief.
+        if request.brief_called:
+            return {"not_run": ONE_BRIEF_ONLY}
+        request.brief_called = True
+        outcome = self._tools.get_patient_brief(request.token, call.arguments.patient)
+        if isinstance(outcome, Refusal):
+            return {"refusal": outcome.message}
+        if isinstance(outcome, Candidates):
+            return {"several_matches": [p.display_name for p in outcome.patients]}
+        request.patient = outcome
+        brief = outcome.brief
+        return {
+            "patient_name": outcome.patient_name,
+            "status": brief.status,
+            "record_sentences": [
+                {"text": s.text, "note_dates": [source.note_date for source in s.sources]}
+                for s in brief.record_sentences
+            ],
+            "suggestions": [
+                {
+                    "text": s.text,
+                    "sources": [source.model_dump(exclude={"doc_id"}) for source in s.sources],
+                }
+                for s in brief.suggestions
+            ],
+        }
+
+    def _search_handbook(self, request: _Request, query: str) -> dict:
+        chunks = self._tools.search_handbook(query)
+        for chunk in chunks:
+            source = HandbookSource(
+                doc_id=chunk.doc_id,
+                title=chunk.title,
+                section=chunk.section,
+                version=chunk.version,
+            )
+            if source not in request.handbook_sources:
+                request.handbook_sources.append(source)
+        return {
+            "chunks": [
+                chunk.model_dump(include={"title", "section", "version", "text"})
+                for chunk in chunks
+            ]
+        }
+
+    def _check(self, state: _State, runtime: Runtime[_Request]) -> _State:
+        unknown = [
+            written
+            for value, written in _numbers(LIST_MARKER.sub("", state["text"])).items()
+            if value not in runtime.context.numbers
+        ]
+        if not unknown:
+            return {"reply": state["text"]}
+        if state.get("rewritten"):
+            return {"reply": NUMBERS_MESSAGE}
+        text = REWRITE_PROMPT.format(numbers=", ".join(unknown))
+        return {
+            "messages": [*state["messages"], {"role": "user", "content": [{"text": text}]}],
+            "rewritten": True,
+        }
