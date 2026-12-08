@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     assistant_max_messages: int = Field(12, gt=0)
 
     @model_validator(mode="after")
+    def check_chunking(self) -> "Settings":
+        if self.rag_chunk_overlap_chars >= self.rag_chunk_chars:
+            raise ValueError("RAG_CHUNK_OVERLAP_CHARS must be smaller than RAG_CHUNK_CHARS")
+        return self
+
+    @model_validator(mode="after")
     def check_tracing(self) -> "Settings":
         if self.app_env == "production" and self.langfuse_log_content:
             raise ValueError("APP_ENV=production does not allow LANGFUSE_LOG_CONTENT")

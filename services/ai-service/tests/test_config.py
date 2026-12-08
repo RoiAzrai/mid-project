@@ -223,3 +223,15 @@ def test_env_example_starts_the_service(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENV_FILE", env_file)
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("overlap", ["800", "801"])
+def test_chunk_overlap_not_smaller_than_chunk_size_stops_startup(monkeypatch, overlap):
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", overlap)
+    with startup_error("RAG_CHUNK_OVERLAP_CHARS must be smaller than RAG_CHUNK_CHARS"):
+        create_app()
+
+
+def test_chunk_overlap_just_below_chunk_size_starts(monkeypatch):
+    set_env(monkeypatch, RAG_CHUNK_CHARS="50", RAG_CHUNK_OVERLAP_CHARS="49")
+    assert create_app().state.settings.rag_chunk_overlap_chars == 49
