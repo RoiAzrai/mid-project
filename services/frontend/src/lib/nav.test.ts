@@ -13,6 +13,7 @@ describe("sidebar items", () => {
       ["/patient", "ראשי"],
       ["/patient/booking", "קביעת תור"],
       ["/patient/notes", "הסיכומים שלי"],
+      ["/patient/consent", "הסכמה להקלטה"],
     ]);
     expect(NAV.therapist.map((item) => [item.href, item.text])).toEqual([
       ["/therapist", "ראשי"],

@@ -1,0 +1,346 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { startTransition, useEffect, useState, useTransition } from "react";
+
+import { Alert } from "../../../../components/Alert";
+import { Badge } from "../../../../components/Badge";
+import { Button } from "../../../../components/Button";
+import { EmptyState } from "../../../../components/EmptyState";
+import type { Transcript } from "../../../../lib/api/schemas";
+import {
+  AUDIO_ACCEPT,
+  audioContentType,
+  isProcessing,
+  RECORDING_MESSAGES,
+  RECORDING_SUCCESS,
+  recordingErrorText,
+  statusBadge,
+  type RecordingView,
+  type SessionView,
+} from "../../../../lib/recordings";
+import { THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
+import { publishNoteAction } from "../../actions";
+import styles from "./patient.module.css";
+import { PATIENT_TITLE_ID } from "./PatientTitle";
+import {
+  approveRecordingAction,
+  createRecordingUploadAction,
+  finishRecordingUploadAction,
+  loadAudioUrlAction,
+  loadTranscriptAction,
+} from "./recording-actions";
+import { SuccessDialog } from "./SuccessDialog";
+import { ShareControl } from "./TherapistNoteList";
+
+type Props = { patientId: string; sessions: SessionView[]; consented: boolean; refreshMs: number };
+
+/** The appointments and their recordings. Reloads on a timer while one is being processed. */
+export function Recordings({ patientId, sessions, consented, refreshMs }: Props) {
+  const router = useRouter();
+  const [success, setSuccess] = useState<string | null>(null);
+  const processing = sessions.some((session) => session.recording && isProcessing(session.recording.status));
+
+  useEffect(() => {
+    if (!processing) return;
+    const timer = setInterval(() => router.refresh(), refreshMs);
+    return () => clearInterval(timer);
+  }, [processing, refreshMs, router]);
+
+  function done() {
+    setSuccess(null);
+    document.getElementById(PATIENT_TITLE_ID)?.focus();
+  }
+
+  return (
+    <>
+      {sessions.length === 0 ? (
+        <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לאחר שפגישה שנקבעה התחילה.</EmptyState>
+      ) : (
+        <ul className={styles.list}>
+          {sessions.map((session) => (
+            <SessionRow key={session.key} patientId={patientId} session={session} consented={consented} onSuccess={setSuccess} />
+          ))}
+        </ul>
+      )}
+      {success && <SuccessDialog message={success} onDone={done} />}
+    </>
+  );
+}
+
+type RowProps = { patientId: string; session: SessionView; consented: boolean; onSuccess: (text: string) => void };
+
+function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
+  const router = useRouter();
+  // Which recording is open: a new one on the same appointment starts closed.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startAction] = useTransition();
+  const [audio, setAudio] = useState<Audio>({});
+  const [, startLoading] = useTransition();
+  const { recording, appointmentId } = session;
+  const open = recording !== null && openId === recording.noteId;
+  const title = `${session.day}, ${session.time}`;
+  const detailsId = `recording-${session.key}`;
+  const badge = recording && statusBadge(recording.status);
+  const hasDetails = recording !== null && recording.status !== "uploaded" && recording.status !== "withdrawn";
+
+  /** The file goes from the browser straight to S3; the services only issue the form and are told. */
+  async function send(slotId: string, chosen: File, contentType: string) {
+    const created = await createRecordingUploadAction(patientId, slotId, contentType);
+    if (!created.ok) return setError(created.message);
+
+    const body = new FormData();
+    for (const [name, value] of Object.entries(created.fields)) body.append(name, value);
+    body.append("file", chosen); // S3 ignores any field after the file
+    let response: Response;
+    try {
+      response = await fetch(created.url, { method: "POST", body });
+    } catch {
+      return setError(RECORDING_MESSAGES.uploadFailed);
+    }
+    if (!response.ok) {
+      const tooLarge = (await response.text().catch(() => "")).includes("<Code>EntityTooLarge</Code>");
+      return setError(tooLarge ? RECORDING_MESSAGES.tooLarge : RECORDING_MESSAGES.uploadFailed);
+    }
+
+    const finished = await finishRecordingUploadAction(patientId, created.noteId);
+    if (!finished.ok) return setError(finished.message);
+    setFile(null);
+    onSuccess(RECORDING_SUCCESS.uploaded);
+  }
+
+  function upload(slotId: string) {
+    if (!file) return setError(RECORDING_MESSAGES.noFile);
+    const contentType = audioContentType(file.name);
+    if (!contentType) return setError(RECORDING_MESSAGES.badType);
+    if (file.size === 0) return setError(RECORDING_MESSAGES.emptyFile);
+    setError(null);
+    setUploading(true);
+    // Not inside a transition: a long upload would hold back the status refresh and navigation.
+    void send(slotId, file, contentType)
+      // A redirect to /login (401) has to reach Next's boundary.
+      .catch((failure) => startTransition(() => {
+        throw failure;
+      }))
+      .finally(() => {
+        setUploading(false);
+        router.refresh();
+      });
+  }
+
+  /** A new short-lived link each time: an old one stops working. */
+  function loadAudio(noteId: string) {
+    setAudio({});
+    startLoading(async () => {
+      const result = await loadAudioUrlAction(patientId, noteId);
+      setAudio(result.ok ? { url: result.url } : { error: result.message });
+    });
+  }
+
+  function toggle(view: RecordingView) {
+    setOpenId(open ? null : view.noteId);
+    if (!open && view.hasAudio) loadAudio(view.noteId);
+  }
+
+  /** One write, then a reload: the row shows what the service holds, also after a failure. */
+  function act(action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string) {
+    setError(null);
+    startAction(async () => {
+      const result = await action();
+      if (result.ok) onSuccess(message);
+      else setError(result.message);
+      router.refresh();
+    });
+  }
+
+  return (
+    <li className={styles.item}>
+      <div className={styles.row}>
+        <h3 className={styles.title}>
+          {session.day}, <bdi dir="ltr">{session.time}</bdi>
+        </h3>
+        <span role="status">{badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
+        {recording?.status === "approved" && (recording.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>)}
+        {hasDetails && (
+          <Button
+            variant="secondary"
+            className={styles.toggle}
+            onClick={() => toggle(recording)}
+            aria-expanded={open}
+            aria-controls={detailsId}
+            aria-label={`הקלטה וסיכום: ${title}`}
+          >
+            הקלטה וסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
+          </Button>
+        )}
+      </div>
+      {recording?.status === "failed" && <p className={styles.note}>{recordingErrorText(recording.errorCode)}</p>}
+      {recording?.status === "withdrawn" && <p className={styles.note}>{RECORDING_MESSAGES.withdrawn}</p>}
+      {recording?.filesDeleted && <p className={styles.note}>{RECORDING_MESSAGES.filesDeleted}</p>}
+      {error && <Alert tone="danger">{error}</Alert>}
+      {recording?.status === "uploaded" && (
+        <div className={styles.upload}>
+          <Button
+            variant="secondary"
+            onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing)}
+            disabled={uploading || pending || !consented}
+            aria-busy={pending}
+            aria-label={`המשך לעיבוד: ${title}`}
+          >
+            המשך לעיבוד
+          </Button>
+        </div>
+      )}
+      {session.canUpload && appointmentId && (
+        <div className={styles.upload}>
+          <label className={styles.field}>
+            <span className={styles.label}>קובץ ההקלטה</span>
+            <input type="file" accept={AUDIO_ACCEPT} disabled={uploading || !consented} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          </label>
+          <Button onClick={() => upload(appointmentId)} disabled={uploading || !consented} aria-busy={uploading} aria-label={`העלאת ההקלטה: ${title}`}>
+            העלאת ההקלטה
+          </Button>
+          {uploading && <p role="status">מעלה את הקובץ…</p>}
+          {!consented && <p className={styles.note}>{RECORDING_MESSAGES.needsConsent}</p>}
+        </div>
+      )}
+      {hasDetails && (
+        <div id={detailsId} className={styles.body} hidden={!open}>
+          {open && (
+            <>
+              {recording.hasAudio && (
+                <Player audio={audio} onBroken={() => setAudio({ ...audio, broken: true })} reload={() => loadAudio(recording.noteId)} />
+              )}
+              {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
+              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} consented={consented} pending={pending} act={act} />
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+type Audio = { url?: string; error?: string; broken?: boolean };
+
+function Player({ audio, onBroken, reload }: { audio: Audio; onBroken: () => void; reload: () => void }) {
+  if (audio.error) return <Alert tone="danger">{audio.error}</Alert>;
+  if (!audio.url) return <p role="status">טוען את ההקלטה…</p>;
+  return (
+    <>
+      <audio className={styles.player} controls preload="metadata" src={audio.url} onError={onBroken} aria-label="הקלטת הפגישה" />
+      {audio.broken && (
+        <>
+          <Alert tone="danger">{RECORDING_MESSAGES.playback}</Alert>
+          <Button variant="secondary" onClick={reload}>
+            טעינת ההקלטה מחדש
+          </Button>
+        </>
+      )}
+    </>
+  );
+}
+
+/** 75.4 → "1:15" */
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+/** Long, so it is read only when asked for. */
+function TranscriptView({ patientId, noteId }: { patientId: string; noteId: string }) {
+  const [segments, setSegments] = useState<Transcript["segments"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startLoading] = useTransition();
+
+  function load() {
+    setError(null);
+    startLoading(async () => {
+      const result = await loadTranscriptAction(patientId, noteId);
+      if (result.ok) setSegments(result.segments);
+      else setError(result.message);
+    });
+  }
+
+  if (!segments) {
+    return (
+      <div className={styles.share}>
+        {error && <Alert tone="danger">{error}</Alert>}
+        <Button variant="secondary" onClick={load} disabled={pending} aria-busy={pending}>
+          הצגת התמליל
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <ol className={styles.transcript} tabIndex={0} aria-label="תמליל הפגישה">
+      {segments.map((segment, at) => (
+        <li key={at}>
+          <span className={styles.speaker}>
+            דובר/ת {segment.speaker} · <bdi dir="ltr">{clock(segment.start_seconds)}</bdi>
+          </span>
+          <p dir="auto" className={styles.text}>
+            {segment.text}
+          </p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type SummaryProps = {
+  patientId: string;
+  recording: RecordingView;
+  title: string;
+  consented: boolean;
+  pending: boolean;
+  act: (action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string) => void;
+};
+
+/** The summary as the model wrote it: approved as it is (no editing), then shared. */
+function Summary({ patientId, recording, title, consented, pending, act }: SummaryProps) {
+  const [asking, setAsking] = useState(false);
+  const { noteId, status } = recording;
+
+  function publish(published: boolean) {
+    setAsking(false);
+    act(() => publishNoteAction(patientId, noteId, published), published ? THERAPIST_SUCCESS.shared : THERAPIST_SUCCESS.unshared);
+  }
+
+  return (
+    <>
+      {recording.text && (
+        <>
+          <h4 className={styles.label}>סיכום הפגישה</h4>
+          <p dir="auto" className={styles.text}>
+            {recording.text}
+          </p>
+        </>
+      )}
+      {recording.homework && (
+        <div className={styles.homework}>
+          <h4 className={styles.label}>משימות לבית</h4>
+          <p dir="auto" className={styles.text}>
+            {recording.homework}
+          </p>
+        </div>
+      )}
+      {status === "draft" && (
+        <div className={styles.share}>
+          <Button
+            onClick={() => act(() => approveRecordingAction(patientId, noteId), RECORDING_SUCCESS.approved)}
+            disabled={pending || !consented}
+            aria-busy={pending}
+            aria-label={`אישור הסיכום: ${title}`}
+          >
+            אישור הסיכום
+          </Button>
+          {!consented && <p className={styles.note}>{RECORDING_MESSAGES.needsConsent}</p>}
+        </div>
+      )}
+      {status === "approved" && (
+        <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} />
+      )}
+    </>
+  );
+}

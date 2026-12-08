@@ -69,8 +69,18 @@ describe("defensive filtering", () => {
     expect(summaries(note("other", at, { patient_id: "patient-2" }))).toEqual([]);
   });
 
-  it("drops a PDF and an audio note", () => {
-    expect(summaries(note("p", at, { type: "pdf" }), note("a", at, { type: "audio" }))).toEqual([]);
+  it("drops a PDF", () => {
+    expect(summaries(note("p", at, { type: "pdf" }))).toEqual([]);
+  });
+
+  // The service sends published notes only, and publishes a recording only once it is approved.
+  it("lists a published recording summary with its homework", () => {
+    const [summary] = summaries(note("a", at, { type: "audio", homework: "one\ntwo" }));
+    expect([summary.text, summary.homework]).toEqual(["text a", "one\ntwo"]);
+  });
+
+  it("drops a recording with no summary", () => {
+    expect(summaries(note("a", at, { type: "audio", text: null }))).toEqual([]);
   });
 
   it("does not count a dropped note in the same-day counter", () => {

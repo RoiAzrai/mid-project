@@ -1,0 +1,366 @@
+// The recording screens, click by click. The real actions run; only fetch is fake (services and S3).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { RecordingView, SessionView } from "../../../../lib/recordings";
+import { signToken } from "../../../../lib/tokens";
+import { jsonResponse, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../../test/env";
+import { mount, settle, textOf } from "../../../../test/mini-react";
+
+const token = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
+const refresh = vi.fn();
+let effects: (() => void | (() => void))[] = [];
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  ...(await import("../../../../test/mini-react")).hooks,
+  useEffect: (effect: () => void) => effects.push(effect),
+}));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }), redirect: () => {} }));
+
+const { Recordings } = await import("./Recordings");
+
+const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
+const SLOT_ID = "2026-12-01T08:00:00Z";
+const S3 = "https://bucket.s3.test/";
+const RECORDS = `http://records.test:8002/patients/patient-1/notes`;
+const TITLE = "פגישה א, 10:00";
+const UPLOAD = `העלאת ההקלטה: ${TITLE}`;
+const OPEN = `הקלטה וסיכום: ${TITLE}`;
+const APPROVE = `אישור הסיכום: ${TITLE}`;
+
+const NOTE = {
+  note_id: NOTE_ID,
+  patient_id: "patient-1",
+  type: "audio",
+  status: "uploaded",
+  text: null,
+  homework: null,
+  s3_key: "audio/SECRET-KEY.m4a",
+  published: false,
+  created_at: "2026-12-01T09:00:00+00:00",
+  updated_at: "2026-12-01T09:00:00+00:00",
+  appointment_id: SLOT_ID,
+  attempt: 1,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
+};
+const FORM = { url: S3, fields: { key: "k", "Content-Type": "audio/mp4", policy: "p" } };
+const recording = (over: Partial<RecordingView> = {}): RecordingView => ({
+  noteId: NOTE_ID,
+  status: "draft",
+  errorCode: null,
+  published: false,
+  text: "SUMMARY-TEXT",
+  homework: "HOMEWORK-ONE\nHOMEWORK-TWO",
+  hasAudio: true,
+  hasTranscript: true,
+  filesDeleted: false,
+  ...over,
+});
+const session = (over: Partial<SessionView> = {}): SessionView => ({
+  key: SLOT_ID,
+  appointmentId: SLOT_ID,
+  day: "פגישה א",
+  time: "10:00",
+  recording: null,
+  canUpload: true,
+  ...over,
+});
+const ready = (over: Partial<RecordingView> = {}) => session({ recording: recording(over), canUpload: false });
+
+type Screen = ReturnType<typeof mount>;
+const open = (sessions = [session()], consented = true) =>
+  mount(<Recordings patientId="patient-1" sessions={sessions} consented={consented} refreshMs={5000} />);
+const choose = (screen: Screen, name: string, content = "x") => {
+  const input = screen.nodes().find((n) => n.type === "input")!;
+  (input.props.onChange as (event: object) => void)({ target: { files: [new File([content], name)] } });
+};
+const alertText = (screen: Screen) => screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("");
+const audioOf = (screen: Screen) => screen.nodes().find((n) => n.type === "audio");
+const dialogOf = (screen: Screen) => screen.nodes().find((n) => n.type === "dialog");
+const calls = () => fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", url as string]);
+const bodyOf = (at: number) => JSON.parse(fetchMock.mock.calls[at][1].body as string);
+const upload = async (screen: Screen) => {
+  screen.click(UPLOAD);
+  await vi.waitFor(() => expect(screen.find(UPLOAD)!.props["aria-busy"]).toBe(false));
+};
+const click = async (screen: Screen, name: string) => {
+  screen.click(name);
+  await settle();
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+let s3: () => Promise<Response>;
+const services = (override: (url: string) => Response | undefined = () => undefined) =>
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === S3) return s3();
+    return (
+      override(url) ??
+      (url.endsWith("/notes/upload")
+        ? jsonResponse({ note: NOTE, upload: FORM }, 201)
+        : url.endsWith("/audio-url")
+          ? jsonResponse({ url: `${S3}audio?sig=${fetchMock.mock.calls.length}`, expires_in_seconds: 300 })
+          : url.endsWith("/transcript")
+            ? jsonResponse({ note_id: NOTE_ID, segments: [{ speaker: 1, start_seconds: 0, text: "LINE-ONE" }, { speaker: 2, start_seconds: 75.4, text: "LINE-TWO" }] })
+            : jsonResponse({ ...NOTE, status: "transcribing" }))
+    );
+  });
+
+beforeEach(() => {
+  for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
+  effects = [];
+  s3 = async () => new Response(null, { status: 204 });
+  fetchMock = vi.fn();
+  services();
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("document", { getElementById: () => null });
+  refresh.mockClear();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("uploading a recording", () => {
+  it("asks for a form, posts the file straight to S3 with the file last, then reports it", async () => {
+    const screen = open();
+    choose(screen, "a.m4a");
+    await upload(screen);
+    expect(calls()).toEqual([["POST", `${RECORDS}/upload`], ["POST", S3], ["POST", `${RECORDS}/${NOTE_ID}/uploaded`]]);
+    expect(bodyOf(0)).toEqual({ type: "audio", content_type: "audio/mp4", appointment_id: SLOT_ID });
+    const posted = fetchMock.mock.calls[1][1];
+    expect([...(posted.body as FormData).keys()]).toEqual(["key", "Content-Type", "policy", "file"]);
+    expect(posted.headers).toBeUndefined(); // the user's token never goes to S3
+    expect(textOf(dialogOf(screen)!)).toBe("הועלה בהצלחהאישור");
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("keeps the button and the file field disabled while uploading", async () => {
+    let finish!: (response: Response) => void;
+    s3 = () => new Promise((resolve) => (finish = resolve));
+    const screen = open();
+    choose(screen, "a.mp3");
+    screen.click(UPLOAD);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
+    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(true);
+    expect(dialogOf(screen)).toBeUndefined();
+    finish(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(dialogOf(screen)).toBeDefined());
+  });
+
+  it.each([
+    [null, "x", "יש לבחור קובץ הקלטה."],
+    ["a.txt", "x", "אפשר להעלות רק קובצי mp3, m4a, wav, webm, ogg או amr."],
+    ["a.mp3", "", "הקובץ ריק."],
+  ])("sends nothing for the file %j (%j)", async (name, content, message) => {
+    const screen = open();
+    if (name) choose(screen, name, content);
+    screen.click(UPLOAD);
+    await settle();
+    expect(alertText(screen)).toBe(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["S3 refuses the size", async () => new Response("<Error><Code>EntityTooLarge</Code></Error>", { status: 400 }), "הקובץ גדול מדי."],
+    ["S3 refuses", async () => new Response("<Error>RAW-BODY</Error>", { status: 403 }), "ההעלאה נכשלה. אפשר לנסות שוב בעוד כמה דקות."],
+    ["the connection drops", async () => Promise.reject(new TypeError("RAW-BODY")), "ההעלאה נכשלה. אפשר לנסות שוב בעוד כמה דקות."],
+  ])("shows a fixed message when %s, and does not report the upload", async (_, answer, message) => {
+    s3 = answer;
+    const screen = open();
+    choose(screen, "a.mp3");
+    await upload(screen);
+    expect(alertText(screen)).toBe(message);
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(calls()).toHaveLength(2); // never retried
+    expect(dialogOf(screen)).toBeUndefined();
+  });
+
+  it("stops at a refused form (409) with a fixed message", async () => {
+    services(() => jsonResponse({ detail: "RAW-BODY" }, 409));
+    const screen = open();
+    choose(screen, "a.mp3");
+    await upload(screen);
+    expect(alertText(screen)).toBe("לא ניתן להעלות: חסרה הסכמה של אחד הצדדים, או שלפגישה כבר יש הקלטה.");
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("is disabled without both consents", () => {
+    const screen = open([session()], false);
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
+  });
+
+  it("can continue an upload that was not reported, without sending the file again", async () => {
+    const screen = open([session({ recording: recording({ status: "uploaded", text: null, hasAudio: false, hasTranscript: false }) })]);
+    await click(screen, `המשך לעיבוד: ${TITLE}`);
+    expect(calls()).toEqual([["POST", `${RECORDS}/${NOTE_ID}/uploaded`]]);
+    expect(textOf(dialogOf(screen)!)).toContain("ההקלטה נשלחה לעיבוד");
+    expect(screen.find(OPEN)).toBeUndefined();
+  });
+});
+
+describe("the status refresh", () => {
+  const run = (status: RecordingView["status"]) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    effects = [];
+    open([ready({ status })]).nodes();
+    return effects.map((effect) => effect()).filter((stop) => typeof stop === "function");
+  };
+
+  it.each(["transcribing", "summarizing"] as const)("reloads every interval while %s, and stops when unmounted", (status) => {
+    const [stop] = run(status);
+    vi.advanceTimersByTime(10_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    (stop as () => void)();
+    vi.advanceTimersByTime(10_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["uploaded", "draft", "approved", "failed", "withdrawn"] as const)("does not reload while %s", (status) => {
+    run(status);
+    vi.advanceTimersByTime(60_000);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("a failed or withdrawn recording", () => {
+  it("shows the fixed reason and no retry button, and allows a new upload", () => {
+    const screen = open([session({ recording: recording({ status: "failed", errorCode: "no_speech", text: null }) })]);
+    expect(screen.text()).toContain("לא זוהה דיבור בהקלטה.");
+    expect(screen.find(/ניסיון|לנסות/)).toBeUndefined();
+    expect(screen.find(UPLOAD)).toBeDefined();
+  });
+
+  it("offers no playback or transcript once withdrawn", () => {
+    const screen = open([session({ recording: recording({ status: "withdrawn", text: null, hasAudio: false, hasTranscript: false }) })]);
+    expect(screen.text()).toContain("העיבוד בוטל כי ההסכמה להקלטה בוטלה.");
+    expect(screen.find(OPEN)).toBeUndefined();
+  });
+
+  it("says the files were deleted, and keeps the approved summary", () => {
+    const screen = open([ready({ status: "approved", filesDeleted: true, hasAudio: false, hasTranscript: false })]);
+    expect(screen.text()).toContain("ההקלטה והתמליל נמחקו.");
+    screen.click(OPEN);
+    expect(screen.text()).toContain("SUMMARY-TEXT");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("the result view", () => {
+  it("loads nothing until opened, then plays from the short-lived link", async () => {
+    const screen = open([ready()]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(audioOf(screen)).toBeUndefined();
+    await click(screen, OPEN);
+    expect(calls()).toEqual([["GET", `${RECORDS}/${NOTE_ID}/audio-url`]]);
+    expect(audioOf(screen)!.props.src).toBe(`${S3}audio?sig=1`);
+    expect(audioOf(screen)!.props.controls).toBe(true);
+    for (const part of ["SUMMARY-TEXT", "HOMEWORK-ONE", "HOMEWORK-TWO"]) expect(screen.text()).toContain(part);
+  });
+
+  it("offers a new link when playback fails", async () => {
+    const screen = open([ready()]);
+    await click(screen, OPEN);
+    (audioOf(screen)!.props.onError as () => void)();
+    expect(screen.text()).toContain("לא ניתן לנגן את ההקלטה.");
+    await click(screen, "טעינת ההקלטה מחדש");
+    expect(audioOf(screen)!.props.src).toBe(`${S3}audio?sig=2`);
+    expect(screen.text()).not.toContain("לא ניתן לנגן את ההקלטה.");
+  });
+
+  it("shows the transcript by speaker and time, when asked", async () => {
+    const screen = open([ready()]);
+    await click(screen, OPEN);
+    expect(screen.text()).not.toContain("LINE-ONE");
+    await click(screen, "הצגת התמליל");
+    for (const part of ["דובר/ת 1", "דובר/ת 2", "LINE-ONE", "LINE-TWO", "1:15"]) expect(screen.text()).toContain(part);
+  });
+
+  it.each([
+    [OPEN, "/audio-url", "ההקלטה אינה זמינה."],
+    ["הצגת התמליל", "/transcript", "אין תמליל זמין להקלטה הזו."],
+  ])("shows a fixed message when %s is refused (409)", async (button, path, message) => {
+    services((url) => (url.endsWith(path) ? jsonResponse({ detail: "RAW-BODY" }, 409) : undefined));
+    const screen = open([ready()]);
+    await click(screen, OPEN);
+    if (button !== OPEN) await click(screen, button);
+    expect(alertText(screen)).toBe(message);
+    expect(screen.text()).not.toContain("RAW-BODY");
+  });
+
+  it("approves a ready summary as it is, with no editing", async () => {
+    const screen = open([ready()]);
+    await click(screen, OPEN);
+    expect(screen.nodes().filter((n) => n.type === "textarea")).toEqual([]);
+    expect(screen.find(/שיתוף/)).toBeUndefined(); // nothing to share before approval
+    await click(screen, APPROVE);
+    expect(calls().at(-1)).toEqual(["POST", `${RECORDS}/${NOTE_ID}/approve`]);
+    expect(textOf(dialogOf(screen)!)).toContain("הסיכום אושר");
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("cannot approve without both consents", async () => {
+    const screen = open([ready()], false);
+    await click(screen, OPEN);
+    expect(screen.find(APPROVE)!.props.disabled).toBe(true);
+    expect(screen.text()).toContain("נדרשת הסכמה להקלטה משני הצדדים.");
+  });
+
+  it("shows a fixed message when approval is refused (409)", async () => {
+    services((url) => (url.endsWith("/approve") ? jsonResponse({ detail: "RAW-BODY" }, 409) : undefined));
+    const screen = open([ready()]);
+    await click(screen, OPEN);
+    await click(screen, APPROVE);
+    expect(alertText(screen)).toBe("לא ניתן לאשר: הסיכום אינו מוכן, או שחסרה הסכמה.");
+    expect(dialogOf(screen)).toBeUndefined();
+  });
+
+  it.each(["transcribing", "summarizing", "draft", "failed"] as const)("offers no sharing while %s", async (status) => {
+    const screen = open([ready({ status })]);
+    await click(screen, OPEN);
+    expect(screen.find(/שיתוף/)).toBeUndefined();
+  });
+
+  it("publishes an approved summary only after a confirmation", async () => {
+    const screen = open([ready({ status: "approved" })]);
+    await click(screen, OPEN);
+    expect(screen.find(APPROVE)).toBeUndefined();
+    screen.click(`שיתוף עם המטופל/ת: ${TITLE}`);
+    expect(calls()).toHaveLength(1); // the audio link only
+    await click(screen, "אישור");
+    expect(calls().at(-1)).toEqual(["PUT", `${RECORDS}/${NOTE_ID}/publish`]);
+    expect(bodyOf(fetchMock.mock.calls.length - 1)).toEqual({ published: true });
+  });
+
+  it("unshares at once", async () => {
+    const screen = open([ready({ status: "approved", published: true })]);
+    await click(screen, OPEN);
+    await click(screen, `ביטול השיתוף: ${TITLE}`);
+    expect(bodyOf(fetchMock.mock.calls.length - 1)).toEqual({ published: false });
+  });
+});
+
+describe("a new recording on the same appointment", () => {
+  it("does not keep the file of the upload that succeeded", async () => {
+    const screen = open();
+    choose(screen, "a.mp3");
+    await upload(screen);
+    fetchMock.mockClear();
+    screen.click(UPLOAD);
+    expect(alertText(screen)).toBe("יש לבחור קובץ הקלטה.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("starts closed, with nothing of the recording it replaced", async () => {
+    const sessions = [ready({ status: "failed" })];
+    const screen = open(sessions);
+    await click(screen, OPEN);
+    expect(audioOf(screen)).toBeDefined();
+    sessions[0] = ready({ noteId: "20261202T090000000000Z-0123456789abcdef", status: "transcribing" });
+    expect(screen.find(OPEN)!.props["aria-expanded"]).toBe(false);
+    expect(audioOf(screen)).toBeUndefined();
+  });
+});

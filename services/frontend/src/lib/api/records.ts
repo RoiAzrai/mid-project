@@ -1,8 +1,8 @@
-// records-service endpoints used by the M4 screens (build-plan "M4.1 contracts").
+// records-service endpoints used by the screens (build-plan "M4.1 contracts" and "M7 contracts").
 import { z } from "zod";
 
 import { callService } from "./client";
-import { Consent, Note, NoteUpload, Patient, PatientNote } from "./schemas";
+import { AudioUrl, Consent, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
 
 const patient = (patientId: string) => `/patients/${encodeURIComponent(patientId)}`;
 const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes/${encodeURIComponent(noteId)}`;
@@ -48,7 +48,7 @@ export const publishNote = (token: string, patientId: string, noteId: string, pu
     schema: Note,
   });
 
-/** PDF only in M4: audio upload has no screen. */
+/** No screen uploads a PDF yet. */
 export const createPdfUpload = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes/upload`, {
     token,
@@ -59,3 +59,22 @@ export const createPdfUpload = (token: string, patientId: string) =>
 
 export const approveNote = (token: string, patientId: string, noteId: string) =>
   callService("records", `${note(patientId, noteId)}/approve`, { token, method: "POST", schema: Note });
+
+/** appointmentId is the appointments-service slot id. */
+export const createRecordingUpload = (token: string, patientId: string, appointmentId: string, contentType: string) =>
+  callService("records", `${patient(patientId)}/notes/upload`, {
+    token,
+    method: "POST",
+    body: { type: "audio", content_type: contentType, appointment_id: appointmentId },
+    schema: NoteUpload,
+  });
+
+/** Tells the service the file is in S3: transcription starts. */
+export const finishUpload = (token: string, patientId: string, noteId: string) =>
+  callService("records", `${note(patientId, noteId)}/uploaded`, { token, method: "POST", schema: Note });
+
+export const getTranscript = (token: string, patientId: string, noteId: string) =>
+  callService("records", `${note(patientId, noteId)}/transcript`, { token, schema: Transcript });
+
+export const getAudioUrl = (token: string, patientId: string, noteId: string) =>
+  callService("records", `${note(patientId, noteId)}/audio-url`, { token, schema: AudioUrl });

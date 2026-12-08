@@ -5,14 +5,15 @@ import type { PatientNote } from "./api/schemas";
 export type Summary = { title: string; fileName: string; text: string; homework: string | null };
 
 /**
- * This patient's written notes, newest first. The service already sends published ones only; the
- * other checks are a second line of defence. No id is passed on to the browser.
+ * This patient's written notes and recording summaries, newest first. The service already sends
+ * published ones only, and publishes a note or summary only once it is approved; the checks here are
+ * a second line of defence. No id is passed on to the browser.
  */
 export function patientSummaries(notes: PatientNote[], patientId: string, timeZone: string): Summary[] {
   const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone }); // YYYY-MM-DD
   const longDate = new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" });
   const mine = notes
-    .filter((note) => note.patient_id === patientId && note.type === "written")
+    .filter((note) => note.patient_id === patientId && (note.type === "written" || (note.type === "audio" && Boolean(note.text))))
     // The note id starts with the creation time, so it orders two notes of the same instant.
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.note_id.localeCompare(a.note_id));
 

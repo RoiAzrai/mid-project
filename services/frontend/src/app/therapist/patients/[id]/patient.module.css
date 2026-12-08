@@ -10,6 +10,10 @@
   background: var(--surface);
 }
 
+.card + .card {
+  margin-block-start: var(--s4);
+}
+
 .name {
   margin-block: var(--s3) var(--s5);
   overflow-wrap: anywhere;
@@ -150,6 +154,40 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
+}
+
+.note {
+  margin-block-start: var(--s3);
+  color: var(--stone);
+}
+
+.upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s3);
+  margin-block-start: var(--s3);
+}
+
+.player {
+  inline-size: 100%;
+  margin-block-end: var(--s3);
+}
+
+.transcript {
+  max-block-size: 20rem;
+  overflow-y: auto;
+  margin-block: var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  list-style: none;
+}
+
+.speaker {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 @media (max-width: 52rem) {

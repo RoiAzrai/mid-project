@@ -63,6 +63,17 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
   ],
   ["approveNote", () => records.approveNote("t", P, N), "POST", `${R}/patients/${P}/notes/${N}/approve`, undefined],
   [
+    "createRecordingUpload",
+    () => records.createRecordingUpload("t", P, "2026-12-01T07:00:00Z", "audio/mp4"),
+    "POST",
+    `${R}/patients/${P}/notes/upload`,
+    { type: "audio", content_type: "audio/mp4", appointment_id: "2026-12-01T07:00:00Z" },
+  ],
+  ["finishUpload", () => records.finishUpload("t", P, N), "POST", `${R}/patients/${P}/notes/${N}/uploaded`, undefined],
+  ["getTranscript", () => records.getTranscript("t", P, N), "GET", `${R}/patients/${P}/notes/${N}/transcript`, undefined],
+  ["getAudioUrl", () => records.getAudioUrl("t", P, N), "GET", `${R}/patients/${P}/notes/${N}/audio-url`, undefined],
+  ["listSlots (no from)", () => appointments.listSlots("t", { to: "2026-12-11T10:00:00Z" }), "GET", `${A}/slots?to=2026-12-11T10%3A00%3A00Z`, undefined],
+  [
     "listSlots",
     () => appointments.listSlots("t", { from: "2026-12-04T10:00:00Z", to: "2026-12-11T10:00:00Z" }),
     "GET",

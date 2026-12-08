@@ -2,7 +2,8 @@
 
 // Writing and sharing notes. Note text is clinical: never logged, never in a URL or an error.
 import { ApiError } from "../../lib/api/client";
-import { createNote, publishNote } from "../../lib/api/records";
+import { createNote, publishNote, setConsent } from "../../lib/api/records";
+import { CONSENT_NOT_SAVED } from "../../lib/recordings";
 import { withSession } from "../../lib/session";
 import { isNoteId, isPatientId, THERAPIST_MESSAGES, therapistErrorMessage } from "../../lib/therapist-text";
 
@@ -37,4 +38,12 @@ export async function publishNoteAction(patientId: string, noteId: string, publi
   if (!isNoteId(noteId)) return refused(THERAPIST_MESSAGES.noteMissing);
   if (typeof published !== "boolean") return refused(THERAPIST_MESSAGES.generic);
   return asTherapist((token) => publishNote(token, patientId, noteId, published));
+}
+
+/** The therapist's own side only: the service picks the side by the token's role. */
+export async function setTherapistConsentAction(patientId: string, consent: boolean): Promise<NoteResult> {
+  if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
+  if (typeof consent !== "boolean") return refused(CONSENT_NOT_SAVED);
+  const result = await asTherapist((token) => setConsent(token, patientId, consent));
+  return result.ok ? result : refused(CONSENT_NOT_SAVED);
 }

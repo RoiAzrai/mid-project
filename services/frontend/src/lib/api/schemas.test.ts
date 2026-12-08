@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   Appointment,
+  AudioUrl,
   Consent,
   Note,
   NoteUpload,
@@ -11,6 +12,7 @@ import {
   PatientNote,
   PatientSlot,
   Slot,
+  Transcript,
 } from "./schemas";
 
 const CONSENT = {
@@ -36,6 +38,11 @@ const NOTE = {
   published: false,
   created_at: "2026-12-01T08:00:00.123456+00:00",
   updated_at: "2026-12-01T08:00:00.123456+00:00",
+  appointment_id: null,
+  attempt: null,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
 };
 const SLOT = {
   slot_id: "2026-12-10T07:00:00Z",
@@ -55,6 +62,19 @@ describe("response schemas", () => {
     expect(PatientNote.parse(patientNote)).toEqual(patientNote);
     const upload = { note: { ...NOTE, type: "pdf", status: "uploaded", text: null, s3_key: "pdf/p/n.pdf" }, upload: { url: "http://s3", fields: { key: "pdf/p/n.pdf" } } };
     expect(NoteUpload.parse(upload)).toEqual(upload);
+  });
+
+  // Named: no status of a recording makes the notes screen refuse the whole list.
+  it.each(["uploaded", "transcribing", "summarizing", "draft", "approved", "failed", "withdrawn"])("parse a recording that is %s", (status) => {
+    const recording = { ...NOTE, type: "audio", status, appointment_id: "2026-12-01T07:00:00Z", attempt: 1, failed_stage: "summary", error_code: "summary_invalid" };
+    expect(Note.parse(recording)).toEqual(recording);
+  });
+
+  it("parse a transcript and a playback URL", () => {
+    const transcript = { note_id: NOTE.note_id, segments: [{ speaker: 2, start_seconds: 1.5, text: "t" }] };
+    expect(Transcript.parse(transcript)).toEqual(transcript);
+    const audio = { url: "https://s3", expires_in_seconds: 300 };
+    expect(AudioUrl.parse(audio)).toEqual(audio);
   });
 
   it("parse the appointments-service shapes", () => {
