@@ -48,10 +48,10 @@ const PATIENTS = [patient("patient-1", "נועה דמו"), patient("patient-2", 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (slots: unknown) =>
   fetchMock.mockImplementation(async (url: string) => jsonResponse(url.includes("/slots") ? slots : PATIENTS));
-/** The assistant card: a title, "בקרוב" and nothing else. */
+/** The assistant card: a title, a link to the assistant and nothing else. */
 const expectAssistantCard = (html: string) => {
   const card = html.slice(html.indexOf('aria-labelledby="assistant-title"'));
-  expect(card).toMatch(/^[^>]*><h2 id="assistant-title">העוזר האישי<\/h2><p>בקרוב<\/p><\/section>/);
+  expect(card).toMatch(/^[^>]*><h2 id="assistant-title">העוזר האישי<\/h2><p><a href="\/therapist\/assistant">לשיחה עם העוזר<\/a><\/p><\/section>/);
 };
 
 beforeEach(() => {

@@ -40,6 +40,9 @@ export type BriefView = {
   suggestions: { text: string; sources: string[] }[];
 };
 
+export const handbookSourceText = (source: Brief["suggestions"][number]["sources"][number]) =>
+  `${source.title} · ${source.section} · גרסה ${source.version}`;
+
 export function briefView(brief: Brief, timeZone: string): BriefView {
   const date: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };
   const created = new Date(brief.generated_at);
@@ -55,7 +58,7 @@ export function briefView(brief: Brief, timeZone: string): BriefView {
     })),
     suggestions: brief.suggestions.map(({ text, sources }) => ({
       text,
-      sources: sources.map((source) => `${source.title} · ${source.section} · גרסה ${source.version}`),
+      sources: sources.map(handbookSourceText),
     })),
   };
 }

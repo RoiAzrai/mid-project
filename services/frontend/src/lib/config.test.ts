@@ -90,6 +90,7 @@ describe("settings", () => {
       APP_TIME_ZONE: "Asia/Jerusalem",
       RECORDINGS_REFRESH_SECONDS: 10,
       AI_TIMEOUT_SECONDS: 120,
+      ASSISTANT_MAX_MESSAGES: 12,
       LOGIN_MAX_FAILURES: 5,
       LOGIN_LOCK_MINUTES: 15,
       LOGIN_FAILURE_DELAY_MS: 400,

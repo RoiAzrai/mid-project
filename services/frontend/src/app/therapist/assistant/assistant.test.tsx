@@ -1,0 +1,340 @@
+// The therapist assistant. The real page, chat and action run; only fetch is fake.
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { signToken } from "../../../lib/tokens";
+import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
+import { mount, textOf } from "../../../test/mini-react";
+
+const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
+const patient = signToken(
+  { role: "patient", patientId: "patient-1", therapistId: "therapist-demo", displayName: "נועה דמו" },
+  TEST_TOKEN_SETTINGS,
+);
+let token = therapist;
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  ...(await import("../../../test/mini-react")).hooks,
+}));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+  redirect: (url: string) => {
+    throw new Redirect(url);
+  },
+  // Next's own: throws its redirect errors on, and returns for any other error.
+  unstable_rethrow: (error: unknown) => {
+    if (error instanceof Redirect) throw error;
+  },
+}));
+
+const { AssistantChat } = await import("./AssistantChat");
+const { sendMessageAction } = await import("./actions");
+const { default: Page } = await import("./page");
+
+const AI = "http://ai.test:8003/assistant/messages";
+const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
+const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא המלצה טיפולית";
+const SEND = "שליחת ההודעה";
+const FAILED = "לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר בדף המטופל/ת.";
+
+const BRIEF = {
+  status: "ok" as const,
+  generated_at: "2026-12-08T07:30:00Z",
+  prompt_version: "brief-v1",
+  record_sentences: [{ text: "SENTENCE-ONE", sources: [{ note_id: NOTE_ID, note_date: "2026-12-01" }] }],
+  suggestions: [{ text: "SUGGESTION-ONE", sources: [{ doc_id: "DOC-ID", title: "הכנה לפגישה", section: "לפני הפגישה", version: "1.2" }] }],
+};
+const SOURCE = { doc_id: "DOC-ID", title: "ביטולים", section: "ביטול מאוחר", version: "2.0" };
+const reply = (over: object = {}) => ({ reply: "REPLY-ONE", patient_id: null, brief: null, handbook_sources: [], ...over });
+
+const open = (maxMessages = 12) => mount(<AssistantChat maxMessages={maxMessages} />);
+type Screen = ReturnType<typeof mount>;
+const input = (screen: Screen) => screen.nodes().find((n) => n.type === "textarea")!;
+const type = (screen: Screen, value: string) => (input(screen).props.onChange as (e: object) => void)({ target: { value } });
+const alertText = (screen: Screen) => screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("");
+const statusText = (screen: Screen) => screen.nodes().filter((n) => n.props.role === "status").map(textOf).join("");
+const messages = (screen: Screen) => screen.nodes().filter((n) => n.props["data-role"]);
+const done = (screen: Screen) => vi.waitFor(() => expect(screen.find(SEND)!.props["aria-busy"]).toBe(false));
+const send = async (screen: Screen, text: string) => {
+  type(screen, text);
+  screen.click(SEND);
+  await done(screen);
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+const answer = (body: unknown, status = 200) => fetchMock.mockImplementation(async () => jsonResponse(body, status));
+const sent = (call = fetchMock.mock.calls.length - 1) =>
+  JSON.parse(fetchMock.mock.calls[call][1].body) as { messages: { role: string; content: string }[] };
+
+beforeEach(() => {
+  token = therapist;
+  for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("who can use the assistant", () => {
+  it("shows the chat to a therapist", async () => {
+    const html = renderToStaticMarkup(await Page());
+    expect(html).toContain("העוזר האישי");
+    expect(html).toContain("<textarea");
+    expect(html).not.toContain("ai.test");
+    expect(html).not.toContain(therapist);
+  });
+
+  // Named: a patient cannot open /therapist/assistant.
+  it("test_patient_cannot_open_the_assistant", async () => {
+    token = patient;
+    await expect(Page()).rejects.toMatchObject({ url: "/login" });
+  });
+
+  it("test_assistant_action_rejects_patient_token", async () => {
+    token = patient;
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("401 sends the user to /login", async () => {
+    answer({}, 401);
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login?error=expired" });
+  });
+
+  // Named: AI_URL and the token stay on the server, and nothing is kept in the browser.
+  it("keeps the settings on the server and the conversation out of browser storage", async () => {
+    answer(reply());
+    const result = JSON.stringify(await sendMessageAction([{ role: "user", content: "שאלה" }]));
+    expect(result).not.toContain("ai.test");
+    expect(result).not.toContain(therapist);
+    for (const name of ["./AssistantChat.tsx", "../../../lib/assistant.ts"]) {
+      const source = readFileSync(new URL(name, import.meta.url), "utf8");
+      expect(source).not.toMatch(/lib\/config|from "\.\/config"|process\.env|AI_URL|callService|api\/ai/);
+      expect(source).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|dangerouslySetInnerHTML/);
+    }
+  });
+});
+
+describe("sending a message", () => {
+  it("posts the message with the therapist's token and shows the reply", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "  מה יש לי היום?  ");
+    expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url])).toEqual([["POST", AI]]);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${therapist}`);
+    expect(sent()).toEqual({ messages: [{ role: "user", content: "מה יש לי היום?" }] });
+    expect(messages(screen).map((m) => m.props["data-role"])).toEqual(["user", "assistant"]);
+    expect(textOf(messages(screen)[1])).toContain("REPLY-ONE");
+    expect(input(screen).props.value).toBe("");
+  });
+
+  it("limits the input to 2000 characters", () => {
+    expect(input(open()).props.maxLength).toBe(2000);
+  });
+
+  it("sends nothing for an empty message", () => {
+    const screen = open();
+    type(screen, "   ");
+    screen.click(SEND);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(messages(screen)).toEqual([]);
+  });
+
+  it("shows a waiting state and sends one request for a double click", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    type(screen, "שאלה");
+    const onClick = screen.find(SEND)!.props.onClick as () => void;
+    onClick();
+    onClick(); // a second click before the screen renders again
+    expect(screen.find(SEND)!.props.disabled).toBe(true);
+    expect(screen.find(SEND)!.props["aria-busy"]).toBe(true);
+    expect(input(screen).props.readOnly).toBe(true);
+    expect(statusText(screen)).toContain("העוזר מכין תשובה");
+    expect(textOf(messages(screen)[0])).toContain("שאלה");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.find(SEND)!.props.disabled).toBe(false);
+    expect(input(screen).props.readOnly).toBe(false);
+    expect(statusText(screen)).toBe("");
+  });
+
+  // Named: the reply is plain text, never HTML.
+  it("shows markup in a reply as text", async () => {
+    answer(reply({ reply: '<img src="x" onerror="alert(1)">' }));
+    const screen = open();
+    await send(screen, "שאלה");
+    expect(textOf(messages(screen)[1])).toContain('<img src="x" onerror="alert(1)">');
+    expect(screen.nodes().some((n) => n.type === "img" || "dangerouslySetInnerHTML" in n.props)).toBe(false);
+  });
+});
+
+describe("the history sent to the server", () => {
+  it("holds the earlier turns, each trimmed to 2000 characters", async () => {
+    answer(reply({ reply: "א".repeat(2500) }));
+    const screen = open();
+    await send(screen, "ראשונה");
+    expect(textOf(messages(screen)[1])).toContain("א".repeat(2500)); // the screen shows all of it
+    await send(screen, "שנייה");
+    expect(sent().messages).toEqual([
+      { role: "user", content: "ראשונה" },
+      { role: "assistant", content: "א".repeat(2000) },
+      { role: "user", content: "שנייה" },
+    ]);
+  });
+
+  // Half of a surrogate pair is not valid JSON text: ai-service would answer 422.
+  it("does not cut a character in two", async () => {
+    answer(reply());
+    await sendMessageAction([{ role: "user", content: `${"a".repeat(1999)}😀b` }]);
+    expect(sent().messages[0].content).toBe(`${"a".repeat(1999)}😀`);
+  });
+
+  it.each([
+    [undefined, 12],
+    ["4", 4],
+  ])("sends only the last messages (ASSISTANT_MAX_MESSAGES=%s)", async (setting, limit) => {
+    vi.stubEnv("ASSISTANT_MAX_MESSAGES", setting);
+    answer(reply());
+    const history = Array.from({ length: 15 }, (_, i) => ({ role: i % 2 ? ("assistant" as const) : ("user" as const), content: `m${i}` }));
+    await sendMessageAction(history);
+    expect(sent().messages).toEqual(history.slice(-limit));
+  });
+
+  it("is limited in the browser too, so a long talk stays small", async () => {
+    answer(reply());
+    const screen = open(3);
+    await send(screen, "ראשונה");
+    await send(screen, "שנייה");
+    expect(sent().messages.map((m) => m.content)).toEqual(["ראשונה", "REPLY-ONE", "שנייה"]);
+    await send(screen, "שלישית");
+    expect(sent().messages.map((m) => m.content)).toEqual(["שנייה", "REPLY-ONE", "שלישית"]);
+  });
+
+  it("sends the role and the content only, never a brief", async () => {
+    answer(reply({ patient_id: "patient-1", brief: BRIEF }));
+    const screen = open();
+    await send(screen, "תקציר");
+    await send(screen, "ועוד");
+    expect(Object.keys(sent().messages[1])).toEqual(["role", "content"]);
+    expect(JSON.stringify(sent())).not.toContain("SENTENCE-ONE");
+  });
+});
+
+describe("a brief and handbook sources in a reply", () => {
+  it("shows the brief with its sources and the labelled suggestion", async () => {
+    answer(reply({ patient_id: "patient-1", brief: BRIEF }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    // The brief is the shared BriefText component, so it is expanded here with the chat.
+    expect(screen.text()).toContain("SENTENCE-ONE");
+    expect(screen.text()).toContain("רשומה מ-1 בדצמבר 2026");
+    expect(screen.text()).toContain("נוצר ב-8 בדצמבר 2026, 09:30");
+    const box = screen.nodes().find((n) => n.type === "aside")!;
+    expect(textOf(box)).toContain(LABEL);
+    expect(textOf(box)).toContain("הכנה לפגישה · לפני הפגישה · גרסה 1.2");
+    expect(screen.text()).not.toContain("DOC-ID");
+  });
+
+  // A new tab: leaving the page would lose the conversation, which is not stored.
+  it("links each record source to the note on the patient's page, in a new tab", async () => {
+    answer(reply({ patient_id: "patient-1", brief: BRIEF }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    const links = screen.nodes().filter((n) => n.type === "a");
+    expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([
+      [`/therapist/patients/patient-1#note-${NOTE_ID}`, "_blank", "noopener"],
+    ]);
+  });
+
+  it("shows the handbook sources under the suggestion label", async () => {
+    answer(reply({ handbook_sources: [SOURCE] }));
+    const screen = open();
+    await send(screen, "מה הנוהל?");
+    const box = screen.nodes().find((n) => n.type === "aside")!;
+    expect(textOf(box)).toContain(LABEL);
+    expect(textOf(box)).toContain("ביטולים · ביטול מאוחר · גרסה 2.0");
+    expect(screen.text()).not.toContain("DOC-ID");
+  });
+
+  it("has no brief and no box for a plain reply", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שלום");
+    expect(screen.nodes().some((n) => n.type === "aside")).toBe(false);
+    expect(screen.text()).not.toContain("נוצר ב-");
+  });
+});
+
+describe("a failed message", () => {
+  // Named: fixed Hebrew errors, never a service body, and no retry on its own.
+  it.each([
+    ["a 500", () => answer({ detail: "RAW-BODY" }, 500)],
+    ["a 502", () => answer({ detail: "RAW-BODY" }, 502)],
+    ["a timeout", () => fetchMock.mockRejectedValue(new DOMException("", "TimeoutError"))],
+    ["unreachable", () => fetchMock.mockRejectedValue(new TypeError("connect ECONNREFUSED http://ai.test:8003"))],
+    ["a reply of another shape", () => answer({ reply: "RAW-BODY" })],
+    ["a patient id that is not one", () => answer(reply({ reply: "RAW-BODY", patient_id: "a/../b" }))],
+  ])("says the brief may be saved on %s, and gives the message back", async (_, arrange) => {
+    arrange();
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    expect(alertText(screen)).toBe(FAILED);
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(screen.text()).not.toContain("ai.test");
+    expect(messages(screen)).toEqual([]);
+    expect(input(screen).props.value).toBe("תקציר לנועה");
+    expect(screen.find(SEND)!.props.disabled).toBe(false);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    [403, "אין לך הרשאה לפעולה הזו."],
+    [422, "חלק מהפרטים שהוזנו אינם תקינים."],
+  ])("shows the fixed message for HTTP %i", async (status, message) => {
+    answer({ detail: "RAW-BODY" }, status);
+    const screen = open();
+    await send(screen, "שאלה");
+    expect(alertText(screen)).toBe(message);
+  });
+
+  it("can be sent again, and the failed turn is not in the history twice", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "ראשונה");
+    answer({}, 502);
+    await send(screen, "שנייה");
+    expect(messages(screen)).toHaveLength(2);
+    answer(reply({ reply: "REPLY-TWO" }));
+    screen.click(SEND);
+    await done(screen);
+    expect(sent().messages.map((m) => m.content)).toEqual(["ראשונה", "REPLY-ONE", "שנייה"]);
+    expect(alertText(screen)).toBe("");
+    expect(textOf(messages(screen)[3])).toContain("REPLY-TWO");
+  });
+
+  // The browser could not reach the Next server: the conversation stays on the screen.
+  it("shows the same message when the action itself fails", async () => {
+    const actions = await import("./actions");
+    vi.spyOn(actions, "sendMessageAction").mockRejectedValue(new TypeError("Failed to fetch"));
+    const screen = open();
+    await send(screen, "שאלה");
+    expect(alertText(screen)).toBe(FAILED);
+    expect(input(screen).props.value).toBe("שאלה");
+  });
+
+  it("logs nothing", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name));
+    answer({ detail: "RAW-BODY" }, 502);
+    await send(open(), "שאלה");
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+});

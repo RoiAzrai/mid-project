@@ -666,7 +666,7 @@ Every key goes into `config.py` and `.env.example`. **No new key is required to 
 | Service | Keys |
 |---|---|
 | ai | `RECORDS_URL`, `APPOINTMENTS_URL`, `APP_TIME_ZONE`, and the AI parameters above that are new |
-| frontend | `AI_URL`, `AI_TIMEOUT_SECONDS` (120) |
+| frontend | `AI_URL`, `AI_TIMEOUT_SECONDS` (120), `ASSISTANT_MAX_MESSAGES` (12). Lowering the limit in ai-service requires lowering it in the frontend too |
 
 No new secret. The instance role already allows the embedding model in `deploy.env`; the owner enables its access in the Bedrock console.
 

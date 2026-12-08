@@ -2,7 +2,7 @@
 // appointments-service slots.py). A response that does not match is refused by the API client.
 import { z } from "zod";
 
-import { isNoteId } from "../therapist-text";
+import { isNoteId, isPatientId } from "../therapist-text";
 
 /** One appointment's recording consent. `locked`: the upload is confirmed, so it cannot be withdrawn. */
 export const AppointmentConsent = z.object({ patient: z.boolean(), therapist: z.boolean(), locked: z.boolean() });
@@ -66,6 +66,8 @@ export const AudioUrl = z.object({ url: z.string(), expires_in_seconds: z.number
 
 const briefText = z.string().min(1);
 
+const HandbookSource = z.object({ doc_id: z.string(), title: z.string(), section: z.string(), version: z.string() });
+
 /** The pre-session brief (build-plan "M5 and M6 contracts"). A sentence with no source is refused. */
 export const Brief = z.object({
   status: z.enum(["ok", "not_enough_information"]),
@@ -81,9 +83,18 @@ export const Brief = z.object({
   suggestions: z.array(
     z.object({
       text: briefText,
-      sources: z.array(z.object({ doc_id: z.string(), title: z.string(), section: z.string(), version: z.string() })).min(1),
+      sources: z.array(HandbookSource).min(1),
     }),
   ),
+});
+
+/** ai-service's reply to a message (schemas.py AssistantReply). */
+export const AssistantReply = z.object({
+  reply: z.string().min(1),
+  // The id becomes a link on the page, so its format is checked.
+  patient_id: z.string().refine(isPatientId).nullable(),
+  brief: Brief.nullable(),
+  handbook_sources: z.array(HandbookSource),
 });
 
 /** What a patient sees of a slot: times only. */

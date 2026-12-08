@@ -20,6 +20,7 @@ describe("sidebar items", () => {
       ["/therapist/schedule", "סיכום שבוע"],
       ["/therapist/availability", "עריכת זמינות"],
       ["/therapist/patients", "מטופלים וסיכומים"],
+      ["/therapist/assistant", "העוזר האישי"],
     ]);
   });
 

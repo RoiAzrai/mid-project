@@ -15,6 +15,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: "/therapist/schedule", text: "סיכום שבוע" },
     { href: "/therapist/availability", text: "עריכת זמינות" },
     { href: "/therapist/patients", text: "מטופלים וסיכומים" },
+    { href: "/therapist/assistant", text: "העוזר האישי" },
   ],
 };
 

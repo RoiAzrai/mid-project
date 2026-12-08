@@ -1,0 +1,139 @@
+"use client";
+
+import { unstable_rethrow } from "next/navigation";
+import { startTransition, useRef, useState } from "react";
+
+import { Alert } from "../../../components/Alert";
+import { Button } from "../../../components/Button";
+import { EmptyState } from "../../../components/EmptyState";
+import {
+  ASSISTANT_MESSAGES,
+  MESSAGE_MAX_CHARS,
+  recentMessages,
+  type AssistantAnswer,
+  type ChatMessage,
+} from "../../../lib/assistant";
+import { SUGGESTION_LABEL } from "../../../lib/brief";
+import { BriefText } from "../patients/[id]/BriefSection";
+import shared from "../patients/[id]/patient.module.css";
+import { sendMessageAction } from "./actions";
+import styles from "./assistant.module.css";
+
+type Turn = ChatMessage & { answer?: AssistantAnswer };
+
+/** The chat. A failed message goes back into the input, so sending again is the retry. */
+export function AssistantChat({ maxMessages }: { maxMessages: number }) {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Set at once, unlike the state: a second click before the next render does nothing.
+  const running = useRef(false);
+
+  function send() {
+    const content = draft.trim();
+    if (!content || running.current) return;
+    running.current = true;
+    const asked: Turn[] = [...turns, { role: "user", content }];
+    const takeBack = (message: string) => {
+      setTurns(turns);
+      setDraft(content);
+      setError(message);
+    };
+    setTurns(asked);
+    setDraft("");
+    setError(null);
+    setWaiting(true);
+    // Not inside a transition: a long wait would hold back navigation.
+    void sendMessageAction(recentMessages(asked, maxMessages))
+      .then((result) => {
+        if (!result.ok) return takeBack(result.message);
+        setTurns([...asked, { role: "assistant", content: result.answer.reply, answer: result.answer }]);
+      })
+      .catch((failure) => {
+        try {
+          unstable_rethrow(failure);
+        } catch (redirect) {
+          // A redirect to /login (401) has to reach Next's boundary.
+          startTransition(() => {
+            throw redirect;
+          });
+          return;
+        }
+        takeBack(ASSISTANT_MESSAGES.failed);
+      })
+      .finally(() => {
+        running.current = false;
+        setWaiting(false);
+      });
+  }
+
+  return (
+    <section className={shared.card} aria-label="שיחה עם העוזר">
+      <div role="log">
+        {turns.length === 0 && <EmptyState>{ASSISTANT_MESSAGES.intro}</EmptyState>}
+        {turns.length > 0 && (
+          <ol className={shared.list}>
+            {turns.map((turn, at) => (
+              <li key={at} data-role={turn.role} className={`${shared.item} ${styles[turn.role]}`}>
+                <p className={shared.speaker}>{turn.role === "user" ? "אני" : "העוזר"}</p>
+                {/* Plain text only: a reply is never read as HTML. */}
+                <p dir="auto" className={shared.text}>
+                  {turn.content}
+                </p>
+                {turn.answer && <Attached answer={turn.answer} />}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      {waiting && <p role="status">{ASSISTANT_MESSAGES.waiting}</p>}
+      {error && <Alert tone="danger">{error}</Alert>}
+      <div className={styles.compose}>
+        <label htmlFor="assistant-message" className={shared.label}>
+          ההודעה שלך
+        </label>
+        <textarea
+          id="assistant-message"
+          className={shared.area}
+          dir="auto"
+          rows={3}
+          maxLength={MESSAGE_MAX_CHARS}
+          readOnly={waiting}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button onClick={send} disabled={waiting} aria-busy={waiting}>
+          שליחת ההודעה
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** What came with a reply: the saved brief and the handbook sources. */
+function Attached({ answer }: { answer: AssistantAnswer }) {
+  const { brief, patientId, handbookSources } = answer;
+  return (
+    <>
+      {brief && (
+        <div className={styles.brief}>
+          <h2 className={shared.title}>תקציר לפני פגישה</h2>
+          <BriefText brief={brief} noteIds={[]} notesPage={patientId ? `/therapist/patients/${patientId}` : undefined} />
+        </div>
+      )}
+      {handbookSources.length > 0 && (
+        <aside className={shared.suggestions} aria-label={SUGGESTION_LABEL}>
+          <p className={shared.label}>{SUGGESTION_LABEL}</p>
+          <div className={shared.sources}>
+            {handbookSources.map((source, index) => (
+              <span key={index} className={shared.chip}>
+                {source}
+              </span>
+            ))}
+          </div>
+        </aside>
+      )}
+    </>
+  );
+}

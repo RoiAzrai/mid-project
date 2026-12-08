@@ -1,0 +1,47 @@
+// The therapist assistant: what is sent, what the screen shows and its fixed messages. Used in the
+// browser too: no server import. Messages and replies hold clinical text: never logged or stored.
+import type { ApiErrorKind } from "./api/client";
+import type { BriefView } from "./brief";
+import { messageFor } from "./messages.he";
+
+/** ai-service's limit on one message (schemas.py ChatMessage). */
+export const MESSAGE_MAX_CHARS = 2000;
+
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+/** What the screen shows of a reply. */
+export type AssistantAnswer = {
+  reply: string;
+  /** Set together with the brief. */
+  patientId: string | null;
+  brief: BriefView | null;
+  handbookSources: string[];
+};
+
+/** The last `max` messages, as the server takes them: role and content only, each within the limit. */
+export function recentMessages(messages: ChatMessage[], max: number): ChatMessage[] {
+  // By code points, as the server counts: a cut never splits a character in two.
+  return messages
+    .slice(-max)
+    .map(({ role, content }) => ({ role, content: Array.from(content).slice(0, MESSAGE_MAX_CHARS).join("") }));
+}
+
+export const ASSISTANT_MESSAGES = {
+  intro: "אפשר לשאול על הפגישות של היום, לבקש תקציר לפני פגישה או לחפש בנוהלי המרפאה.",
+  unsaved: "השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.",
+  waiting: "העוזר מכין תשובה… זה יכול להימשך עד שתי דקות.",
+  failed: "לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר בדף המטופל/ת.",
+} as const;
+
+/** A fixed Hebrew message for a failed send. */
+export function assistantErrorMessage(kind: ApiErrorKind): string {
+  const { failed } = ASSISTANT_MESSAGES;
+  return messageFor(kind, {
+    "not-found": failed,
+    conflict: failed,
+    failed,
+    timeout: failed,
+    unavailable: failed,
+    "bad-response": failed,
+  });
+}

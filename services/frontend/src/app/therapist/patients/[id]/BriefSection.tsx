@@ -60,7 +60,16 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
   );
 }
 
-function BriefText({ brief, noteIds }: { brief: BriefView; noteIds: string[] }) {
+type BriefTextProps = {
+  brief: BriefView;
+  /** The notes with a row on this page, which a source can link to. */
+  noteIds: string[];
+  /** Set on another screen: every source links to its note on this patient page, in a new tab. */
+  notesPage?: string;
+};
+
+/** A brief with its sources and the labelled suggestions. The assistant shows it too. */
+export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
   return (
     <>
       <p className={styles.note}>
@@ -76,8 +85,14 @@ function BriefText({ brief, noteIds }: { brief: BriefView; noteIds: string[] }) 
               </p>
               <div className={styles.sources}>
                 {sentence.sources.map((source) =>
-                  noteIds.includes(source.noteId) ? (
-                    <a key={source.noteId} href={`#note-${source.noteId}`} className={styles.chip}>
+                  notesPage || noteIds.includes(source.noteId) ? (
+                    <a
+                      key={source.noteId}
+                      href={`${notesPage ?? ""}#note-${source.noteId}`}
+                      target={notesPage && "_blank"}
+                      rel={notesPage && "noopener"}
+                      className={styles.chip}
+                    >
                       רשומה מ-{source.day}
                     </a>
                   ) : (

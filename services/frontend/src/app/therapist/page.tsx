@@ -113,7 +113,9 @@ export default async function TherapistHome() {
 
       <Panel className={styles.assistant} aria-labelledby="assistant-title">
         <h2 id="assistant-title">העוזר האישי</h2>
-        <p>בקרוב</p>
+        <p>
+          <Link href="/therapist/assistant">לשיחה עם העוזר</Link>
+        </p>
       </Panel>
     </>
   );
