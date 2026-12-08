@@ -23,6 +23,7 @@ from brief_writer import (
     BriefWriter,
     Draft,
     DraftSentence,
+    parse_draft,
     retry_messages,
     user_message,
 )
@@ -50,11 +51,28 @@ MAX_SOURCES = 10
 OLD_TRACING_VARS = ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER")
 
 
+@dataclass
+class BriefReport:
+    """What a run did, for its trace. It is filled as the run goes, so a failed run has it too."""
+
+    # (chunk id, score)
+    retrieved_records: list[tuple[str, float]] = field(default_factory=list)
+    retrieved_handbook: list[tuple[str, float]] = field(default_factory=list)
+    attempts: int = 0
+    # How many problems the source check found in each draft. 0 means it passed.
+    check_problems: list[int] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    # The chunks as the model got them: content, traced only when switched on.
+    prompt: str | None = field(default=None, repr=False)
+
+
 @dataclass(frozen=True)
 class _Caller:
     # Runtime context, not state: the token is never part of what the graph passes around.
     token: str = field(repr=False)
     patient_id: str
+    report: BriefReport
 
 
 class _State(TypedDict, total=False):
@@ -66,7 +84,6 @@ class _State(TypedDict, total=False):
     messages: list[dict]
     draft: Draft
     answer: dict
-    writes: int
     record_sentences: list[RecordSentence]
     suggestions: list[Suggestion]
     errors: list[str]
@@ -118,13 +135,14 @@ class BriefGraph:
         self._writer = writer
         self._graph = self._build()
 
-    def run(self, token: str, patient_id: str) -> Brief:
+    def run(self, token: str, patient_id: str, report: BriefReport | None = None) -> Brief:
         """Writes the patient's brief, saves it and returns it. A failure saves nothing."""
         for name in OLD_TRACING_VARS:
             os.environ.pop(name, None)
         # This wins over the environment and over langsmith.configure().
         with tracing_context(enabled=False):
-            return self._graph.invoke({}, context=_Caller(token, patient_id))["brief"]
+            caller = _Caller(token, patient_id, report or BriefReport())
+            return self._graph.invoke({}, context=caller)["brief"]
 
     def _build(self):
         graph = StateGraph(_State, context_schema=_Caller)
@@ -146,13 +164,13 @@ class BriefGraph:
         )
         graph.add_edge("search_handbook", "write")
         graph.add_edge("write", "check")
-        graph.add_conditional_edges(
-            "check",
-            lambda state: "write" if state["errors"] and state["writes"] < MAX_WRITES else "save",
-            ["write", "save"],
-        )
+        graph.add_conditional_edges("check", self._after_check, ["write", "save"])
         graph.add_edge("save", END)
         return graph.compile()
+
+    def _after_check(self, state: _State, runtime: Runtime[_Caller]) -> str:
+        retry = state["errors"] and runtime.context.report.attempts < MAX_WRITES
+        return "write" if retry else "save"
 
     def _sync(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         caller = runtime.context
@@ -164,6 +182,7 @@ class BriefGraph:
     def _search_records(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         queries = [*RECORD_QUERIES, *state["focus_topics"]]
         hits = self._records_index.search(runtime.context.patient_id, queries)
+        runtime.context.report.retrieved_records = [(h.chunk.chunk_id, h.score) for h in hits]
         sources, chunks = {}, []
         for number, hit in enumerate(hits, 1):
             source_id = f"r{number}"
@@ -172,8 +191,10 @@ class BriefGraph:
             chunks.append({"id": source_id, "note_date": day, "text": hit.chunk.text})
         return {"records": sources, "record_chunks": chunks}
 
-    def _search_handbook(self, state: _State) -> _State:
+    def _search_handbook(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         hits = self._handbook_index.search([*HANDBOOK_QUERIES, *state["focus_topics"]])
+        report = runtime.context.report
+        report.retrieved_handbook = [(h.chunk.chunk_id, h.score) for h in hits]
         sources, chunks = {}, []
         for number, hit in enumerate(hits, 1):
             source_id, chunk = f"h{number}", hit.chunk
@@ -186,16 +207,24 @@ class BriefGraph:
             chunks.append(
                 {"id": source_id, "title": chunk.title, "section": chunk.section, "text": chunk.text}
             )
-        return {"handbook": sources, "messages": [user_message(state["record_chunks"], chunks)]}
+        message = user_message(state["record_chunks"], chunks)
+        report.prompt = message["content"][0]["text"]
+        return {"handbook": sources, "messages": [message]}
 
-    def _write(self, state: _State) -> _State:
+    def _write(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         messages = state["messages"]
         if state.get("errors"):
             messages = [*messages, *retry_messages(state["answer"], state["errors"])]
-        draft, answer = self._writer.write(messages)
-        return {"draft": draft, "answer": answer, "writes": state.get("writes", 0) + 1}
+        report = runtime.context.report
+        report.attempts += 1
+        response = self._writer.converse(messages)
+        usage = response.get("usage") or {}
+        report.input_tokens += usage.get("inputTokens", 0)
+        report.output_tokens += usage.get("outputTokens", 0)
+        draft, answer = parse_draft(response)
+        return {"draft": draft, "answer": answer}
 
-    def _check(self, state: _State) -> _State:
+    def _check(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         draft = state["draft"]
         sentences, errors = _source_check(
             "record_sentences",
@@ -207,6 +236,7 @@ class BriefGraph:
         suggestions, suggestion_errors = _source_check(
             "suggestions", draft.suggestions, state["handbook"], Suggestion, MAX_SUGGESTIONS
         )
+        runtime.context.report.check_problems.append(len(errors + suggestion_errors))
         return {
             "record_sentences": sentences,
             "suggestions": suggestions,

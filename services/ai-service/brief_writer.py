@@ -119,26 +119,29 @@ class BriefWriter:
                 ),
             )
 
-    def write(self, messages: list[dict]) -> tuple[Draft, dict]:
-        """The draft, and the model's message for a retry. Output of another shape raises."""
+    def converse(self, messages: list[dict]) -> dict:
         if self.client is None:
             raise NotConfigured()
-        response = self.client.converse(
+        return self.client.converse(
             modelId=self.model_id,
             system=[{"text": SYSTEM_PROMPT}],
             messages=messages,
             inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
         )
-        # A cut off answer can still be valid JSON, so the stop reason is checked first.
-        if response.get("stopReason") != "tool_use":
+
+
+def parse_draft(response: dict) -> tuple[Draft, dict]:
+    """The draft, and the model's message for a retry. Output of another shape raises."""
+    # A cut off answer can still be valid JSON, so the stop reason is checked first.
+    if response.get("stopReason") != "tool_use":
+        raise InvalidOutput()
+    try:
+        answer = response["output"]["message"]
+        [call] = [block["toolUse"] for block in answer["content"] if "toolUse" in block]
+        if call["name"] != TOOL_NAME:
             raise InvalidOutput()
-        try:
-            answer = response["output"]["message"]
-            [call] = [block["toolUse"] for block in answer["content"] if "toolUse" in block]
-            if call["name"] != TOOL_NAME:
-                raise InvalidOutput()
-            return Draft.model_validate(call["input"]), answer
-        except (KeyError, TypeError, ValueError, ValidationError):
-            # The error can quote the model's text, so it goes no further than this.
-            raise InvalidOutput() from None
+        return Draft.model_validate(call["input"]), answer
+    except (KeyError, TypeError, ValueError, ValidationError):
+        # The error can quote the model's text, so it goes no further than this.
+        raise InvalidOutput() from None

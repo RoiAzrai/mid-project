@@ -1,6 +1,6 @@
-"""Langfuse: one trace per summary. A tracing failure never fails the summary.
+"""Langfuse: one trace per summary and per brief. A tracing failure never fails the request.
 
-Transcript and summary text are sent only with LANGFUSE_LOG_CONTENT on.
+Transcript, summary, note and brief text are sent only with LANGFUSE_LOG_CONTENT on.
 """
 
 import logging
@@ -9,8 +9,9 @@ from langfuse import Langfuse
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter
 
+from brief_graph import BriefReport
 from config import Settings
-from schemas import Summary, Turn
+from schemas import Brief, Summary, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,50 @@ class SummaryTrace:
             if error_type is not None:
                 metadata["error_type"] = error_type
                 fields["level"] = "ERROR"
+            self._observation.update(metadata=metadata, **fields)
+            self._observation.end()
+        except Exception as exc:
+            _warn(exc)
+
+
+def _hits(hits: list[tuple[str, float]]) -> list[dict]:
+    return [{"id": chunk_id, "score": round(score, 4)} for chunk_id, score in hits]
+
+
+class BriefTrace:
+    def __init__(self, observation, log_content: bool):
+        self._observation = observation
+        self._log_content = log_content
+
+    def finish(
+        self, report: BriefReport, brief: Brief | None = None, error_type: str | None = None
+    ) -> None:
+        if self._observation is None:
+            return
+        try:
+            fields: dict = {}
+            metadata: dict = {
+                "retrieved_records": _hits(report.retrieved_records),
+                "retrieved_handbook": _hits(report.retrieved_handbook),
+                "attempts": report.attempts,
+                "check_problems": report.check_problems,
+            }
+            if report.input_tokens or report.output_tokens:
+                fields["usage_details"] = {
+                    "input": report.input_tokens,
+                    "output": report.output_tokens,
+                }
+            if brief is not None:
+                metadata["status"] = brief.status
+                metadata["record_sentences"] = len(brief.record_sentences)
+                metadata["suggestions"] = len(brief.suggestions)
+                if self._log_content:
+                    fields["output"] = brief.model_dump()
+            if error_type is not None:
+                metadata["error_type"] = error_type
+                fields["level"] = "ERROR"
+            if self._log_content and report.prompt:
+                fields["input"] = report.prompt
             self._observation.update(metadata=metadata, **fields)
             self._observation.end()
         except Exception as exc:
@@ -101,6 +146,20 @@ class Tracing:
             except Exception as exc:
                 _warn(exc)
         return SummaryTrace(observation, self._log_content)
+
+    def start_brief(self, model_id: str | None, prompt_version: str) -> BriefTrace:
+        observation = None
+        if self._client is not None:
+            try:
+                observation = self._client.start_observation(
+                    name="pre-session-brief",
+                    as_type="generation",
+                    model=model_id,
+                    metadata={"prompt_version": prompt_version},
+                )
+            except Exception as exc:
+                _warn(exc)
+        return BriefTrace(observation, self._log_content)
 
     def flush(self) -> None:
         self._call("flush")
