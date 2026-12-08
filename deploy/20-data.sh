@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Step 2 (costs money: the secret is billed monthly; tables and bucket cost pennies when idle).
-# DynamoDB tables, S3 bucket (encryption, public access block, TLS-only policy, CORS) and the
-# DEV_JWT_SECRET secret. The secret is created once and never overwritten. Needs 10-network.sh first.
+# DynamoDB tables and the notes index, S3 bucket (encryption, public access block, TLS-only policy,
+# CORS) and the DEV_JWT_SECRET secret. The secret is created once and never overwritten. A table that
+# already exists only gets the index added if it is missing. Needs 10-network.sh first.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
+
+# How long to wait for a new index on an existing table (DynamoDB builds it in the background).
+INDEX_WAIT_SECONDS=${INDEX_WAIT_SECONDS:-600}
+[[ $INDEX_WAIT_SECONDS =~ ^[0-9]+$ ]] || die "INDEX_WAIT_SECONDS must be a whole number"
 
 check_identity
 
@@ -35,9 +40,43 @@ ensure_table "$PATIENTS_TABLE" \
   --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=patient_id,KeyType=RANGE
 
 # R1: the notes sort key is the attribute "sk" (records-service/db.py).
+# M7: the sparse index of the notes the recording poller still has work on, keys only.
+notes_index="{\"IndexName\":\"$NOTES_INDEX\",\"KeySchema\":[{\"AttributeName\":\"processing\",\"KeyType\":\"HASH\"}],\"Projection\":{\"ProjectionType\":\"KEYS_ONLY\"}}"
 ensure_table "$NOTES_TABLE" \
   --attribute-definitions AttributeName=patient_id,AttributeType=S AttributeName=sk,AttributeType=S \
-  --key-schema AttributeName=patient_id,KeyType=HASH AttributeName=sk,KeyType=RANGE
+  AttributeName=processing,AttributeType=S \
+  --key-schema AttributeName=patient_id,KeyType=HASH AttributeName=sk,KeyType=RANGE \
+  --global-secondary-indexes "[$notes_index]"
+
+notes_index_status() {
+  lookup aws dynamodb describe-table --table-name "$NOTES_TABLE" \
+    --query "Table.GlobalSecondaryIndexes[?IndexName=='$NOTES_INDEX'].IndexStatus | [0]" --output text
+}
+
+# A notes table from before M7 gets the index added. In a dry run on an empty account there is no
+# table to look at: the create above already has the index.
+if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$NOTES_TABLE"; then
+  status=$(notes_index_status)
+  if [[ -z $status ]]; then
+    info "adding index $NOTES_INDEX to $NOTES_TABLE"
+    run aws dynamodb update-table --table-name "$NOTES_TABLE" \
+      --attribute-definitions AttributeName=processing,AttributeType=S \
+      --global-secondary-index-updates "[{\"Create\":$notes_index}]" \
+      --query TableDescription.TableStatus --output text
+  else
+    info "index $NOTES_INDEX exists ($status)"
+  fi
+  # records-service cannot query the index before it is ACTIVE. The AWS CLI has no waiter for this.
+  if ! is_dry; then
+    deadline=$((SECONDS + INDEX_WAIT_SECONDS))
+    until [[ $(notes_index_status) == ACTIVE ]]; do
+      (( SECONDS < deadline )) ||
+        die "index $NOTES_INDEX is not ACTIVE after $INDEX_WAIT_SECONDS seconds: run this script again later"
+      sleep 5
+    done
+    info "index $NOTES_INDEX is ACTIVE"
+  fi
+fi
 
 # A1: keys and the patient index, all attributes copied.
 ensure_table "$APPOINTMENTS_TABLE" \

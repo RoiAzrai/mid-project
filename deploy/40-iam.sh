@@ -31,6 +31,11 @@ for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
 done
 bedrock_resources=$(printf '"%s"\n' "${bedrock_arns[@]}" | sort -u | paste -sd, -)
 
+# The role allows the model in deploy.env; the app calls the one in app.env.ec2.
+app_model=$(sed -n 's/^BEDROCK_CHAT_MODEL_ID=//p' "$DEPLOY_DIR/app.env.ec2")
+[[ $app_model == "$BEDROCK_CHAT_MODEL_ID" ]] ||
+  warn "BEDROCK_CHAT_MODEL_ID in $DEPLOY_ENV differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2: summaries would be refused"
+
 check_identity
 
 # The committed JSON uses the placeholders ACCT, BUCKET and BEDROCK_RESOURCES; the real values exist only
@@ -49,7 +54,7 @@ if exists NoSuchEntity aws iam get-role --role-name "$ROLE_NAME"; then
 else
   info "creating role $ROLE_NAME"
   run aws iam create-role --role-name "$ROLE_NAME" \
-    --description "TheraBrief EC2 instance: app data, the dev secret, SSM" \
+    --description "TheraBrief EC2 instance: app data, the app secrets, SSM" \
     --assume-role-policy-document "file://$DEPLOY_DIR/iam/instance-trust.json" \
     --tags "Key=Project,Value=$PROJECT" "Key=Name,Value=$ROLE_NAME" --query Role.RoleName --output text
 fi

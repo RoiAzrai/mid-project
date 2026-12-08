@@ -17,6 +17,12 @@
       ]
     },
     {
+      "Sid": "NotesProcessingIndex",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes/index/processing-index"
+    },
+    {
       "Sid": "AppointmentsPatientIndex",
       "Effect": "Allow",
       "Action": "dynamodb:Query",
@@ -35,6 +41,12 @@
       "Resource": "arn:aws:s3:::BUCKET/transcripts/*"
     },
     {
+      "Sid": "DeleteRecordingsAndTranscripts",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"]
+    },
+    {
       "Sid": "FileBucketList",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
@@ -45,6 +57,12 @@
       "Effect": "Allow",
       "Action": "secretsmanager:GetSecretValue",
       "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"
+    },
+    {
+      "Sid": "AppSecrets",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/app-secrets-??????"
     },
     {
       "Sid": "BedrockModels",

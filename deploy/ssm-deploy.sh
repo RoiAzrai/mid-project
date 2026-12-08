@@ -38,7 +38,7 @@ trap 'rm -rf "$work"' EXIT
 payload=$(tar -czf - -C "$DEPLOY_DIR" instance-deploy.sh | base64 -w0)
 
 # Runs under /bin/sh on the instance. No quotes or backslashes, so it can sit inside JSON as is.
-remote="d=\$(mktemp -d) && echo $payload | base64 -d | tar -xz -C \$d && env DEPLOY_SHA=$sha DEPLOY_REGION=$AWS_REGION SECRET_ID=$SECRET_NAME BUCKET_PREFIX=$BUCKET_PREFIX WAIT_SECONDS=$DEPLOY_WAIT_SECONDS CHECK_TIMEOUT_SECONDS=$DEPLOY_CHECK_TIMEOUT_SECONDS REPO_URL=$REPO_URL DEPLOY_BRANCH=$DEPLOY_BRANCH MIN_FREE_DISK_GB=$MIN_FREE_DISK_GB BUILD_CACHE_KEEP_GB=$BUILD_CACHE_KEEP_GB bash \$d/instance-deploy.sh; rc=\$?; rm -rf \$d; exit \$rc"
+remote="d=\$(mktemp -d) && echo $payload | base64 -d | tar -xz -C \$d && env DEPLOY_SHA=$sha DEPLOY_REGION=$AWS_REGION SECRET_ID=$SECRET_NAME APP_SECRET_ID=$APP_SECRET_NAME BUCKET_PREFIX=$BUCKET_PREFIX WAIT_SECONDS=$DEPLOY_WAIT_SECONDS CHECK_TIMEOUT_SECONDS=$DEPLOY_CHECK_TIMEOUT_SECONDS REPO_URL=$REPO_URL DEPLOY_BRANCH=$DEPLOY_BRANCH MIN_FREE_DISK_GB=$MIN_FREE_DISK_GB BUILD_CACHE_KEEP_GB=$BUILD_CACHE_KEEP_GB bash \$d/instance-deploy.sh; rc=\$?; rm -rf \$d; exit \$rc"
 [[ $remote != *[\"\\]* ]] || die "the remote command must not contain quotes or backslashes"
 printf '{"commands":["%s"],"executionTimeout":["%s"]}\n' "$remote" "$SSM_DEPLOY_TIMEOUT_SECONDS" >"$work/params.json"
 

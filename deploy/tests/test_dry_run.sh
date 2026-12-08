@@ -40,6 +40,11 @@ if [[ " $* " == *" --dry-run "* ]]; then
   echo "An error occurred (DryRunOperation) when calling the operation: Request would have succeeded, but DryRun flag is set." >&2
   exit 254
 fi
+# create-secret and put-secret-value: keep what was sent, so the tests can read it.
+if [[ "$1 ${2:-}" == "secretsmanager create-secret" || "$1 ${2:-}" == "secretsmanager put-secret-value" ]]; then
+  prev=""
+  for arg in "$@"; do [[ $prev == --secret-string ]] && cp "${arg#file://}" "$FAKE_DIR/secret.out"; prev=$arg; done
+fi
 missing() { echo "An error occurred ($1) when calling the operation: not found" >&2; exit 254; }
 query="" prev="" params=""
 for arg in "$@"; do
@@ -67,7 +72,13 @@ case "$1 ${2:-}" in
     else echo eipalloc-0fake; fi ;;
   "ec2 describe-instances") if [[ $state == existing ]]; then echo i-0fake; fi ;;
   "ec2 describe-volumes") if have; then echo vol-0fake; fi ;;
-  "dynamodb describe-table") have || missing ResourceNotFoundException ;;
+  "dynamodb describe-table")
+    have || missing ResourceNotFoundException
+    # The notes index: FAKE_INDEX_STATUS (None = no index), ACTIVE once update-table has run.
+    if [[ $query == *IndexStatus* ]]; then
+      if [[ -f $FAKE_DIR/index-created ]]; then echo ACTIVE; else echo "${FAKE_INDEX_STATUS:-ACTIVE}"; fi
+    fi ;;
+  "dynamodb update-table") : >"$FAKE_DIR/index-created" ;;
   "s3api head-bucket")
     have || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
   "s3api list-object-versions")
@@ -90,7 +101,12 @@ case "$1 ${2:-}" in
     if [[ " $* " == *" therabrief-github-deploy "* ]]; then echo therabrief-github-deploy; else echo therabrief-ec2-app; fi ;;
   "iam list-attached-role-policies")
     if [[ " $* " == *" therabrief-github-deploy "* ]]; then echo None; else echo arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore; fi ;;
-  "secretsmanager get-secret-value") echo "$FAKE_SECRET" ;;
+  "secretsmanager get-secret-value")
+    if [[ " $* " != *" therabrief/dev/app-secrets "* ]]; then echo "$FAKE_SECRET"
+    elif [[ $FAKE_APP_SECRET == missing ]]; then
+      # Real AccessDenied messages hold the account ID: the script must not pass them on.
+      echo "An error occurred (AccessDeniedException): arn:aws:sts::$FAKE_ACCOUNT:assumed-role/x" >&2; exit 254
+    else printf '%s\n' "$FAKE_APP_SECRET"; fi ;;
   "ssm send-command") cp "$params" "$FAKE_DIR/params.json"; echo cmd-0fake ;;
   "ssm get-command-invocation")
     case $query in Status) echo Success ;; StandardOutputContent) echo "deployed" ;; *) echo "" ;; esac ;;
@@ -185,6 +201,13 @@ unset GITHUB_ACTIONS GITHUB_OUTPUT GITHUB_REF CD_ENABLED DEPLOY_ROLE_ARN DEPLOY_
 # Values the tests look for in the output: they must never show up there.
 FAKE_SECRET="fake-dev-jwt-secret-$(printf 'q%.0s' {1..24})"
 export FAKE_SECRET FAKE_TOKEN="fake-deploy-check-token-zz"
+# The app secret (25-app-secret.sh). Dummy keys in the Langfuse shape.
+FAKE_PK="pk-lf-fake-public-0000" FAKE_SK="sk-lf-fake-secret-1111"
+FAKE_SERVICE_SECRET="fake-service-secret-$(printf 'z%.0s' {1..24})"
+# app_json SERVICE_SECRET PUBLIC_KEY SECRET_KEY
+app_json() { printf '{"SUMMARY_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' "$@"; }
+FAKE_APP_SECRET=$(app_json "$FAKE_SERVICE_SECRET" "$FAKE_PK" "$FAKE_SK")
+export FAKE_APP_SECRET
 
 # deploy SCRIPT STATE DRY_RUN [ARGS...]: runs a script; output in $TMP/out, aws calls in $TMP/log.
 # DRY_RUN "unset" runs the script with no DRY_RUN in its environment, to test the default.
@@ -194,7 +217,7 @@ deploy() {
   local -a dry_env=("DRY_RUN=$dry")
   [[ $dry == unset ]] && dry_env=()
   : >"$TMP/log"
-  rm -f "$TMP/listed"
+  rm -f "$TMP/listed" "$TMP/index-created" "$TMP/secret.out"
   env -u DRY_RUN FAKE_LOG="$TMP/log" FAKE_STATE="$state" FAKE_ACCOUNT="${FAKE_ACCOUNT:-$ACCT}" "${dry_env[@]}" \
     bash "$DEPLOY/$script" "$@" >"$TMP/out" 2>&1
 }
@@ -221,7 +244,24 @@ check "app.env.ec2 table names match lib.sh" bash -c '
     [ -n "$lib" ] && [ "$lib" = "$env" ] || exit 1
   done
   [ "$(sed -n "s/^readonly APPOINTMENTS_INDEX=//p" "$1/lib.sh" | tr -d "\"")" = "$(sed -n "s/^APPOINTMENTS_PATIENT_INDEX=//p" "$1/app.env.ec2")" ]' _ "$DEPLOY"
-check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET)=' '$DEPLOY/app.env.ec2'"
+check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET|SUMMARY_SERVICE_SECRET|LANGFUSE_PUBLIC_KEY|LANGFUSE_SECRET_KEY)=' '$DEPLOY/app.env.ec2'"
+
+# M7: the recording flow's settings, on the instance and in the Compose example.
+for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0" \
+  "TRANSCRIBE_JOB_PREFIX=therabrief-" "LANGFUSE_HOST=https://cloud.langfuse.com" "LANGFUSE_LOG_CONTENT=true"; do
+  check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
+  check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
+done
+for key in DOWNLOAD_URL_TTL_SECONDS POLL_INTERVAL_SECONDS TRANSCRIBE_LANGUAGE_CODE TRANSCRIBE_MAX_SPEAKERS \
+  TRANSCRIBE_TIMEOUT_MINUTES SUMMARY_TIMEOUT_SECONDS SUMMARY_MAX_TRIES SUMMARY_LEASE_SECONDS BEDROCK_TIMEOUT_SECONDS \
+  SUMMARY_MAX_TOKENS SUMMARY_TEMPERATURE SUMMARY_MAX_TRANSCRIPT_CHARS; do
+  check "app.env.ec2 and .env.example set $key" bash -c "
+    grep -Eq '^$key=.+' '$DEPLOY/app.env.ec2' && grep -Eq '^$key=.+' '$REPO/.env.example'"
+done
+for key in SUMMARY_SERVICE_SECRET LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
+  check ".env.example names $key and leaves it empty" grep -qx "$key=" "$REPO/.env.example"
+done
+check "lib.sh names the notes index that app.env.ec2 uses" grep -qx 'readonly NOTES_INDEX="processing-index"' "$DEPLOY/lib.sh"
 
 # json_check FILE EXPR: a Python expression over the policy `d`, its statements `st` and all `actions`.
 json_check() {
@@ -287,8 +327,23 @@ check "instance policy: the three Transcribe job actions, on therabrief-* jobs o
   '[(sorted(listify(s["Action"])), s["Resource"]) for s in st if any(a.startswith("transcribe:") for a in listify(s["Action"]))]
    == [(["transcribe:DeleteTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:StartTranscriptionJob"],
         "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*")]'
+check "instance policy: delete only recordings and transcripts" json_check "$POLICY" \
+  '[(listify(s["Action"]), listify(s["Resource"])) for s in st if any(a.startswith("s3:Delete") for a in listify(s["Action"]))]
+   == [(["s3:DeleteObject"], ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"])]'
+check "instance policy: Query on the notes processing-index" json_check "$POLICY" \
+  '[listify(s["Action"]) for s in st if "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes/index/processing-index" in listify(s["Resource"])]
+   == [["dynamodb:Query"]]'
+check "instance policy: reads exactly the two app secrets" json_check "$POLICY" \
+  'sorted(r for s in st if "secretsmanager:GetSecretValue" in listify(s["Action"]) for r in listify(s["Resource"])) == [
+     "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/app-secrets-??????",
+     "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"]
+   and {a for a in actions if a.startswith("secretsmanager:")} == {"secretsmanager:GetSecretValue"}'
+check "instance policy: no Scan, DeleteItem or wildcard action" json_check "$POLICY" \
+  'not any(a in ("dynamodb:Scan", "dynamodb:DeleteItem") or a.endswith("*") for a in actions)'
+check "the deployer policy never reads a secret" json_check "$DEPLOY/iam/deployer-policy.json" \
+  '"secretsmanager:GetSecretValue" not in actions and not any(a in ("secretsmanager:*", "*") for a in actions)'
 check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
-  '[sorted(s["Action"]) for s in st if s["Resource"] == "arn:aws:s3:::BUCKET/transcripts/*"] == [["s3:GetObject", "s3:PutObject"]]'
+  '[sorted(listify(s["Action"])) for s in st if s["Resource"] == "arn:aws:s3:::BUCKET/transcripts/*"] == [["s3:GetObject", "s3:PutObject"]]'
 # shellcheck disable=SC2016
 check "the dev logins are on the users volume, owned by node, mode 700" bash -c '
   grep -qx "      - users:/data/users" "$1/docker-compose.yml" && grep -A1 -x "volumes:" "$1/docker-compose.yml" | grep -qx "  users:" &&
@@ -357,7 +412,7 @@ check "every script that calls aws checks the identity" bash -c '
     case $(basename "$f") in lib.sh | instance-deploy.sh | user-data.sh | cd-check.sh) continue ;; esac
     grep -Eq "^ *check_identity$" "$f" || { echo "no check_identity: $f"; exit 1; }
   done' _ "$DEPLOY"
-for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "40-iam.sh" "45-github-oidc.sh" \
+for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "25-app-secret.sh" "40-iam.sh" "45-github-oidc.sh" \
   "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
   "99-teardown.sh --yes $ACCT"; do
   read -r script args <<<"$spec"
@@ -369,7 +424,7 @@ done
 
 # --- 2b. Dry run by default: with DRY_RUN unset, every script prints its changes and makes none -----
 NO_DRY_SHA=$(printf 'b%.0s' {1..40})
-for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
+for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "25-app-secret.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
   "50-ec2.sh empty" "set-my-ip.sh existing 203.0.113.50" "ssm-deploy.sh existing $NO_DRY_SHA" \
   "99-teardown.sh existing --yes $ACCT"; do
   read -r script state args <<<"$spec"
@@ -405,6 +460,77 @@ for want in "AttributeName=sk,AttributeType=S" "patient-index" "PAY_PER_REQUEST"
   check "20-data prints $want" out_has "$want"
 done
 check "20-data never shows a secret value on a command line" bash -c "! grep -E 'secret-string [^f]' '$TMP/out'"
+check "20-data creates the notes table with the sparse processing-index" \
+  grep -q 'create-table --table-name therabrief-notes .*processing-index.*KEYS_ONLY' "$TMP/out"
+
+# The notes index on a table that already exists.
+updates() { grep -c '^dynamodb update-table' "$TMP/log"; }
+deploy 20-data.sh existing 1
+check "20-data leaves an existing processing-index alone" bash -c "! grep -q 'update-table' '$TMP/out'"
+FAKE_INDEX_STATUS=None deploy 20-data.sh existing 1
+check "20-data dry run prints the update-table that adds the index" \
+  grep -q 'update-table --table-name therabrief-notes .*AttributeName=processing,AttributeType=S.*processing-index' "$TMP/out"
+check "20-data dry run does not add the index" log_has_no_changes
+rc=0
+FAKE_INDEX_STATUS=None deploy 20-data.sh existing 0 || rc=$?
+check "20-data adds a missing index once and finishes" bash -c "[ $rc -eq 0 ] && [ $(updates) -eq 1 ] && grep -q 'data done' '$TMP/out'"
+FAKE_INDEX_STATUS=CREATING INDEX_WAIT_SECONDS=0 deploy 20-data.sh existing 0
+check "20-data does not add an index that is still being built, and says when it gives up" \
+  bash -c "[ $(updates) -eq 0 ] && grep -q 'ERROR: index processing-index is not ACTIVE' '$TMP/out'"
+
+# The app secret: typed keys, generated service secret, nothing printed or on a command line.
+mkdir -p "$TMP/secret-tmp"
+# app_secret STATE INPUT_LINES...: a real run (against the fake) with these lines typed at the prompts.
+app_secret() {
+  local state=$1
+  shift
+  rc=0
+  TMPDIR="$TMP/secret-tmp" deploy 25-app-secret.sh "$state" 0 < <(printf '%s\n' "$@") || rc=$?
+}
+sent_secret_ok() {
+  python3 - "$TMP/secret.out" "$FAKE_PK" "$FAKE_SK" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+ok = (sorted(d) == ["LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "SUMMARY_SERVICE_SECRET"]
+      and d["LANGFUSE_PUBLIC_KEY"] == sys.argv[2] and d["LANGFUSE_SECRET_KEY"] == sys.argv[3]
+      and re.fullmatch(r"[A-Za-z0-9_-]{64}", d["SUMMARY_SERVICE_SECRET"]))
+sys.exit(0 if ok else 1)
+PY
+}
+nothing_leaked() {
+  local generated
+  generated=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["SUMMARY_SERVICE_SECRET"])' "$TMP/secret.out") &&
+    [ -n "$generated" ] && ! grep -Fq -e "$FAKE_PK" -e "$FAKE_SK" -e "$generated" "$TMP/out" "$TMP/log" &&
+    [ -z "$(ls -A "$TMP/secret-tmp")" ]
+}
+deploy 25-app-secret.sh empty 1 </dev/null
+check "25-app-secret dry run: prints the create, asks for no key" \
+  bash -c "grep -q 'create-secret --name therabrief/dev/app-secrets' '$TMP/out' && ! grep -q 'Langfuse public key' '$TMP/out'"
+check "25-app-secret dry run changes nothing" log_has_no_changes
+app_secret empty "$FAKE_PK" "$FAKE_SK"
+check "25-app-secret creates the secret" \
+  bash -c "[ $rc -eq 0 ] && grep -q '^secretsmanager create-secret --name therabrief/dev/app-secrets ' '$TMP/log'"
+check "25-app-secret sends both typed keys and a 64-character service secret" sent_secret_ok
+check "25-app-secret prints nothing secret, passes none as an argument and leaves no file" nothing_leaked
+app_secret existing "$FAKE_PK" "$FAKE_SK"
+check "25-app-secret updates a secret that exists" bash -c "
+  [ $rc -eq 0 ] && grep -q '^secretsmanager put-secret-value --secret-id therabrief/dev/app-secrets ' '$TMP/log' &&
+  ! grep -q 'create-secret' '$TMP/log'"
+check "25-app-secret update sends the same three keys" sent_secret_ok
+check "25-app-secret update leaks nothing" nothing_leaked
+# bad_input NAME PUBLIC SECRET: refused before anything is written, without echoing what was typed.
+bad_input() {
+  app_secret empty "$2" "$3"
+  check "25-app-secret refuses $1" bash -c "
+    [ $rc -ne 0 ] && grep -q 'ERROR: .*Langfuse' '$TMP/out' && ! grep -Eq 'create-secret|put-secret-value' '$TMP/log' &&
+    ! grep -q 'typed-value' '$TMP/out'"
+}
+bad_input "an empty public key" "" "$FAKE_SK"
+bad_input "an empty secret key" "$FAKE_PK" ""
+bad_input "swapped keys" "sk-lf-typed-value" "pk-lf-typed-value"
+bad_input "a key with a quote" 'pk-lf-typed-value"' "$FAKE_SK"
+# shellcheck disable=SC2016 # the dollar sign is the test
+bad_input "a key with a dollar sign" "$FAKE_PK" 'sk-lf-typed-value$HOME'
 
 deploy 40-iam.sh empty 1
 check "40-iam dry run: no change made" log_has_no_changes
@@ -460,6 +586,12 @@ check "40-iam renders a us. profile with the model in the source and destination
   "arn:aws:bedrock:us-east-2::foundation-model/test.chat-model-v1:0" \
   "arn:aws:bedrock:us-west-2::foundation-model/test.chat-model-v1:0" "$FM/test.embed-model-v1:0"
 check "40-iam leaves no placeholder in the policy" bash -c "! grep -Eq 'ACCT|BUCKET|BEDROCK_' '$TMP/policy.out'"
+
+deploy 40-iam.sh empty 1
+check "40-iam warns when the chat model differs from the one the app calls" out_has "differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2"
+iam_env "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0"
+DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 1
+check "40-iam does not warn when they match" bash -c "grep -q 'IAM done' '$TMP/out' && ! grep -q 'differs from' '$TMP/out'"
 
 deploy 45-github-oidc.sh empty 1
 check "45-github-oidc dry run: no change made" log_has_no_changes
@@ -554,6 +686,7 @@ check "payload holds only instance-deploy.sh" bash -c "[ \"\$(ls -A '$TMP/payloa
 check "payload instance-deploy.sh is the repo's" cmp -s "$DEPLOY/instance-deploy.sh" "$TMP/payload/instance-deploy.sh"
 check "the SSM command carries the repository, branch, disk and cache settings" bash -c "
   grep -q 'REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 ' '$TMP/command'"
+check "the SSM command names both secrets" grep -q 'SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets ' "$TMP/command"
 check "the SSM command has the configured timeout" grep -q '"executionTimeout":\["1200"\]' "$TMP/params.json"
 check "the SSM command carries the SHA and no account id" \
   bash -c "grep -q 'DEPLOY_SHA=$SHA' '$TMP/command' && ! grep -q '$ACCT' '$TMP/command'"
@@ -604,6 +737,7 @@ check "teardown dry run prints 2 delete-transcription-job" [ "$(grep -c 'delete-
 check "teardown never deletes a transcription job that is not therabrief-*" bash -c "! grep -q 'other-therabrief-job' '$TMP/out'"
 check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
 check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
+check "teardown deletes the app secret too" out_has "delete-secret --secret-id therabrief/dev/app-secrets"
 check "teardown dry run prints 3 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 3 ]
 
 deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
@@ -650,13 +784,15 @@ inst_deploy() {
   rc=0
   PATH="$TMP/instbin:$PATH" FAKE_REPO="$REPO" FAKE_LOG="$TMP/log" FAKE_STATE=existing FAKE_ACCOUNT=$ACCT \
     FAKE_BAD_TAG=${2:-none} FAKE_GIT_COMMITS="$SHA_A $SHA_B $SHA_C $SHA_OFF" FAKE_GIT_OFF_BRANCH="$SHA_OFF" \
-    DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret BUCKET_PREFIX=therabrief-files \
+    DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets BUCKET_PREFIX=therabrief-files \
     WAIT_SECONDS=1 CHECK_TIMEOUT_SECONDS=1 APP_DIR="$INST/opt" ETC_DIR="$INST/etc" \
     REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 \
     bash "$INST/src/instance-deploy.sh" >"$TMP/out" 2>&1 || rc=$?
   cat "$TMP/out" >>"$TMP/all-out"
 }
-no_secret_or_token() { ! grep -Fq -e "$FAKE_SECRET" -e "$FAKE_TOKEN" "$TMP/out"; }
+no_secret_or_token() {
+  ! grep -Fq -e "$FAKE_SECRET" -e "$FAKE_TOKEN" -e "$FAKE_SERVICE_SECRET" -e "$FAKE_PK" -e "$FAKE_SK" "$TMP/out"
+}
 mode_600() { [ "$(stat -c %a "$1")" = 600 ]; }
 # The release on the instance: every file outside the checkout. "Nothing changed" means this is the same.
 release_state() { (cd "$INST" && find opt etc -path opt/src -prune -o -type f -print | sort | xargs -r sha256sum); }
@@ -694,6 +830,9 @@ check "app.env and its rollback copy are mode 600" bash -c "$(declare -f mode_60
 check "app.env gets the secret and the bucket" \
   bash -c "grep -qx 'DEV_JWT_SECRET=$FAKE_SECRET' '$INST/etc/app.env' && grep -qx 'FILES_BUCKET=therabrief-files-$ACCT-us-east-1' '$INST/etc/app.env'"
 check "instance-deploy never prints the secret or the deploy-check token" no_secret_or_token
+check "app.env gets the three app secret keys" bash -c "
+  grep -qx 'SUMMARY_SERVICE_SECRET=$FAKE_SERVICE_SECRET' '$INST/etc/app.env' &&
+  grep -qx 'LANGFUSE_PUBLIC_KEY=$FAKE_PK' '$INST/etc/app.env' && grep -qx 'LANGFUSE_SECRET_KEY=$FAKE_SK' '$INST/etc/app.env'"
 check "instance-deploy never prints the account id" bash -c "! grep -q '$ACCT' '$TMP/out'"
 
 # Docker COPY keeps the checkout's file modes and the containers run as non-root users. The old file
@@ -727,6 +866,25 @@ FAKE_FREE_GB=4 inst_deploy "$SHA_B"
 check "disk low, so it stops before building" \
   bash -c "$(declare -f refused_untouched release_state); before='$before' rc=$rc INST='$INST' TMP='$TMP'
     refused_untouched 'only 4 GB free, at least 5 GB needed' && ! grep -q '^git ' '$TMP/log'"
+# A missing or incomplete app secret: refused before the release, naming what is wrong.
+# app_refused NAME SECRET_VALUE MESSAGE
+app_refused() {
+  FAKE_APP_SECRET=$2 inst_deploy "$SHA_B"
+  local ok=0
+  [ "$rc" -eq 1 ] && grep -q "$3" "$TMP/out" && grep -q 'nothing changed' "$TMP/out" &&
+    [ "$(release_state)" = "$before" ] && ! grep -q '^docker ' "$TMP/log" && no_secret_or_token &&
+    ! grep -Fq -e "$ACCT" -e 'typed-value' "$TMP/out" && ok=1
+  check "app secret $1: refused, nothing changed" [ "$ok" -eq 1 ]
+}
+app_refused "that cannot be read" missing "cannot read the secret therabrief/dev/app-secrets"
+app_refused "that is not JSON" "typed-value" "is not a JSON object"
+app_refused "that is not an object" '["typed-value"]' "is not a JSON object"
+app_refused "without the service secret" '{"LANGFUSE_PUBLIC_KEY":"a","LANGFUSE_SECRET_KEY":"b"}' "SUMMARY_SERVICE_SECRET is missing"
+app_refused "without the public key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"LANGFUSE_SECRET_KEY\":\"b\"}" "LANGFUSE_PUBLIC_KEY is missing"
+app_refused "without the secret key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"LANGFUSE_PUBLIC_KEY\":\"a\"}" "LANGFUSE_SECRET_KEY is missing"
+app_refused "with an empty key" "$(app_json "$FAKE_SERVICE_SECRET" "" b)" "LANGFUSE_PUBLIC_KEY is missing"
+app_refused "with a value that would break the env file" "$(app_json "$FAKE_SERVICE_SECRET" 'typed-value\nAPP_ENV=x' b)" "LANGFUSE_PUBLIC_KEY is missing or has characters"
+app_refused "with a short service secret" "$(app_json typed-value a b)" "SUMMARY_SERVICE_SECRET is shorter than 32"
 check "after every refusal, last-good-sha is still the running release" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
 
 FAKE_BUILD_FAIL=1 inst_deploy "$SHA_B"
@@ -771,7 +929,7 @@ check "old images removed and cache pruned: build cache trimmed to the configure
   grep -q '^docker builder prune -f --keep-storage 3GB' "$TMP/log"
 
 check "app.env and secrets are never printed" bash -c "
-  ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"
+  ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$FAKE_SERVICE_SECRET' -e '$FAKE_PK' -e '$FAKE_SK' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"
 check "instance-deploy never pulls an image" bash -c "! grep -Eq '^[^#]*docker (compose )?pull' '$DEPLOY/instance-deploy.sh'"
 
 # --- 8. cd-check.sh: the CD gate, the main-branch check and the run summary -------------------------
