@@ -1,0 +1,230 @@
+"""The pre-session brief as a small graph. Nothing here logs.
+
+sync → search_records → search_handbook → write → check (→ write once more) → save
+
+records-service decides who may read and save: every call to it carries the therapist's own
+token, and the first call comes before anything in the index is read.
+
+LangSmith tracing is forced off: its runs would carry the notes and the model's text.
+"""
+
+import os
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import TypedDict
+from zoneinfo import ZoneInfo
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langsmith import tracing_context  # installed with langgraph
+
+from brief_writer import (
+    PROMPT_VERSION,
+    BriefWriter,
+    Draft,
+    DraftSentence,
+    retry_messages,
+    user_message,
+)
+from config import Settings
+from rag_index import HandbookIndex, PatientRecordsIndex
+from records_client import RecordsClient
+from schemas import Brief, HandbookSource, RecordSentence, RecordSource, Suggestion
+
+# A brief has no question to search with, so these stand in for one.
+RECORD_QUERIES = (
+    "מה עלה בפגישות האחרונות",
+    "מצב רוח, תסמינים וקשיים",
+    "שינה, תפקוד ושגרה יומית",
+    "משימות בית והתקדמות בהן",
+    "מטרות הטיפול ונושאים להמשך",
+)
+HANDBOOK_QUERIES = ("הכנה לפגישה", "תיעוד הפגישה")
+
+MAX_WRITES = 2
+MAX_RECORD_SENTENCES = 12
+MAX_SUGGESTIONS = 3
+MAX_TEXT = 500
+MAX_SOURCES = 10
+# Variables of LangChain's removed tracer: with one set, a run raises unless tracing is on.
+OLD_TRACING_VARS = ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER")
+
+
+@dataclass(frozen=True)
+class _Caller:
+    # Runtime context, not state: the token is never part of what the graph passes around.
+    token: str = field(repr=False)
+    patient_id: str
+
+
+class _State(TypedDict, total=False):
+    focus_topics: list[str]
+    # By the id the model sees: r1, r2, … and h1, h2, …
+    records: dict[str, RecordSource]
+    handbook: dict[str, HandbookSource]
+    record_chunks: list[dict]
+    messages: list[dict]
+    draft: Draft
+    answer: dict
+    writes: int
+    record_sentences: list[RecordSentence]
+    suggestions: list[Suggestion]
+    errors: list[str]
+    brief: Brief
+
+
+def _source_check(
+    name: str, drafted: list[DraftSentence], retrieved: dict, shape: type, limit: int
+) -> tuple[list, list[str]]:
+    """The sentences that pass, at most `limit`, and what is wrong with the others."""
+    kept, errors = [], []
+    for number, item in enumerate(drafted, 1):
+        ids = list(dict.fromkeys(item.source_ids))
+        unknown = [source_id for source_id in ids if source_id not in retrieved]
+        if not item.text.strip() or len(item.text) > MAX_TEXT:
+            problem = f"הטקסט ריק או ארוך מ-{MAX_TEXT} תווים"
+        elif not ids:
+            problem = "אין source_ids"
+        elif unknown:
+            problem = f"source_ids שאינם מהקטעים המתאימים: {', '.join(unknown)}"
+        elif len(ids) > MAX_SOURCES:
+            problem = f"יותר מ-{MAX_SOURCES} source_ids"
+        else:
+            sources = []
+            for source_id in ids:
+                if retrieved[source_id] not in sources:  # two chunks of one note
+                    sources.append(retrieved[source_id])
+            kept.append(shape(text=item.text, sources=sources))
+            continue
+        errors.append(f"{name}, משפט {number}: {problem}")
+    if len(kept) > limit:
+        errors.append(f"{name}: יותר מ-{limit} משפטים")
+    return kept[:limit], errors
+
+
+class BriefGraph:
+    def __init__(
+        self,
+        settings: Settings,
+        records: RecordsClient,
+        records_index: PatientRecordsIndex,
+        handbook_index: HandbookIndex,
+        writer: BriefWriter,
+    ):
+        self._time_zone = ZoneInfo(settings.app_time_zone)
+        self._records = records
+        self._records_index = records_index
+        self._handbook_index = handbook_index
+        self._writer = writer
+        self._graph = self._build()
+
+    def run(self, token: str, patient_id: str) -> Brief:
+        """Writes the patient's brief, saves it and returns it. A failure saves nothing."""
+        for name in OLD_TRACING_VARS:
+            os.environ.pop(name, None)
+        # This wins over the environment and over langsmith.configure().
+        with tracing_context(enabled=False):
+            return self._graph.invoke({}, context=_Caller(token, patient_id))["brief"]
+
+    def _build(self):
+        graph = StateGraph(_State, context_schema=_Caller)
+        for node in (
+            self._sync,
+            self._search_records,
+            self._search_handbook,
+            self._write,
+            self._check,
+            self._save,
+        ):
+            graph.add_node(node.__name__.lstrip("_"), node)
+        graph.add_edge(START, "sync")
+        graph.add_edge("sync", "search_records")
+        graph.add_conditional_edges(
+            "search_records",
+            lambda state: "search_handbook" if state["records"] else "save",
+            ["search_handbook", "save"],
+        )
+        graph.add_edge("search_handbook", "write")
+        graph.add_edge("write", "check")
+        graph.add_conditional_edges(
+            "check",
+            lambda state: "write" if state["errors"] and state["writes"] < MAX_WRITES else "save",
+            ["write", "save"],
+        )
+        graph.add_edge("save", END)
+        return graph.compile()
+
+    def _sync(self, state: _State, runtime: Runtime[_Caller]) -> _State:
+        caller = runtime.context
+        patient = self._records.get_patient(caller.token, caller.patient_id)
+        notes = self._records.list_notes(caller.token, caller.patient_id)
+        self._records_index.sync(caller.patient_id, notes)
+        return {"focus_topics": [topic for topic in patient.focus_topics if topic.strip()]}
+
+    def _search_records(self, state: _State, runtime: Runtime[_Caller]) -> _State:
+        queries = [*RECORD_QUERIES, *state["focus_topics"]]
+        hits = self._records_index.search(runtime.context.patient_id, queries)
+        sources, chunks = {}, []
+        for number, hit in enumerate(hits, 1):
+            source_id = f"r{number}"
+            day = self._day(hit.chunk.created_at)
+            sources[source_id] = RecordSource(note_id=hit.chunk.note_id, note_date=day)
+            chunks.append({"id": source_id, "note_date": day, "text": hit.chunk.text})
+        return {"records": sources, "record_chunks": chunks}
+
+    def _search_handbook(self, state: _State) -> _State:
+        hits = self._handbook_index.search([*HANDBOOK_QUERIES, *state["focus_topics"]])
+        sources, chunks = {}, []
+        for number, hit in enumerate(hits, 1):
+            source_id, chunk = f"h{number}", hit.chunk
+            sources[source_id] = HandbookSource(
+                doc_id=chunk.doc_id,
+                title=chunk.title,
+                section=chunk.section,
+                version=chunk.version,
+            )
+            chunks.append(
+                {"id": source_id, "title": chunk.title, "section": chunk.section, "text": chunk.text}
+            )
+        return {"handbook": sources, "messages": [user_message(state["record_chunks"], chunks)]}
+
+    def _write(self, state: _State) -> _State:
+        messages = state["messages"]
+        if state.get("errors"):
+            messages = [*messages, *retry_messages(state["answer"], state["errors"])]
+        draft, answer = self._writer.write(messages)
+        return {"draft": draft, "answer": answer, "writes": state.get("writes", 0) + 1}
+
+    def _check(self, state: _State) -> _State:
+        draft = state["draft"]
+        sentences, errors = _source_check(
+            "record_sentences",
+            draft.record_sentences,
+            state["records"],
+            RecordSentence,
+            MAX_RECORD_SENTENCES,
+        )
+        suggestions, suggestion_errors = _source_check(
+            "suggestions", draft.suggestions, state["handbook"], Suggestion, MAX_SUGGESTIONS
+        )
+        return {
+            "record_sentences": sentences,
+            "suggestions": suggestions,
+            "errors": errors + suggestion_errors,
+        }
+
+    def _save(self, state: _State, runtime: Runtime[_Caller]) -> _State:
+        sentences = state.get("record_sentences", [])
+        brief = Brief(
+            status="ok" if sentences else "not_enough_information",
+            generated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            prompt_version=PROMPT_VERSION,
+            record_sentences=sentences,
+            suggestions=state.get("suggestions", []) if sentences else [],
+        )
+        caller = runtime.context
+        self._records.save_brief(caller.token, caller.patient_id, brief.model_dump())
+        return {"brief": brief}
+
+    def _day(self, created_at: str) -> str:
+        return datetime.fromisoformat(created_at).astimezone(self._time_zone).date().isoformat()

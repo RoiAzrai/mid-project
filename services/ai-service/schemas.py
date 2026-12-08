@@ -1,6 +1,6 @@
 """The JSON between records-service and ai-service. Both sides reject unknown fields."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -32,3 +32,36 @@ class SummaryRequest(_Strict):
 class Summary(_Strict):
     summary: str = Field(min_length=1, max_length=20_000)
     homework: list[HomeworkTask] = Field(max_length=20)
+
+
+# The pre-session brief, as records-service stores it.
+
+
+class RecordSource(_Strict):
+    note_id: str
+    note_date: str
+
+
+class HandbookSource(_Strict):
+    doc_id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    section: str = Field(min_length=1, max_length=200)
+    version: str = Field(min_length=1, max_length=20)
+
+
+class RecordSentence(_Strict):
+    text: str = Field(min_length=1, max_length=500)
+    sources: list[RecordSource] = Field(min_length=1, max_length=10)
+
+
+class Suggestion(_Strict):
+    text: str = Field(min_length=1, max_length=500)
+    sources: list[HandbookSource] = Field(min_length=1, max_length=10)
+
+
+class Brief(_Strict):
+    status: Literal["ok", "not_enough_information"]
+    generated_at: str
+    prompt_version: Literal["brief-v1"]
+    record_sentences: list[RecordSentence] = Field(max_length=12)
+    suggestions: list[Suggestion] = Field(max_length=3)
