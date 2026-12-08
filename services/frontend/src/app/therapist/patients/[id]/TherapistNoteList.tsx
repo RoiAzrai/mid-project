@@ -60,7 +60,7 @@ function NoteRow({ patientId, note, onSuccess }: { patientId: string; note: Note
   }
 
   return (
-    <li className={styles.item}>
+    <li id={`note-${note.noteId}`} className={styles.item}>
       <div className={styles.row}>
         <h3 className={styles.title}>
           {note.day}, <bdi dir="ltr">{note.time}</bdi>

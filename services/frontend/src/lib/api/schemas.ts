@@ -2,6 +2,8 @@
 // appointments-service slots.py). A response that does not match is refused by the API client.
 import { z } from "zod";
 
+import { isNoteId } from "../therapist-text";
+
 /** One appointment's recording consent. `locked`: the upload is confirmed, so it cannot be withdrawn. */
 export const AppointmentConsent = z.object({ patient: z.boolean(), therapist: z.boolean(), locked: z.boolean() });
 /** Keyed by slot id. An appointment that is not here has no consent from either side. */
@@ -62,6 +64,28 @@ export const Transcript = z.object({
 /** A short-lived S3 link to one recording. */
 export const AudioUrl = z.object({ url: z.string(), expires_in_seconds: z.number() });
 
+const briefText = z.string().min(1);
+
+/** The pre-session brief (build-plan "M5 and M6 contracts"). A sentence with no source is refused. */
+export const Brief = z.object({
+  status: z.enum(["ok", "not_enough_information"]),
+  generated_at: z.iso.datetime(),
+  prompt_version: z.string(),
+  record_sentences: z.array(
+    z.object({
+      text: briefText,
+      // The id becomes a link on the page, so its format is checked.
+      sources: z.array(z.object({ note_id: z.string().refine(isNoteId), note_date: z.iso.date() })).min(1),
+    }),
+  ),
+  suggestions: z.array(
+    z.object({
+      text: briefText,
+      sources: z.array(z.object({ doc_id: z.string(), title: z.string(), section: z.string(), version: z.string() })).min(1),
+    }),
+  ),
+});
+
 /** What a patient sees of a slot: times only. */
 export const PatientSlot = z.object({ slot_id: z.string(), start_time: z.string(), end_time: z.string() });
 
@@ -80,6 +104,7 @@ export type Note = z.infer<typeof Note>;
 export type PatientNote = z.infer<typeof PatientNote>;
 export type NoteUpload = z.infer<typeof NoteUpload>;
 export type Transcript = z.infer<typeof Transcript>;
+export type Brief = z.infer<typeof Brief>;
 export type PatientSlot = z.infer<typeof PatientSlot>;
 export type Appointment = z.infer<typeof Appointment>;
 export type Slot = z.infer<typeof Slot>;

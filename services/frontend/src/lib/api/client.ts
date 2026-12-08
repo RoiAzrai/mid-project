@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 import { getConfig } from "../config";
 
-export type Service = "records" | "appointments";
+export type Service = "records" | "appointments" | "ai";
 
 export const API_ERROR_KINDS = [
   "unauthorized",
@@ -52,8 +52,10 @@ export async function callService<S extends z.ZodType>(
   { token, schema, method = "GET", body }: Call<S>,
 ): Promise<z.infer<S>> {
   const config = getConfig();
-  const base = service === "records" ? config.RECORDS_URL : config.APPOINTMENTS_URL;
+  const base = { records: config.RECORDS_URL, appointments: config.APPOINTMENTS_URL, ai: config.AI_URL }[service];
+  const seconds = service === "ai" ? config.AI_TIMEOUT_SECONDS : config.SERVICE_TIMEOUT_SECONDS;
   const what = `${service} ${method}`;
+  if (!base) throw new ApiError("unavailable", `${what}: not configured`);
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -64,7 +66,7 @@ export async function callService<S extends z.ZodType>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
-      signal: AbortSignal.timeout(config.SERVICE_TIMEOUT_SECONDS * 1000),
+      signal: AbortSignal.timeout(seconds * 1000),
     });
   } catch (error) {
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";

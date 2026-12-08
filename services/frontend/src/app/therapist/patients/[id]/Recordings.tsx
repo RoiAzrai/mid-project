@@ -164,7 +164,7 @@ function SessionRow({ patientId, session, onSuccess }: RowProps) {
   }
 
   return (
-    <li className={styles.item}>
+    <li id={recording ? `note-${recording.noteId}` : undefined} className={styles.item}>
       <div className={styles.row}>
         <h3 className={styles.title}>
           {session.day}, <bdi dir="ltr">{session.time}</bdi>

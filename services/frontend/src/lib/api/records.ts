@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 import { callService } from "./client";
-import { AppointmentConsent, AudioUrl, Consents, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
+import { AppointmentConsent, AudioUrl, Brief, Consents, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
 
 const patient = (patientId: string) => `/patients/${encodeURIComponent(patientId)}`;
 const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes/${encodeURIComponent(noteId)}`;
@@ -34,6 +34,10 @@ export const setConsent = (token: string, patientId: string, appointmentId: stri
     body: { consent },
     schema: AppointmentConsent,
   });
+
+/** The saved brief; 404 when none was created. */
+export const getBrief = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/brief`, { token, schema: Brief });
 
 /** The therapist's view: every note of the patient. */
 export const listNotes = (token: string, patientId: string) =>

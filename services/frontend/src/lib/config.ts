@@ -15,6 +15,10 @@ const schema = z
     RECORDS_URL: z.url({ protocol: /^https?$/ }),
     APPOINTMENTS_URL: z.url({ protocol: /^https?$/ }),
     SERVICE_TIMEOUT_SECONDS: z.coerce.number().positive().default(10),
+    // The brief (M5). Not required to start: without it, creating a brief fails with a fixed message.
+    AI_URL: z.url({ protocol: /^https?$/ }).optional(),
+    // A brief is written by a model, so this call may take far longer than the others.
+    AI_TIMEOUT_SECONDS: z.coerce.number().positive().default(120),
     COOKIE_SECURE: z.enum(["true", "false"]).transform((value) => value === "true"),
     APP_TIME_ZONE: z.string().min(1).default("Asia/Jerusalem"),
     // How often the patient page reloads while a recording is processing.

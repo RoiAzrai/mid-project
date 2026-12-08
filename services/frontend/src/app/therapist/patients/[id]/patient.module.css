@@ -73,6 +73,35 @@
   border-block-end: 1px solid var(--rule);
 }
 
+/* Reached from a source of the brief. */
+.item:target {
+  background: var(--paper);
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-block-start: var(--s1);
+}
+
+.chip {
+  padding-inline: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  font-size: var(--text-sm);
+}
+
+/* Handbook procedure, kept apart from what the records say. */
+.suggestions {
+  margin-block-start: var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px dashed var(--stone);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
 .item:last-child {
   border-block-end: 0;
 }

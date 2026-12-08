@@ -9,6 +9,7 @@ export const TEST_ENV = {
   DEV_JWT_SECRET: TEST_SECRET,
   RECORDS_URL: "http://records.test:8002",
   APPOINTMENTS_URL: "http://appointments.test:8001",
+  AI_URL: "http://ai.test:8003",
   COOKIE_SECURE: "false",
   // Tests that read users point this at their own temporary file.
   DEV_USERS_FILE: "/nonexistent/therabrief-test-users.json",

@@ -99,3 +99,31 @@ describe("callService", () => {
     timeout.mockRestore();
   });
 });
+
+describe("calls to ai-service", () => {
+  const call = () => callService("ai", "/patients/p/brief", { token: "tok", method: "POST", schema: Item });
+
+  it("uses AI_URL and its own, longer timeout", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ id: "a" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    vi.stubEnv("SERVICE_TIMEOUT_SECONDS", "7");
+    vi.stubEnv("AI_TIMEOUT_SECONDS", "90");
+
+    await call();
+    await callService("records", "/patients", { token: "tok", schema: Item });
+
+    expect(fetchMock.mock.calls[0][0]).toBe("http://ai.test:8003/patients/p/brief");
+    expect(timeout.mock.calls).toEqual([[90_000], [7_000]]);
+    timeout.mockRestore();
+  });
+
+  it("is unavailable, with no call, while AI_URL is not set", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("AI_URL", undefined);
+
+    expect((await failure(call())).kind).toBe("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
