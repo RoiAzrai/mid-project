@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from access import THERAPIST_ONLY, require_patient
 from auth import Principal, require_role
+from recordings import withdraw_recordings
 
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
 Topics = Annotated[list[ShortText], Field(max_length=50)]
@@ -82,6 +83,11 @@ def register(app: FastAPI) -> None:
         patient: dict = Depends(require_patient),
         principal: Principal = Depends(require_role("therapist", "patient")),
     ) -> Consent:
-        return request.app.state.db.set_consent(
+        db = request.app.state.db
+        # The flag first: from here on no upload or step that needs consent can pass.
+        consent = db.set_consent(
             patient["therapist_id"], patient["patient_id"], principal.role, body.consent
         )
+        if not body.consent:
+            withdraw_recordings(db, patient["patient_id"])
+        return consent

@@ -77,6 +77,7 @@ describe("the patient's consent screen", () => {
     serve(true, true);
     const screen = mount(await Page());
     screen.click(WITHDRAW);
+    expect(screen.text()).toContain("ההקלטות והתמלולים יימחקו, וסיכומים שלא אושרו יבוטלו.");
     screen.click("לא, להשאיר");
     await settle();
     expect(puts()).toEqual([]);

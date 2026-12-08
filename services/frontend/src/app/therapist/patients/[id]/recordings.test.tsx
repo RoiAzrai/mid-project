@@ -247,6 +247,16 @@ describe("a failed or withdrawn recording", () => {
     expect(screen.text()).toContain("SUMMARY-TEXT");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // The service marks the files deleted only once the old upload form has expired.
+  it("offers no playback or transcript of an approved recording once consent is withdrawn", async () => {
+    const screen = open([ready({ status: "approved" })], false);
+    await click(screen, OPEN);
+    expect(audioOf(screen)).toBeUndefined();
+    expect(screen.find("הצגת התמליל")).toBeUndefined();
+    expect(screen.text()).toContain("SUMMARY-TEXT");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("the result view", () => {

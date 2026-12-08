@@ -1,4 +1,4 @@
-"""Session recordings: upload finished, transcript and playback. All for the owner only."""
+"""Session recordings: upload finished, transcript, playback and consent withdrawal."""
 
 import json
 from typing import Literal
@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from access import THERAPIST_ONLY, require_patient
-from db import PROCESSING, utc_now
+from db import PROCESSING, Database, utc_now
 from notes import Note, find_note
 from transcript import speaker_turns
 
@@ -26,6 +26,16 @@ class Transcript(BaseModel):
 class AudioUrl(BaseModel):
     url: str
     expires_in_seconds: int
+
+
+def withdraw_recordings(db: Database, patient_id: str) -> None:
+    """Runs after a consent is written as withdrawn, so no recording can move forward any more."""
+    for note in db.list_notes(patient_id):
+        if note["type"] != "audio" or note.get("files_deleted_at"):
+            continue
+        # False: the poller moved the note after it was read. Read it and write again.
+        while not db.mark_for_cleanup(note):
+            note = db.get_note(patient_id, note["sk"])
 
 
 def register(app: FastAPI) -> None:
@@ -63,7 +73,8 @@ def register(app: FastAPI) -> None:
         note_id: str, request: Request, patient: dict = Depends(require_patient)
     ) -> Transcript:
         note = find_note(request, patient["patient_id"], note_id)
-        key = note.get("transcript_key")  # only a transcribed recording has one
+        # Only a transcribed recording has a key. Files due for deletion are not handed out.
+        key = None if note.get("cleanup_pending") else note.get("transcript_key")
         raw = request.app.state.storage.read(key) if key else None
         if raw is None:
             raise HTTPException(409, "There is no transcript")
@@ -76,6 +87,8 @@ def register(app: FastAPI) -> None:
         note = find_note(request, patient["patient_id"], note_id)
         storage = request.app.state.storage
         key = note.get("s3_key") if note["type"] == "audio" else None
+        if note.get("cleanup_pending"):
+            key = None
         if not key or not storage.exists(key):
             raise HTTPException(409, "There is no recording")
         return AudioUrl(

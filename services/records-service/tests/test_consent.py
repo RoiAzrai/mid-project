@@ -206,5 +206,5 @@ def test_withdrawal_blocks_new_audio_uploads(client, aws, side):
     assert withdrawn.json()[side]["granted"] is False
     # Another appointment, so only the missing consent can refuse it.
     assert audio(client, patient_id, OTHER_APPOINTMENT).status_code == 409
-    # Only the flag is set: deleting files and drafts comes with the withdrawal effects.
+    # No second note. What happens to the first is in test_withdrawal.py.
     assert len(stored_notes(aws)) == 1

@@ -12,7 +12,7 @@ import boto3
 import httpx
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
-from conftest import approve, audio_note, create_patient, put_file, therapist
+from conftest import approve, audio_note, create_patient, grant_both, put_file, therapist
 from pydantic import SecretStr
 from test_recordings import (
     SIDES,
@@ -71,6 +71,13 @@ class FakeTranscribe:
             raise aws_error("ConflictException", 409)
         self.jobs[name] = {"TranscriptionJobStatus": "IN_PROGRESS", "request": request}
         return {"TranscriptionJob": dict(self.jobs[name])}
+
+    def delete_transcription_job(self, TranscriptionJobName):
+        job = self.jobs.get(TranscriptionJobName)
+        # As AWS: a job that is not there, or still running, cannot be deleted.
+        if job is None or job["TranscriptionJobStatus"] in ("QUEUED", "IN_PROGRESS"):
+            raise aws_error("BadRequestException", 400, "DeleteTranscriptionJob")
+        del self.jobs[TranscriptionJobName]
 
     def complete(self, *items: dict, body: bytes | None = None) -> None:
         """The only job finishes and writes its output, as Transcribe does."""
@@ -531,7 +538,7 @@ def test_without_the_service_secret_the_summary_waits(aws, summarizing, ai, make
 
 def assert_withdrawn(aws, note: dict) -> None:
     item = stored(aws, note["note_id"])
-    assert item["status"] == "withdrawn" and item["text"] is None
+    assert item["status"] == "withdrawn" and item.get("text") is None
     # Still in the index: its files are for the cleanup to delete.
     assert (item["cleanup_pending"], item["processing"]) == (True, "1")
 
@@ -571,10 +578,40 @@ def test_summary_arriving_after_withdrawal_is_discarded(
 
     ai.answers = [withdraw_during_the_call]
     make_poller().run_once()
-    assert stored(aws, note["note_id"])["text"] is None
-    assert stored(aws, note["note_id"])["status"] == "summarizing"
+    assert_withdrawn(aws, note)
+    assert stored(aws, note["note_id"]).get("homework") is None
+
+
+def test_summary_is_discarded_even_if_consent_is_granted_again_meanwhile(
+    client, aws, summarizing, ai, make_poller
+):
+    patient_id, note = summarizing
+
+    def withdraw_and_grant_during_the_call():
+        withdraw(client, patient_id, "patient")
+        grant_both(client, patient_id)
+        return (200, GOOD)
+
+    ai.answers = [withdraw_and_grant_during_the_call]
     make_poller().run_once()
     assert_withdrawn(aws, note)
+
+
+def test_poller_withdraws_a_recording_the_request_did_not_reach(
+    aws, summarizing, ai, make_poller
+):
+    patient_id, note = summarizing
+    # The flag only, as left by a service that stopped in the middle of a withdrawal.
+    aws.patients.update_item(
+        Key={"therapist_id": "dev-t1", "patient_id": patient_id},
+        UpdateExpression="SET consent.patient.granted = :no",
+        ExpressionAttributeValues={":no": False},
+    )
+    set_attributes(aws, note, text="synthetic summary", homework="synthetic task")
+    make_poller().run_once()
+    assert_withdrawn(aws, note)
+    assert not {"text", "homework"} & set(stored(aws, note["note_id"]))
+    assert ai.requests == []
 
 
 def test_no_retry_after_withdrawal(client, aws, summarizing, ai, make_poller):
@@ -606,7 +643,7 @@ def test_transcript_arriving_after_withdrawal_is_not_used(
     monkeypatch.setattr(client.app.state.storage, "read", withdraw_then_read)
     make_poller().run_once()
     item = stored(aws, note["note_id"])
-    assert item["status"] == "transcribing" and "transcript_key" not in item
+    assert item["status"] == "withdrawn" and "transcript_key" not in item
 
 
 # --- the loop and hygiene ---------------------------------------------------------------

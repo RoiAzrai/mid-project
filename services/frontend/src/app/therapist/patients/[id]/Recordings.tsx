@@ -85,6 +85,9 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
   const title = `${session.day}, ${session.time}`;
   const detailsId = `recording-${session.key}`;
   const badge = recording && statusBadge(recording.status);
+  // Without both consents the files are being deleted, also before the service says they are gone.
+  const hasAudio = consented && recording?.hasAudio;
+  const hasTranscript = consented && recording?.hasTranscript;
   const hasDetails = recording !== null && recording.status !== "uploaded" && recording.status !== "withdrawn";
 
   /** The file goes from the browser straight to S3; the services only issue the form and are told. */
@@ -142,7 +145,7 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
 
   function toggle(view: RecordingView) {
     setOpenId(open ? null : view.noteId);
-    if (!open && view.hasAudio) loadAudio(view.noteId);
+    if (!open && consented && view.hasAudio) loadAudio(view.noteId);
   }
 
   /** One write, then a reload: the row shows what the service holds, also after a failure. */
@@ -211,10 +214,10 @@ function SessionRow({ patientId, session, consented, onSuccess }: RowProps) {
         <div id={detailsId} className={styles.body} hidden={!open}>
           {open && (
             <>
-              {recording.hasAudio && (
+              {hasAudio && (
                 <Player audio={audio} onBroken={() => setAudio({ ...audio, broken: true })} reload={() => loadAudio(recording.noteId)} />
               )}
-              {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
+              {hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
               <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} consented={consented} pending={pending} act={act} />
             </>
           )}

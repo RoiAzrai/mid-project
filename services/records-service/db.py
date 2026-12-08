@@ -100,6 +100,19 @@ class Database:
             return False
         return True
 
+    def mark_for_cleanup(self, note: dict) -> bool:
+        """Hands a recording to the poller to have its files deleted, after a withdrawal.
+
+        Anything but an approved summary also becomes withdrawn and loses its draft.
+        False if the note is no longer in the status it was read in.
+        """
+        changes = {"cleanup_pending": True, "processing": PROCESSING}
+        remove: tuple = ()
+        if note["status"] != "approved":
+            changes["status"] = "withdrawn"
+            remove = ("text", "homework", "lease_token", "lease_until")
+        return self.update_recording(note, changes, remove=remove)
+
     def claim_summary(self, note: dict, token: str, lease: timedelta) -> dict | None:
         """Takes the note for one summarizer, unless another holds an unexpired lease.
 

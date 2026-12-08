@@ -40,6 +40,10 @@ class Storage:
         except self.client.exceptions.NoSuchKey:
             return None
 
+    def delete(self, key: str) -> None:
+        """Succeeds also when there is no such object."""
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
     def exists(self, key: str) -> bool:
         try:
             self.client.head_object(Bucket=self.bucket, Key=key)

@@ -1,4 +1,4 @@
-"""The background work on recordings: Transcribe jobs, summaries and the status changes.
+"""The background work on recordings: Transcribe jobs, summaries, status changes and deletion.
 
 All state is in DynamoDB and the job runs on in AWS, so after a restart the next pass continues.
 Log lines hold note ids and error types only: an error message can quote patient text.
@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from config import Settings
-from db import Database
+from db import Database, utc_now
 from storage import Storage
 from summaries import SummaryClient, SummaryError
 from transcript import speaker_turns
@@ -63,11 +63,13 @@ class Poller:
         note = self._db.get_note(key["patient_id"], key["sk"])
         if note is None or "processing" not in note:
             return
+        if note.get("cleanup_pending"):
+            return self._cleanup(note)
         if note["status"] not in ("transcribing", "summarizing"):
             return
         if not self._consented(note):
-            # The files stay marked, in the index, for the cleanup to delete.
-            self._db.update_recording(note, {"status": "withdrawn", "cleanup_pending": True})
+            # A withdrawal that did not reach this note: the next pass deletes its files.
+            self._db.mark_for_cleanup(note)
         elif note["status"] == "transcribing":
             self._transcription(note)
         else:
@@ -85,11 +87,49 @@ class Poller:
             remove=("processing", "lease_token", "lease_until"),
         )
 
+    def _job_name(self, note: dict, attempt: int) -> str:
+        return f"{self._settings.transcribe_job_prefix}{note['note_id']}-{attempt}"
+
+    @staticmethod
+    def _output_key(note: dict, attempt: int) -> str:
+        return f"transcripts/{note['patient_id']}/{note['note_id']}/{attempt}.json"
+
+    # --- cleanup after a withdrawal -----------------------------------------------------
+
+    def _cleanup(self, note: dict) -> None:
+        """Deletes the recording, its transcripts and its jobs. Repeated until none can come back."""
+        # Read before deleting: a file posted after this is deleted by a later pass.
+        lifetime = timedelta(seconds=self._settings.upload_url_ttl_seconds)
+        form_expired = datetime.now(UTC) >= datetime.fromisoformat(note["created_at"]) + lifetime
+        attempts = range(1, int(note.get("attempt") or 0) + 1)
+        # Jobs before files: a job that has ended has already written its output.
+        ended = [self._delete_job(self._job_name(note, attempt)) for attempt in attempts]
+        if note.get("s3_key"):
+            self._storage.delete(note["s3_key"])
+        for attempt in attempts:
+            self._storage.delete(self._output_key(note, attempt))
+        if form_expired and all(ended):
+            self._db.update_recording(
+                note,
+                {"files_deleted_at": utc_now()},
+                remove=("s3_key", "transcript_key", "processing", "cleanup_pending"),
+            )
+
+    def _delete_job(self, name: str) -> bool:
+        """False if the job is still running: it cannot be stopped or deleted."""
+        job = self._find_job(name)
+        if job is None:
+            return True
+        if job["TranscriptionJobStatus"] not in ("COMPLETED", "FAILED"):
+            return False
+        self._transcribe.delete_transcription_job(TranscriptionJobName=name)
+        return True
+
     # --- transcribing -------------------------------------------------------------------
 
     def _transcription(self, note: dict) -> None:
-        name = f"{self._settings.transcribe_job_prefix}{note['note_id']}-{note['attempt']}"
-        output_key = f"transcripts/{note['patient_id']}/{note['note_id']}/{note['attempt']}.json"
+        name = self._job_name(note, note["attempt"])
+        output_key = self._output_key(note, note["attempt"])
         limit = timedelta(minutes=self._settings.transcribe_timeout_minutes)
         overdue = datetime.now(UTC) - datetime.fromisoformat(note["stage_started_at"]) > limit
         try:

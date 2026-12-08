@@ -52,7 +52,10 @@ export function ConsentControl({ mine, other, otherName, action }: Props) {
         </Button>
       ) : asking ? (
         <div role="group" aria-label="אישור ביטול ההסכמה" className={styles.confirm}>
-          <p>לבטל את ההסכמה להקלטה? הקלטות בעיבוד ייעצרו, ולא ניתן יהיה להעלות חדשות.</p>
+          <p>
+            לבטל את ההסכמה להקלטה? ההקלטות והתמלולים יימחקו, וסיכומים שלא אושרו יבוטלו. סיכומים שאושרו יישארו. לא ניתן
+            לשחזר, ולא ניתן יהיה להעלות הקלטות חדשות.
+          </p>
           <Button onClick={() => save(false)} disabled={pending} aria-busy={pending}>
             כן, לבטל את ההסכמה
           </Button>

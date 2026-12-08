@@ -295,7 +295,9 @@ def test_upload_complete_after_withdrawal_is_rejected(client, aws, recording, si
     withdraw(client, patient_id, side)
     assert finish_upload(client, patient_id, note["note_id"]).status_code == 409
     item = stored(aws, note["note_id"])
-    assert item["status"] == "uploaded" and "processing" not in item
+    # Withdrawn, and in the poller's index only to be deleted.
+    assert (item["status"], item["cleanup_pending"]) == ("withdrawn", True)
+    assert "therapist_id" not in item
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -310,7 +312,7 @@ def test_upload_complete_racing_withdrawal_is_rejected(client, aws, recording, m
 
     monkeypatch.setattr(storage, "exists", withdraw_then_check)
     assert finish_upload(client, patient_id, note["note_id"]).status_code == 409
-    assert stored(aws, note["note_id"])["status"] == "uploaded"
+    assert stored(aws, note["note_id"])["status"] == "withdrawn"
 
 
 def test_upload_complete_transaction_conflict_returns_409(client, aws, recording, monkeypatch):
@@ -356,7 +358,7 @@ def test_approve_audio_after_withdrawal_is_rejected(client, aws, draft, side):
     patient_id, note = draft
     withdraw(client, patient_id, side)
     assert approve(client, patient_id, note["note_id"]).status_code == 409
-    assert stored(aws, note["note_id"])["status"] == "draft"
+    assert stored(aws, note["note_id"])["status"] == "withdrawn"
 
 
 @pytest.mark.parametrize("status", UNAPPROVED)
