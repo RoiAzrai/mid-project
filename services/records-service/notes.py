@@ -2,18 +2,24 @@
 
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from access import THERAPIST_ONLY, require_patient
 from auth import Principal, require_role
 from db import utc_now
 
 NoteType = Literal["written", "pdf", "audio"]
-NoteStatus = Literal["uploaded", "transcribing", "draft", "approved"]
+NoteStatus = Literal[
+    "uploaded", "transcribing", "summarizing", "draft", "approved", "failed", "withdrawn"
+]
+FailedStage = Literal["transcription", "summary"]
+ErrorCode = Literal[
+    "transcribe_failed", "transcribe_timeout", "no_speech", "summary_failed", "summary_invalid"
+]
 
 # Allowed upload content types, with the extension used in the S3 key.
 UPLOAD_TYPES = {
@@ -24,10 +30,14 @@ UPLOAD_TYPES = {
         "audio/wav": "wav",
         "audio/webm": "webm",
         "audio/ogg": "ogg",
+        "audio/x-m4a": "m4a",
+        "audio/amr": "amr",
     },
 }
 NOTE_ID = re.compile(r"\d{8}T\d{12}Z-[0-9a-f]{16}")
 MAX_TEXT_LENGTH = 20_000  # keeps an item well under DynamoDB's 400 KB
+# An appointment id is the appointments-service slot id: its UTC start time.
+SLOT_ID = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
 class WrittenNoteIn(BaseModel):
@@ -43,11 +53,23 @@ class UploadIn(BaseModel):
 
     type: Literal["pdf", "audio"]
     content_type: str
+    appointment_id: str | None = None
+
+    @field_validator("appointment_id")
+    @classmethod
+    def check_appointment_id(cls, value: str | None) -> str | None:
+        if value is not None:
+            if not SLOT_ID.fullmatch(value):
+                raise ValueError("appointment_id must look like 2026-12-01T07:00:00Z")
+            datetime.fromisoformat(value)  # a real date and time
+        return value
 
     @model_validator(mode="after")
-    def check_content_type(self) -> "UploadIn":
+    def check_type_fields(self) -> "UploadIn":
         if self.content_type not in UPLOAD_TYPES[self.type]:
             raise ValueError(f"content_type not allowed for {self.type}")
+        if (self.type == "audio") != (self.appointment_id is not None):
+            raise ValueError("appointment_id is required for audio and not allowed for pdf")
         return self
 
 
@@ -68,6 +90,12 @@ class Note(BaseModel):
     published: bool = False  # notes are private until the therapist publishes them
     created_at: str
     updated_at: str
+    # Recordings only. The poller's own attributes are stored but never returned.
+    appointment_id: str | None = None
+    attempt: int | None = None
+    failed_stage: FailedStage | None = None
+    error_code: ErrorCode | None = None
+    files_deleted_at: str | None = None
 
 
 class PatientNote(BaseModel):
@@ -124,6 +152,22 @@ def find_note(request: Request, patient_id: str, note_id: str) -> dict:
     return item
 
 
+def has_recording(request: Request, patient_id: str, appointment_id: str) -> bool:
+    """One recording per appointment. A failed or withdrawn one does not count."""
+    form_lifetime = timedelta(seconds=request.app.state.settings.upload_url_ttl_seconds)
+    for item in request.app.state.db.list_notes(patient_id):
+        if item.get("appointment_id") != appointment_id or item["status"] in ("failed", "withdrawn"):
+            continue
+        # An upload that never happened stops counting once its form has expired.
+        if (
+            item["status"] != "uploaded"
+            or datetime.now(UTC) < datetime.fromisoformat(item["created_at"]) + form_lifetime
+            or request.app.state.storage.exists(item["s3_key"])
+        ):
+            return True
+    return False
+
+
 def register(app: FastAPI) -> None:
     @app.post("/patients/{patient_id}/notes", status_code=201, dependencies=THERAPIST_ONLY)
     def create_written_note(
@@ -142,8 +186,10 @@ def register(app: FastAPI) -> None:
         extension = UPLOAD_TYPES[body.type][body.content_type]
         note.s3_key = f"{body.type}/{note.patient_id}/{note.note_id}.{extension}"
         if body.type == "audio":
-            if not db.put_audio_note(patient["therapist_id"], to_item(note)):
-                raise HTTPException(409, "Recording consent is required from both sides")
+            if has_recording(request, note.patient_id, body.appointment_id):
+                raise HTTPException(409, "The appointment already has a recording")
+            note.appointment_id, note.attempt = body.appointment_id, 1
+            db.put_audio_note(patient["therapist_id"], to_item(note))
             max_bytes = settings.max_audio_bytes
         else:
             db.put_note(to_item(note))
@@ -173,16 +219,23 @@ def register(app: FastAPI) -> None:
         note_id: str, request: Request, patient: dict = Depends(require_patient)
     ) -> Note:
         note = find_note(request, patient["patient_id"], note_id)
-        # Audio is approved only after transcription (M7).
-        if note["type"] != "pdf":
-            raise HTTPException(409, "Only a PDF note can be approved")
-        if not request.app.state.storage.exists(note["s3_key"]):
-            raise HTTPException(409, "The file has not been uploaded")
-        if note["status"] == "approved":
-            return note
-        return request.app.state.db.update_note(
-            note["patient_id"], note["sk"], "status", "approved"
-        )
+        if note["type"] == "pdf":
+            if not request.app.state.storage.exists(note["s3_key"]):
+                raise HTTPException(409, "The file has not been uploaded")
+            if note["status"] == "approved":
+                return note
+            return request.app.state.db.update_note(
+                note["patient_id"], note["sk"], "status", "approved"
+            )
+        if note["type"] == "audio" and note["status"] == "draft":
+            request.app.state.db.advance_audio_note(
+                patient["therapist_id"], note, "draft", {"status": "approved"}
+            )
+            note = find_note(request, patient["patient_id"], note_id)
+        # A written note is created approved, so it is returned unchanged.
+        if note["status"] != "approved":
+            raise HTTPException(409, "Only a ready summary can be approved")
+        return note
 
     @app.put("/patients/{patient_id}/notes/{note_id}/publish", dependencies=THERAPIST_ONLY)
     def publish_note(
@@ -192,9 +245,10 @@ def register(app: FastAPI) -> None:
         patient: dict = Depends(require_patient),
     ) -> Note:
         note = find_note(request, patient["patient_id"], note_id)
-        # PDF and audio files are never published (FR9).
-        if body.published and (note["type"], note["status"]) != ("written", "approved"):
-            raise HTTPException(409, "Only an approved written note can be published")
+        # PDF files are never published (FR9). For audio only the summary is: PatientNote has
+        # no file key, and the recording and transcript routes are for the owner only.
+        if body.published and (note["type"] == "pdf" or note["status"] != "approved"):
+            raise HTTPException(409, "Only an approved note or summary can be published")
         return request.app.state.db.update_note(
             note["patient_id"], note["sk"], "published", body.published
         )

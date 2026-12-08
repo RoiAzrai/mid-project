@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     upload_url_ttl_seconds: int = Field(300, gt=0)
     max_pdf_bytes: int = Field(10 * 1024 * 1024, gt=0)
     max_audio_bytes: int = Field(100 * 1024 * 1024, gt=0)
+    download_url_ttl_seconds: int = Field(300, gt=0)
 
     @model_validator(mode="after")
     def check_auth(self) -> "Settings":

@@ -1,5 +1,7 @@
 import pytest
 from conftest import (
+    APPOINTMENT,
+    OTHER_APPOINTMENT,
     create_patient,
     grant_both,
     patient,
@@ -18,8 +20,8 @@ def consent_of(client, patient_id: str) -> tuple[bool, bool]:
     return body["patient"]["granted"], body["therapist"]["granted"]
 
 
-def audio(client, patient_id: str):
-    return upload(client, patient_id, "audio", "audio/mpeg")
+def audio(client, patient_id: str, appointment_id: str = APPOINTMENT):
+    return upload(client, patient_id, "audio", "audio/mpeg", appointment_id=appointment_id)
 
 
 def assert_rejected(response, aws) -> None:
@@ -202,6 +204,7 @@ def test_withdrawal_blocks_new_audio_uploads(client, aws, side):
     withdrawn = set_consent(client, patient_id, headers, consent=False)
     assert withdrawn.status_code == 200
     assert withdrawn.json()[side]["granted"] is False
-    assert audio(client, patient_id).status_code == 409
-    # M2 only sets the flag: deleting files and drafts is M7.
+    # Another appointment, so only the missing consent can refuse it.
+    assert audio(client, patient_id, OTHER_APPOINTMENT).status_code == 409
+    # Only the flag is set: deleting files and drafts comes with the withdrawal effects.
     assert len(stored_notes(aws)) == 1

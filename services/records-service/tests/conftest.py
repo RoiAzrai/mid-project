@@ -37,6 +37,7 @@ SETTING_KEYS = (
     "UPLOAD_URL_TTL_SECONDS",
     "MAX_PDF_BYTES",
     "MAX_AUDIO_BYTES",
+    "DOWNLOAD_URL_TTL_SECONDS",
 )
 
 AWS_ENV = {
@@ -319,10 +320,28 @@ def written_note(client: TestClient, patient_id: str, text: str = "synthetic not
     return response.json()["note_id"]
 
 
-def upload(client: TestClient, patient_id: str, kind: str, content_type: str, headers: dict | None = None):
+APPOINTMENT = "2026-12-01T07:00:00Z"
+OTHER_APPOINTMENT = "2026-12-08T07:00:00Z"
+
+
+def upload_body(kind: str, content_type: str, appointment_id: str = APPOINTMENT) -> dict:
+    body = {"type": kind, "content_type": content_type}
+    if kind == "audio":
+        body["appointment_id"] = appointment_id
+    return body
+
+
+def upload(
+    client: TestClient,
+    patient_id: str,
+    kind: str,
+    content_type: str,
+    headers: dict | None = None,
+    appointment_id: str = APPOINTMENT,
+):
     return client.post(
         f"/patients/{patient_id}/notes/upload",
-        json={"type": kind, "content_type": content_type},
+        json=upload_body(kind, content_type, appointment_id),
         headers=headers or therapist(),
     )
 

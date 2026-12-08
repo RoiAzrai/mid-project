@@ -53,11 +53,42 @@ class Database:
     def put_note(self, item: dict) -> None:
         self.client.put_item(TableName=self._notes, Item=item)
 
-    def put_audio_note(self, therapist_id: str, item: dict) -> bool:
+    def put_audio_note(self, therapist_id: str, item: dict) -> None:
         """Writes the note only if both sides consent at the moment of the write."""
+        put = {"Put": {"TableName": self._notes, "Item": item}}
+        self._write_if_consented(therapist_id, item["patient_id"], put)
+
+    def advance_audio_note(self, therapist_id: str, note: dict, status: str, changes: dict) -> bool:
+        """Moves a recording forward, only from `status` and only with both consents.
+
+        False if the note is no longer in `status`.
+        """
+        changes = {**changes, "updated_at": utc_now()}
+        update = {
+            "TableName": self._notes,
+            "Key": {"patient_id": note["patient_id"], "sk": note["sk"]},
+            "UpdateExpression": "SET " + ", ".join(f"#{name} = :{name}" for name in changes),
+            "ConditionExpression": "#status = :from",
+            "ExpressionAttributeNames": {f"#{name}": name for name in changes},
+            "ExpressionAttributeValues": {
+                ":from": status,
+                **{f":{name}": value for name, value in changes.items()},
+            },
+        }
+        try:
+            self._write_if_consented(therapist_id, note["patient_id"], {"Update": update})
+        except self.client.exceptions.TransactionCanceledException as exc:
+            codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
+            if codes != ["None", "ConditionalCheckFailed"]:
+                raise
+            return False
+        return True
+
+    def _write_if_consented(self, therapist_id: str, patient_id: str, write: dict) -> None:
+        """One write in a transaction with a check of both consents on the patient item."""
         both_consented = {
             "TableName": self._patients,
-            "Key": {"therapist_id": therapist_id, "patient_id": item["patient_id"]},
+            "Key": {"therapist_id": therapist_id, "patient_id": patient_id},
             "ConditionExpression": "#consent.#patient.#granted = :yes"
             " AND #consent.#therapist.#granted = :yes",
             "ExpressionAttributeNames": {
@@ -70,20 +101,16 @@ class Database:
         }
         try:
             self.client.transact_write_items(
-                TransactItems=[
-                    {"ConditionCheck": both_consented},
-                    {"Put": {"TableName": self._notes, "Item": item}},
-                ]
+                TransactItems=[{"ConditionCheck": both_consented}, write]
             )
         except self.client.exceptions.TransactionCanceledException as exc:
             codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
             if codes[0] == "ConditionalCheckFailed":
-                return False
+                raise HTTPException(409, "Recording consent is required from both sides") from None
             # Only conflicts (and "None" for the untouched item): the caller can simply retry.
             if set(codes) - {"None"} == {"TransactionConflict"}:
-                raise HTTPException(409, "The upload collided with another change, try again") from None
+                raise HTTPException(409, "The request collided with another change, try again") from None
             raise
-        return True
 
     def get_note(self, patient_id: str, sk: str) -> dict | None:
         return self._get(self._notes, {"patient_id": patient_id, "sk": sk})

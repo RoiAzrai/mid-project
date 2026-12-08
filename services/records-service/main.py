@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 
 import notes
 import patients
+import recordings
 from auth import Principal, make_jwks_client, require_role
 from config import get_settings
 from db import Database
@@ -27,6 +28,7 @@ def create_app() -> FastAPI:
 
     patients.register(app)
     notes.register(app)
+    recordings.register(app)
     return app
 
 

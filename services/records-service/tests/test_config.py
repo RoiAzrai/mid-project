@@ -163,6 +163,7 @@ def test_records_settings_defaults():
     assert settings.upload_url_ttl_seconds == 300
     assert settings.max_pdf_bytes == 10 * 1024 * 1024
     assert settings.max_audio_bytes == 100 * 1024 * 1024
+    assert settings.download_url_ttl_seconds == 300
 
 
 @pytest.mark.parametrize("key", sorted(AWS_ENV))
@@ -176,7 +177,9 @@ def test_missing_or_empty_aws_setting_stops_startup(monkeypatch, key, value):
         create_app()
 
 
-@pytest.mark.parametrize("key", ["UPLOAD_URL_TTL_SECONDS", "MAX_PDF_BYTES", "MAX_AUDIO_BYTES"])
+@pytest.mark.parametrize(
+    "key", ["UPLOAD_URL_TTL_SECONDS", "MAX_PDF_BYTES", "MAX_AUDIO_BYTES", "DOWNLOAD_URL_TTL_SECONDS"]
+)
 def test_non_positive_upload_limit_stops_startup(monkeypatch, key):
     monkeypatch.setenv(key, "0")
     with startup_error(key):
