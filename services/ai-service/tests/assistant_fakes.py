@@ -1,0 +1,97 @@
+"""Fake records and appointments services for the assistant tools. All content is fictional."""
+
+import json
+from datetime import UTC, datetime
+
+import httpx
+import jwt
+from brief_api_fakes import therapist_token
+from rag_fakes import SLEEP, note
+
+OWNER = "dev-t1"
+OTHER = "dev-t2"
+TOKEN = therapist_token(OWNER)
+OTHER_TOKEN = therapist_token(OTHER)
+# Fictional, and marked so a test can tell whether one reached a log or an error.
+DANA_LEVI = "דנה לוידמיוני"
+DANA_COHEN = "דנה כהןדמיוני"
+YOAV = "יואב דמיוני"
+NOAM = "נועם בדוי"  # the other therapist's patient
+
+
+def slot(start_time: str, patient_id: str | None = None, status: str | None = None) -> dict:
+    """A slot as the therapist gets it from appointments-service."""
+    item = {
+        "slot_id": start_time,
+        "start_time": start_time,
+        "end_time": start_time,
+        "status": status or ("booked" if patient_id else "free"),
+        "published": True,
+        "patient_id": patient_id,
+    }
+    return item
+
+
+class Services:
+    """records-service and appointments-service: each token reaches only its own therapist's data.
+
+    `fail` maps a call such as "GET /slots" to a status or an exception.
+    """
+
+    def __init__(self, *, patients: dict | None = None, slots: list | None = None):
+        self.patients = patients or {
+            OWNER: {"P1": DANA_LEVI, "P2": DANA_COHEN, "P3": YOAV},
+            OTHER: {"P9": NOAM},
+        }
+        self.slots = {OWNER: slots or []}
+        self.notes = [note(text=SLEEP)]
+        self.fail: dict[str, int | Exception] = {}
+        self.requests: list[httpx.Request] = []
+        self.saved: list[dict] = []
+        self.transport = httpx.MockTransport(self._handle)
+
+    def calls(self) -> list[str]:
+        return [f"{r.method} {r.url.path}" for r in self.requests]
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = request.url.path
+        outcome = self.fail.get(f"{request.method} {path}")
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome is not None:
+            return httpx.Response(outcome, json={"detail": f"upstream {YOAV}"})
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        therapist = jwt.decode(token, options={"verify_signature": False})["sub"]
+        if path == "/slots":
+            assert request.url.host == "appointments.test"
+            low, high = request.url.params["from"], request.url.params["to"]
+            own = self.slots.get(therapist, [])
+            return httpx.Response(200, json=[s for s in own if low <= s["start_time"] <= high])
+        assert request.url.host == "records.test"
+        own = self.patients.get(therapist, {})
+        if path == "/patients":
+            return httpx.Response(200, json=[self._patient(i, name) for i, name in own.items()])
+        patient_id, _, suffix = path.removeprefix("/patients/").partition("/")
+        if patient_id not in own:
+            return httpx.Response(403, json={"detail": "Forbidden"})
+        if not suffix:
+            return httpx.Response(200, json=self._patient(patient_id, own[patient_id]))
+        if suffix == "notes":
+            return httpx.Response(200, json=[item.model_dump() for item in self.notes])
+        self.saved.append(json.loads(request.content))
+        return httpx.Response(200, content=request.content)
+
+    def _patient(self, patient_id: str, name: str) -> dict:
+        return {
+            "patient_id": patient_id,
+            "display_name": name,
+            "treatment_approaches": [],
+            "focus_topics": [],
+            "index_event": None,
+        }
+
+
+def at(utc: str):
+    """A clock that always reads `utc`."""
+    return lambda: datetime.fromisoformat(utc).astimezone(UTC)

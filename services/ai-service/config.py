@@ -1,7 +1,8 @@
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).parent / ".env"
@@ -55,6 +56,15 @@ class Settings(BaseSettings):
     assistant_temperature: float = Field(0.1, ge=0, le=1)
     assistant_max_tool_rounds: int = Field(3, gt=0)
     assistant_max_messages: int = Field(12, gt=0)
+
+    @field_validator("app_time_zone")
+    @classmethod
+    def check_time_zone(cls, name: str) -> str:
+        try:
+            ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a folder such as "Asia"
+            raise ValueError("not a time zone name, for example Asia/Jerusalem") from None
+        return name
 
     @model_validator(mode="after")
     def check_chunking(self) -> "Settings":

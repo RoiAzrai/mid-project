@@ -615,6 +615,8 @@ No tool takes a `therapist_id`. Each calls the services with the caller's token 
 | `get_patient_brief` | `patient` (name or id) | matches only the therapist's own patients, checks ownership with `GET {p}`, generates and saves a brief. No match, or no access: a fixed refusal. Several matches: it returns them and the assistant asks | R `GET /patients`, R `GET {p}`, the brief graph |
 | `search_handbook` | `query` | handbook chunks above the threshold, each with title, section and version; nothing otherwise | none |
 
+`get_patient_brief` matches a name in this order, among the therapist's own patients: an exact id, then the full name, then every word of `patient` as a whole word of the name. A single partial match is used.
+
 At most `ASSISTANT_MAX_TOOL_ROUNDS` tool rounds, then a fixed Hebrew message. A reply with a number that is not in a tool result of the same request is rewritten once, then replaced by a fixed Hebrew message.
 
 ### Brief graph
@@ -774,6 +776,7 @@ Tests first in every task. Contracts above are the reference.
 - The number check looks at digits only, not at numbers written as words.
 - A fixed set of search queries stands in for a question when a brief is built.
 - The local run (moto) has no Bedrock: a brief or a message ends as 502 there.
+- Two patients with the same full name cannot be told apart by the assistant: it shows no ids and keeps no state between messages.
 
 ## Stack
 

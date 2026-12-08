@@ -210,6 +210,18 @@ def test_out_of_range_brief_or_assistant_setting_stops_startup(monkeypatch, key,
         create_app()
 
 
+@pytest.mark.parametrize(
+    "name", ["Mars/Olympus-Mons", "Asia", "../Asia/Jerusalem", "/etc/localtime", " "]
+)
+def test_unknown_time_zone_stops_startup(monkeypatch, name):
+    monkeypatch.setenv("APP_TIME_ZONE", name)
+    with startup_error("APP_TIME_ZONE: .*not a time zone name") as excinfo:
+        create_app()
+    if name.strip():
+        # A setting's value is never quoted. The message has its own example name.
+        assert name not in str(excinfo.value).replace("Asia/Jerusalem", "")
+
+
 def test_env_example_starts_the_service(tmp_path, monkeypatch):
     # Every key in .env.example is a real setting, commented ones too.
     clear_settings_env(monkeypatch)

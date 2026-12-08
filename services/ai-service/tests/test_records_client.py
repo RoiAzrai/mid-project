@@ -72,6 +72,7 @@ CALLS = {
     "get_patient": lambda client: client.get_patient(TOKEN, "P1"),
     "list_notes": lambda client: client.list_notes(TOKEN, "P1"),
     "save_brief": lambda client: client.save_brief(TOKEN, "P1", BRIEF),
+    "list_patients": lambda client: client.list_patients(TOKEN),
 }
 
 
@@ -81,6 +82,19 @@ def test_get_patient():
     assert (patient.patient_id, patient.focus_topics) == ("P1", ["שינה"])
     [request] = fake.requests
     assert (request.method, str(request.url)) == ("GET", "http://records.test/patients/P1")
+
+
+def test_list_patients_gives_ids_and_names_only():
+    fake = FakeRecords((200, [PATIENT]))
+    [patient] = client_for(fake).list_patients(TOKEN)
+    assert patient.model_dump() == {"patient_id": "P1", "display_name": PATIENT["display_name"]}
+    assert PATIENT["display_name"] not in repr(patient)
+    [request] = fake.requests
+    assert (request.method, str(request.url)) == ("GET", "http://records.test/patients")
+
+
+def test_no_patients():
+    assert client_for(FakeRecords((200, []))).list_patients(TOKEN) == []
 
 
 def test_list_notes():
@@ -178,7 +192,7 @@ def test_a_redirect_is_not_followed():
 
 
 @pytest.mark.parametrize("body", [b"not json " + NOTE_TEXT.encode(), {"detail": NOTE_TEXT}])
-@pytest.mark.parametrize("name", ["get_patient", "list_notes"])
+@pytest.mark.parametrize("name", ["get_patient", "list_notes", "list_patients"])
 def test_unusable_answer_fails_without_a_retry_or_a_quote(name, body):
     fake = FakeRecords((200, body))
     with pytest.raises(RecordsError) as excinfo:
@@ -188,7 +202,7 @@ def test_unusable_answer_fails_without_a_retry_or_a_quote(name, body):
 
 
 @pytest.mark.parametrize("patient_id", ["", ".", "..", "P1/notes", "P1?x=1", "P1#x", "P1%2F", "a" * 65])
-@pytest.mark.parametrize("name", CALLS)
+@pytest.mark.parametrize("name", ["get_patient", "list_notes", "save_brief"])
 def test_a_patient_id_cannot_change_the_path(name, patient_id):
     fake = FakeRecords((200, PATIENT))
     client = client_for(fake)
