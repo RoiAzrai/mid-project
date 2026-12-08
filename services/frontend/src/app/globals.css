@@ -1,0 +1,142 @@
+/* TheraBrief design tokens (docs/m4.5-design.md, section 2).
+   Right-to-left first: logical properties only (inline/block), never left/right. */
+
+/* Self-hosted, SIL Open Font License (public/fonts/OFL-*.txt). No font is fetched at build time. */
+@font-face {
+  font-family: "Assistant";
+  src: url("/fonts/Assistant-Variable.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Frank Ruhl Libre";
+  src: url("/fonts/FrankRuhlLibre-Variable.ttf") format("truetype");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+:root {
+  --ink: #1c2b33;
+  --paper: #f5f7f6;
+  --surface: #ffffff;
+  --stone: #5a6872;
+  --rule: #d3dad8;
+  --harbor: #24506b;
+  --harbor-deep: #1b3d52;
+  --on-harbor: #ffffff;
+  --ochre: #8a5508;
+  --ochre-bg: #fbf1de;
+  --olive: #3e6b3a;
+  --olive-bg: #eaf2e8;
+  --danger: #a8261b;
+  --danger-bg: #fdecea;
+
+  /* Calibri is Microsoft's font and is not hosted by the app: machines without it fall back to the former fonts. */
+  --font-ui: Calibri, "Assistant", Arial, sans-serif;
+  --font-name: Calibri, "Frank Ruhl Libre", "David", serif;
+  --text-sm: 0.8125rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5625rem;
+  --text-2xl: 2rem;
+  --text-time: 1.5rem;
+  --leading: 1.65;
+  --measure: 68ch;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+
+  --radius-control: 4px;
+  --radius-panel: 10px;
+
+  --focus: 3px solid var(--harbor);
+  --focus-offset: 2px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100vh;
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading);
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3 {
+  margin-block: 0;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+h1 {
+  font-family: var(--font-name);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+}
+
+h2 {
+  font-size: var(--text-xl);
+}
+
+p {
+  margin-block: 0;
+}
+
+a {
+  color: var(--harbor);
+  text-underline-offset: 0.2em;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+/* Ids, usernames, codes and other left-to-right text inside Hebrew. */
+.ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

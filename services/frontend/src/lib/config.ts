@@ -17,6 +17,13 @@ const schema = z
     SERVICE_TIMEOUT_SECONDS: z.coerce.number().positive().default(10),
     COOKIE_SECURE: z.enum(["true", "false"]).transform((value) => value === "true"),
     APP_TIME_ZONE: z.string().min(1).default("Asia/Jerusalem"),
+    // The dev login's users (scrypt hashes). M8 replaces it with Cognito.
+    DEV_USERS_FILE: z.string().min(1).optional(),
+    // Last login times (see lib/last-login.ts). Default: next to DEV_USERS_FILE.
+    DEV_LAST_LOGIN_FILE: z.string().min(1).optional(),
+    LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
+    LOGIN_LOCK_MINUTES: z.coerce.number().positive().default(15),
+    LOGIN_FAILURE_DELAY_MS: z.coerce.number().int().nonnegative().default(400),
   })
   // NFR8: the production guard. Messages never include a value.
   .superRefine((env, ctx) => {
@@ -29,6 +36,12 @@ const schema = z
     }
     if (env.AUTH_MODE === "dev" && (env.DEV_JWT_SECRET?.length ?? 0) < DEV_SECRET_MIN_LENGTH) {
       refuse(`DEV_JWT_SECRET must be at least ${DEV_SECRET_MIN_LENGTH} characters when AUTH_MODE=dev`);
+    }
+    if (env.APP_ENV === "production" && env.DEV_USERS_FILE !== undefined) {
+      refuse("DEV_USERS_FILE must not be set when APP_ENV=production");
+    }
+    if (env.AUTH_MODE === "dev" && env.DEV_USERS_FILE === undefined) {
+      refuse("DEV_USERS_FILE is required when AUTH_MODE=dev");
     }
     if (env.AUTH_MODE === "cognito") {
       refuse("AUTH_MODE=cognito is not supported until M8");
@@ -46,4 +59,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new Error(`Invalid settings. ${problems.join("; ")}`);
   }
   return result.data;
+}
+
+// The running server's settings. Startup already refused invalid ones (instrumentation.ts).
+export function getConfig(): Config {
+  return loadConfig(process.env);
 }

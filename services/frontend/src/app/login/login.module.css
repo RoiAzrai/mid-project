@@ -1,0 +1,53 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100vh;
+}
+
+.main {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--s6);
+  padding-block: var(--s7);
+  padding-inline: var(--s4);
+}
+
+.intro {
+  display: grid;
+  gap: var(--s2);
+  text-align: center;
+}
+
+/* The one display moment: the name set large in the book face. */
+.wordmark {
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  direction: ltr;
+}
+
+.tagline {
+  font-size: var(--text-lg);
+  color: var(--stone);
+}
+
+.panel {
+  inline-size: min(100%, 24rem);
+  display: grid;
+  gap: var(--s4);
+}
+
+.title {
+  font-size: var(--text-lg);
+}
+
+.form {
+  display: grid;
+  gap: var(--s4);
+}
+
+.form button {
+  justify-self: stretch;
+}

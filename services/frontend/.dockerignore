@@ -7,3 +7,5 @@
 **/*.test.ts
 **/*.tsbuildinfo
 next-env.d.ts
+.dev-users.json
+.demo-credentials.txt

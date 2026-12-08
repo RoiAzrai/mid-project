@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step 5 (costs money: the instance and its disk). Launches therabrief-app with deploy/user-data.sh,
+# Step 5 (costs money: the instance and its disk). Launches RoiAzrai-TheraBrief with deploy/user-data.sh,
 # waits until it runs and attaches the Elastic IP. If the instance already exists, no second one is
 # launched; only the Elastic IP is checked. Needs 10-network.sh and 40-iam.sh first.
 set -euo pipefail

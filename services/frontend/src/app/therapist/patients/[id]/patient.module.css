@@ -1,0 +1,159 @@
+.page {
+  inline-size: 100%;
+}
+
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.name {
+  margin-block: var(--s3) var(--s5);
+  overflow-wrap: anywhere;
+}
+
+/* The title at the start, the create button at the end (the left side in Hebrew). */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-block-end: var(--s4);
+}
+
+.create {
+  text-decoration: none;
+}
+
+.form {
+  display: grid;
+  gap: var(--s3);
+  max-inline-size: var(--measure);
+}
+
+.field {
+  display: grid;
+  gap: var(--s1);
+}
+
+.label {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.area {
+  inline-size: 100%;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  text-align: start;
+  resize: vertical;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--rule);
+}
+
+.item {
+  padding-block: var(--s4);
+  border-block-end: 1px solid var(--rule);
+}
+
+.item:last-child {
+  border-block-end: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.title {
+  font-size: var(--text-md);
+}
+
+.kind {
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.toggle {
+  margin-inline-start: auto;
+}
+
+/* No display here: it would override the hidden attribute of a closed note. */
+.body {
+  max-inline-size: var(--measure);
+  padding-block-start: var(--s3);
+}
+
+.homework {
+  margin-block-start: var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+.share {
+  margin-block-start: var(--s4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+}
+
+.dialog {
+  min-inline-size: min(20rem, 90vw);
+  padding: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: center;
+}
+
+.dialog::backdrop {
+  background: rgb(28 43 51 / 45%);
+}
+
+.dialogText {
+  margin-block-end: var(--s4);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.text {
+  max-inline-size: var(--measure);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}

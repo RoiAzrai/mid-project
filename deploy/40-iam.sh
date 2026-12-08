@@ -1,18 +1,46 @@
 #!/usr/bin/env bash
 # Step 4 (free). Instance role therabrief-ec2: trust policy, inline policy therabrief-ec2-app
 # (deploy/iam/instance-policy.json), AmazonSSMManagedInstanceCore, and the instance profile.
+# Needs BEDROCK_CHAT_MODEL_ID and BEDROCK_EMBEDDING_MODEL_ID in deploy.env.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
+# Bedrock: the instance may call exactly the two models in deploy.env, never a pattern. Checked before
+# any AWS call. A us. inference profile also needs its model in this region and in every destination
+# region of the profile (BEDROCK_PROFILE_REGIONS). Other profile kinds are not supported.
+for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
+  [[ -n ${!key:-} ]] || die "$key is not set in $DEPLOY_ENV (deploy/README.md, Bedrock)"
+  [[ ${!key} =~ ^[a-z0-9][a-z0-9.:-]*$ ]] || die "$key must be a model ID or a us. inference profile ID, not an ARN or a pattern"
+  [[ ! ${!key} =~ ^(eu|apac|global)\. ]] || die "$key: only a model ID or a us. inference profile is supported"
+done
+bedrock_arns=()
+for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
+  id=${!key}
+  if [[ $id != us.* ]]; then
+    bedrock_arns+=("arn:aws:bedrock:$AWS_REGION::foundation-model/$id")
+    continue
+  fi
+  read -ra regions <<<"${BEDROCK_PROFILE_REGIONS:-}"
+  (( ${#regions[@]} )) || die "$key is an inference profile: set BEDROCK_PROFILE_REGIONS in $DEPLOY_ENV"
+  bedrock_arns+=("arn:aws:bedrock:$AWS_REGION:$EXPECTED_ACCOUNT_ID:inference-profile/$id")
+  for region in "$AWS_REGION" "${regions[@]}"; do
+    [[ $region =~ ^us-[a-z]+-[0-9]+$ ]] || die "BEDROCK_PROFILE_REGIONS must list US region names, such as us-east-2"
+    bedrock_arns+=("arn:aws:bedrock:$region::foundation-model/${id#us.}")
+  done
+done
+bedrock_resources=$(printf '"%s"\n' "${bedrock_arns[@]}" | sort -u | paste -sd, -)
+
 check_identity
 
-# The committed JSON uses the placeholders ACCT and BUCKET; the real values exist only in this temp file.
+# The committed JSON uses the placeholders ACCT, BUCKET and BEDROCK_RESOURCES; the real values exist only
+# in this temp file.
 policy_file=$(mktemp)
 trap 'rm -f "$policy_file"' EXIT
 sed -e "s/\bACCT\b/$EXPECTED_ACCOUNT_ID/g" -e "s/\bBUCKET\b/$BUCKET/g" \
+  -e "s|\"BEDROCK_RESOURCES\"|$bedrock_resources|" \
   "$DEPLOY_DIR/iam/instance-policy.json" >"$policy_file"
-if grep -Eq '\b(ACCT|BUCKET)\b' "$policy_file"; then die "a placeholder is left in the instance policy"; fi
+if grep -Eq '\b(ACCT|BUCKET|BEDROCK_RESOURCES)\b' "$policy_file"; then die "a placeholder is left in the instance policy"; fi
 
 if exists NoSuchEntity aws iam get-role --role-name "$ROLE_NAME"; then
   info "role $ROLE_NAME exists: trust policy rewritten"

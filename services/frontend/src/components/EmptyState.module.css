@@ -1,0 +1,9 @@
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--s3);
+  padding-block: var(--s6);
+  padding-inline: var(--s5);
+  border-block: 1px solid var(--rule);
+  color: var(--stone);
+}

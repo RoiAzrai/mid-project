@@ -18,6 +18,7 @@ describe("server startup", () => {
     vi.stubEnv("RECORDS_URL", "http://records:8002");
     vi.stubEnv("APPOINTMENTS_URL", "http://appointments:8001");
     vi.stubEnv("COOKIE_SECURE", "false");
+    vi.stubEnv("DEV_USERS_FILE", ".dev-users.json");
   });
 
   afterEach(() => {

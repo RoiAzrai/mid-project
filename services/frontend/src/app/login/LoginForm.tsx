@@ -1,0 +1,33 @@
+"use client";
+
+import { useActionState } from "react";
+
+import { Alert } from "../../components/Alert";
+import { Field } from "../../components/Field";
+import { SubmitButton } from "../../components/SubmitButton";
+import { messageFor } from "../../lib/messages.he";
+import { login, type LoginState } from "./actions";
+import styles from "./login.module.css";
+
+/** One form for every user. The server finds the role; there is nothing to choose here. */
+export function LoginForm() {
+  const [state, action] = useActionState<LoginState, FormData>(login, {});
+  return (
+    <form action={action} className={styles.form} aria-describedby={state.error ? "login-error" : undefined}>
+      <Field
+        id="username"
+        name="username"
+        label="שם משתמש"
+        required
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        defaultValue={state.username}
+        className="ltr"
+      />
+      <Field id="password" name="password" type="password" label="סיסמה" required autoComplete="current-password" className="ltr" />
+      {state.error && <Alert id="login-error">{messageFor(state.error)}</Alert>}
+      <SubmitButton>כניסה</SubmitButton>
+    </form>
+  );
+}

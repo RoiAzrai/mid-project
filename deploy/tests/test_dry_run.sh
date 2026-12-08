@@ -31,6 +31,11 @@ if [[ "$1 ${2:-}" == "ec2 run-instances" ]]; then
   prev=""
   for arg in "$@"; do [[ $prev == --user-data ]] && cp "${arg#file://}" "$FAKE_DIR/user-data.out"; prev=$arg; done
 fi
+# put-role-policy: keep the instance role's policy as 40-iam.sh rendered it.
+if [[ "$1 ${2:-}" == "iam put-role-policy" && " $* " == *" therabrief-ec2 "* ]]; then
+  prev=""
+  for arg in "$@"; do [[ $prev == --policy-document ]] && cp "${arg#file://}" "$FAKE_DIR/policy.out"; prev=$arg; done
+fi
 if [[ " $* " == *" --dry-run "* ]]; then
   echo "An error occurred (DryRunOperation) when calling the operation: Request would have succeeded, but DryRun flag is set." >&2
   exit 254
@@ -71,6 +76,8 @@ case "$1 ${2:-}" in
     elif [[ ! -f $FAKE_DIR/listed ]]; then : >"$FAKE_DIR/listed"; echo '{"Objects":[{"Key":"pdf/x","VersionId":"null"}],"Quiet":true}'
     else echo '{"Objects":[],"Quiet":true}'; fi ;;
   "secretsmanager describe-secret") have || missing ResourceNotFoundException ;;
+  # One name that only contains the prefix: the teardown must leave it alone.
+  "transcribe list-transcription-jobs") if have; then printf 'therabrief-job1\ttherabrief-job2\tother-therabrief-job\n'; fi ;;
   "iam get-role") have || missing NoSuchEntity ;;
   "iam get-instance-profile") if have; then echo therabrief-ec2; else missing NoSuchEntity; fi ;;
   "iam get-open-id-connect-provider")
@@ -162,6 +169,9 @@ REPO_URL=https://github.com/example/repo.git
 DEPLOY_BRANCH=main
 MIN_FREE_DISK_GB=5
 BUILD_CACHE_KEEP_GB=3
+# Made-up model IDs: no real one is chosen in the repo.
+BEDROCK_CHAT_MODEL_ID=test.chat-model-v1:0
+BEDROCK_EMBEDDING_MODEL_ID=test.embed-model-v1:0
 EOF
 }
 write_env
@@ -191,7 +201,8 @@ deploy() {
 out_has() { grep -Fq -- "$1" "$TMP/out"; }
 # A call that changes something, run for real (EC2 --dry-run probes are allowed).
 MUTATING='^[a-z0-9]+ (create|put|delete|attach|detach|add|remove|update|terminate|release|authorize|revoke|run|allocate|associate|disassociate|send|tag|start|stop)-'
-log_has_no_changes() { ! grep -v -- ' --dry-run' "$TMP/log" | grep -Eq "$MUTATING"; }
+# Process substitution, not a pipe: with pipefail, grep -q exiting early could fail the pipe (SC2337).
+log_has_no_changes() { ! grep -Eq "$MUTATING" < <(grep -v -- ' --dry-run' "$TMP/log"); }
 
 # --- 1. Static checks ----------------------------------------------------------------------------
 check "the fake aws is the one on PATH" [ "$(command -v aws)" = "$TMP/bin/aws" ]
@@ -265,6 +276,29 @@ check "docker-compose.yml names its images without a registry" bash -c "
   [ \"\$(grep -cE '^    image: (records|appointments|ai|frontend):\\\$\\{IMAGE_TAG:-local\\}$' '$REPO/docker-compose.yml')\" -eq 4 ] &&
   ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml' && ! grep -q 'ECR_REGISTRY' '$REPO/.env.example'"
 check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
+
+# The instance policy as committed: what Bedrock, Transcribe and the transcripts may touch.
+POLICY="$DEPLOY/iam/instance-policy.json"
+check "instance policy: no wildcard in the Bedrock statement, in the file or in 40-iam.sh" json_check "$POLICY" \
+  '[(sorted(listify(s["Action"])), listify(s["Resource"])) for s in st if any(a.startswith("bedrock:") for a in listify(s["Action"]))]
+   == [(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], ["BEDROCK_RESOURCES"])]'
+check "40-iam.sh builds no Bedrock resource with a wildcard" bash -c "! grep -E 'arn:aws:bedrock' '$DEPLOY/40-iam.sh' | grep -Fq '*'"
+check "instance policy: the three Transcribe job actions, on therabrief-* jobs only" json_check "$POLICY" \
+  '[(sorted(listify(s["Action"])), s["Resource"]) for s in st if any(a.startswith("transcribe:") for a in listify(s["Action"]))]
+   == [(["transcribe:DeleteTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:StartTranscriptionJob"],
+        "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*")]'
+check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
+  '[sorted(s["Action"]) for s in st if s["Resource"] == "arn:aws:s3:::BUCKET/transcripts/*"] == [["s3:GetObject", "s3:PutObject"]]'
+# shellcheck disable=SC2016
+check "the dev logins are on the users volume, owned by node, mode 700" bash -c '
+  grep -qx "      - users:/data/users" "$1/docker-compose.yml" && grep -A1 -x "volumes:" "$1/docker-compose.yml" | grep -qx "  users:" &&
+  grep -qx "RUN install -d -o node -g node -m 700 /data/users" "$1/services/frontend/Dockerfile" &&
+  grep -qx "DEV_USERS_FILE=/data/users/dev-users.json" "$1/deploy/app.env.ec2" &&
+  grep -qx "DEV_LAST_LOGIN_FILE=/data/users/dev-last-login.json" "$1/deploy/app.env.ec2"' _ "$REPO"
+# The only mentions allowed are the two that say it is not used: the teardown's manual-check note.
+check "no ECR anywhere, except the note that the teardown does not touch it" bash -c "
+  ! grep -rniwE 'ecr|ECR_REGISTRY|amazon-ecr|ecr-login' '$DEPLOY' '$REPO/docker-compose.yml' '$REPO/.env.example' \
+    '$REPO/.github' '$REPO/scripts' --exclude=test_dry_run.sh | grep -v 'does not touch ECR' | grep -q ."
 
 # --- 1b. Workflows (grep: actionlint is not on the runners) ----------------------------------------
 # Names of the deleted ECR scripts, built from parts so this file never contains them itself.
@@ -378,6 +412,54 @@ for want in create-role put-role-policy "attach-role-policy" "AmazonSSMManagedIn
   create-instance-profile add-role-to-instance-profile; do
   check "40-iam prints $want" out_has "$want"
 done
+
+# Bedrock: the instance policy names exactly the models in deploy.env, never a pattern.
+# iam_env LINE...: the dummy settings with these lines in place of the same keys.
+iam_env() {
+  local line
+  cp "$TMP/deploy.env" "$TMP/iam.env"
+  for line in "$@"; do
+    sed -i "/^${line%%=*}=/d" "$TMP/iam.env"
+    printf '%s\n' "$line" >>"$TMP/iam.env"
+  done
+}
+iam_refuses() { # NAME LINE...
+  local name=$1
+  shift
+  iam_env "$@"
+  DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+  check "40-iam refuses $name (no AWS call)" bash -c "grep -q 'ERROR: BEDROCK_' '$TMP/out' && [ ! -s '$TMP/log' ]"
+}
+iam_refuses "an empty chat model ID" "BEDROCK_CHAT_MODEL_ID="
+iam_refuses "an empty embedding model ID" "BEDROCK_EMBEDDING_MODEL_ID="
+iam_refuses "a wildcard model ID" "BEDROCK_CHAT_MODEL_ID='test.*'"
+iam_refuses "an ARN as a model ID" "BEDROCK_CHAT_MODEL_ID=arn:aws:bedrock:us-east-1::foundation-model/x"
+iam_refuses "a global inference profile" "BEDROCK_CHAT_MODEL_ID=global.test.chat-model-v1:0"
+iam_refuses "an inference profile of another geography" "BEDROCK_CHAT_MODEL_ID=eu.test.chat-model-v1:0"
+iam_refuses "a us. profile without its destination regions" "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0"
+iam_refuses "a destination region that is a pattern" "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0" "BEDROCK_PROFILE_REGIONS='us-*'"
+
+# bedrock_resources EXPECTED...: the rendered policy's Bedrock resources are exactly these.
+bedrock_resources() {
+  python3 - "$TMP/policy.out" "$@" <<'PY'
+import json, sys
+statements = json.load(open(sys.argv[1]))["Statement"]
+got = [s["Resource"] for s in statements if s["Sid"] == "BedrockModels"][0]
+sys.exit(0 if sorted(got) == sorted(sys.argv[2:]) else 1)
+PY
+}
+FM=arn:aws:bedrock:us-east-1::foundation-model
+rm -f "$TMP/policy.out"
+deploy 40-iam.sh empty 0
+check "40-iam renders the two foundation model ARNs" bedrock_resources "$FM/test.chat-model-v1:0" "$FM/test.embed-model-v1:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.test.chat-model-v1:0" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'"
+rm -f "$TMP/policy.out"
+DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+check "40-iam renders a us. profile with the model in the source and destination regions" bedrock_resources \
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.test.chat-model-v1:0" "$FM/test.chat-model-v1:0" \
+  "arn:aws:bedrock:us-east-2::foundation-model/test.chat-model-v1:0" \
+  "arn:aws:bedrock:us-west-2::foundation-model/test.chat-model-v1:0" "$FM/test.embed-model-v1:0"
+check "40-iam leaves no placeholder in the policy" bash -c "! grep -Eq 'ACCT|BUCKET|BEDROCK_' '$TMP/policy.out'"
 
 deploy 45-github-oidc.sh empty 1
 check "45-github-oidc dry run: no change made" log_has_no_changes
@@ -518,7 +600,10 @@ done
 FAKE_OIDC_TAG=None deploy 99-teardown.sh existing 0
 check "teardown leaves an OIDC provider that is not tagged Project=therabrief" \
   bash -c "grep -q 'not tagged Project=therabrief: left in place' '$TMP/out' && ! grep -q delete-open-id-connect-provider '$TMP/out'"
-check "teardown dry run prints 4 delete-repository" [ "$(grep -c 'delete-repository' "$TMP/out")" -eq 4 ]
+check "teardown dry run prints 2 delete-transcription-job" [ "$(grep -c 'delete-transcription-job' "$TMP/out")" -eq 2 ]
+check "teardown never deletes a transcription job that is not therabrief-*" bash -c "! grep -q 'other-therabrief-job' '$TMP/out'"
+check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
+check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
 check "teardown dry run prints 3 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 3 ]
 
 deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
@@ -533,8 +618,8 @@ check "teardown --yes under DRY_RUN=1 stays a dry run" log_has_no_changes
 deploy 99-teardown.sh existing 0 --yes "$ACCT"
 order=(terminate-instances release-address delete-security-group remove-role-from-instance-profile
   delete-instance-profile delete-role-policy detach-role-policy "iam delete-role " \
-  "iam delete-role --role-name therabrief-github-deploy" delete-open-id-connect-provider delete-repository
-  delete-objects delete-bucket delete-table delete-secret describe-volumes)
+  "iam delete-role --role-name therabrief-github-deploy" delete-open-id-connect-provider
+  delete-objects delete-bucket delete-table delete-secret delete-transcription-job describe-volumes)
 last=0 in_order=1
 for op in "${order[@]}"; do
   line=$(grep -nF -- "$op" "$TMP/log" | head -1 | cut -d: -f1)
@@ -543,7 +628,7 @@ for op in "${order[@]}"; do
 done
 check "teardown --yes deletes in the planned order" [ "$in_order" -eq 1 ]
 deploy 99-teardown.sh empty 0
-check "teardown on an empty account finds nothing" bash -c "grep -q 'no instances' '$TMP/out' && grep -q 'no bucket' '$TMP/out'"
+check "teardown on an empty account finds nothing" bash -c "grep -q 'no instances' '$TMP/out' && grep -q 'no bucket' '$TMP/out' && grep -q 'no transcription jobs' '$TMP/out'"
 check "teardown on an empty account finds no GitHub role or OIDC provider" \
   bash -c "grep -q 'no role therabrief-github-deploy' '$TMP/out' && grep -q 'no OIDC provider' '$TMP/out'"
 
@@ -610,6 +695,17 @@ check "app.env gets the secret and the bucket" \
   bash -c "grep -qx 'DEV_JWT_SECRET=$FAKE_SECRET' '$INST/etc/app.env' && grep -qx 'FILES_BUCKET=therabrief-files-$ACCT-us-east-1' '$INST/etc/app.env'"
 check "instance-deploy never prints the secret or the deploy-check token" no_secret_or_token
 check "instance-deploy never prints the account id" bash -c "! grep -q '$ACCT' '$TMP/out'"
+
+# Docker COPY keeps the checkout's file modes and the containers run as non-root users. The old file
+# stands for one an earlier deploy left at 600, which git does not rewrite.
+checkout_is_readable() {
+  [ -z "$(find "$INST/opt/src" \( -type d ! -perm -o=rx \) -o \( -type f ! -perm -o=r \))" ]
+}
+inst_new
+(umask 077 && mkdir -p "$INST/opt/src/old" && : >"$INST/opt/src/old/main.py")
+inst_deploy "$SHA_A"
+check "the checkout is readable by others, also files left by an earlier deploy" checkout_is_readable
+check "app.env stays mode 600 when the checkout is made readable" mode_600 "$INST/etc/app.env"
 
 # Refusals before the release: the running release (A) is left exactly as it is.
 before=$(release_state)

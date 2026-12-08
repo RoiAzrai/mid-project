@@ -1,0 +1,291 @@
+/* The whole booking screen is one card at the normal content width. */
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3) var(--s5);
+  margin-block-end: var(--s5);
+}
+
+.range {
+  margin-block-start: var(--s1);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--stone);
+}
+
+.weekNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2); /* a flex box drops the space after the arrow */
+  min-block-size: 2.75rem;
+  padding-inline: var(--s5);
+  border: 1px solid var(--harbor);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--harbor);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.navLink:hover {
+  background: var(--paper);
+}
+
+.live {
+  margin-block-end: var(--s4);
+}
+
+.live:empty {
+  margin-block-end: 0;
+}
+
+.confirm {
+  margin-block-end: var(--s4);
+}
+
+.confirm:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.confirmText {
+  font-size: var(--text-lg);
+  margin-block-end: var(--s3);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+/* ---- seven day columns, Sunday on the right ---- */
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--s2);
+  align-items: start;
+}
+
+.day {
+  display: grid;
+  gap: var(--s3);
+  min-inline-size: 0;
+}
+
+.dayHead {
+  display: grid;
+  justify-items: center;
+  gap: var(--s1);
+  padding-block-end: var(--s2);
+  border-block-end: 1px solid var(--rule);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+.dayName {
+  font-weight: 600;
+}
+
+.date {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+/* A text badge: the word says the status, the border style backs it up. Never colour alone. */
+.badge {
+  padding-block: 0;
+  padding-inline: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-free {
+  border-color: var(--olive);
+  background: var(--olive-bg);
+  color: var(--olive);
+}
+
+.badge-none,
+.badge-past {
+  background: var(--paper);
+  color: var(--stone);
+}
+
+.badge-inactive {
+  border-style: dashed;
+  background: var(--paper);
+  color: var(--stone);
+}
+
+.times {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.time {
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding-inline: var(--s2);
+  border: 2px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-align: center;
+}
+
+.free {
+  border-color: var(--harbor);
+  background: var(--surface);
+  color: var(--harbor);
+  cursor: pointer;
+}
+
+.free:hover:not(:disabled) {
+  background: var(--harbor);
+  color: var(--on-harbor);
+}
+
+.selected,
+.selected:hover:not(:disabled) {
+  background: var(--harbor);
+  color: var(--on-harbor);
+}
+
+.mine {
+  border-color: var(--olive);
+  background: var(--olive-bg);
+  color: var(--olive);
+}
+
+.mine:not(:disabled) {
+  cursor: pointer;
+}
+
+.mine.selected {
+  background: var(--olive);
+  color: var(--olive-bg);
+}
+
+.badge-mine {
+  border-color: var(--olive);
+  background: var(--olive-bg);
+  color: var(--olive);
+}
+
+.none {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.closed {
+  padding-block: var(--s4);
+  padding-inline: var(--s2);
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-control);
+  color: var(--stone);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+/* ---- legend ---- */
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  margin: var(--s5) 0 0;
+  padding: var(--s3) 0 0;
+  border-block-start: 1px solid var(--rule);
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.legendTitle {
+  font-weight: 600;
+}
+
+.legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.swatch {
+  padding-block: 0;
+  padding-inline: var(--s2);
+  border: 2px solid;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+}
+
+/* ---- narrow: the days stack as sections, the time buttons wrap in rows ---- */
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+
+  .week {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
+  }
+
+  .dayHead {
+    grid-auto-flow: column;
+    justify-content: start;
+    justify-items: start;
+    align-items: center;
+    gap: var(--s3);
+    text-align: start;
+  }
+
+  .times {
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  }
+
+  .none,
+  .closed {
+    text-align: start;
+  }
+}

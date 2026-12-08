@@ -54,6 +54,9 @@ git -C "$checkout" merge-base --is-ancestor "$DEPLOY_SHA" "origin/$DEPLOY_BRANCH
 git -C "$checkout" checkout -q --detach --force "$DEPLOY_SHA" || refuse "git checkout of ${DEPLOY_SHA:0:12} failed"
 git -C "$checkout" clean -q -ffdx
 [[ $(git -C "$checkout" rev-parse HEAD) == "$DEPLOY_SHA" ]] || refuse "the checkout is not at ${DEPLOY_SHA:0:12}"
+# umask 077 writes the checkout at 600, Docker COPY keeps that mode, and the containers run as non-root
+# users. The checkout is only public repository files; the secrets are in $etc_dir.
+chmod -R a+rX "$checkout"
 
 # The account ID comes from the instance role, so it never goes into git.
 account=$(aws sts get-caller-identity --query Account --output text)

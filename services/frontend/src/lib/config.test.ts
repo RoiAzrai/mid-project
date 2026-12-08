@@ -13,6 +13,7 @@ const DEV = {
   RECORDS_URL: "http://records:8002",
   APPOINTMENTS_URL: "http://appointments:8001",
   COOKIE_SECURE: "false",
+  DEV_USERS_FILE: ".dev-users.json",
 };
 
 describe("production guard (NFR8)", () => {
@@ -54,6 +55,18 @@ describe("production guard (NFR8)", () => {
     );
   });
 
+  it("refuses AUTH_MODE=dev without DEV_USERS_FILE", () => {
+    expect(() => loadConfig({ ...DEV, DEV_USERS_FILE: undefined })).toThrow(
+      /DEV_USERS_FILE is required when AUTH_MODE=dev/,
+    );
+  });
+
+  it("refuses APP_ENV=production with DEV_USERS_FILE set", () => {
+    expect(() =>
+      loadConfig({ ...DEV, APP_ENV: "production", AUTH_MODE: "cognito", DEV_JWT_SECRET: undefined }),
+    ).toThrow(/DEV_USERS_FILE must not be set when APP_ENV=production/);
+  });
+
   it("never puts the secret in the refusal message", () => {
     const secret = "do-not-print-me";
     let message = "";
@@ -75,6 +88,9 @@ describe("settings", () => {
       DEV_TOKEN_TTL_MINUTES: 60,
       SERVICE_TIMEOUT_SECONDS: 10,
       APP_TIME_ZONE: "Asia/Jerusalem",
+      LOGIN_MAX_FAILURES: 5,
+      LOGIN_LOCK_MINUTES: 15,
+      LOGIN_FAILURE_DELAY_MS: 400,
     });
   });
 
@@ -90,6 +106,9 @@ describe("settings", () => {
     ["COOKIE_SECURE", "yes"],
     ["DEV_TOKEN_TTL_MINUTES", "0"],
     ["SERVICE_TIMEOUT_SECONDS", "soon"],
+    ["LOGIN_MAX_FAILURES", "0"],
+    ["LOGIN_LOCK_MINUTES", "-1"],
+    ["LOGIN_FAILURE_DELAY_MS", "-5"],
   ])("refuses an invalid %s", (key, value) => {
     expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
   });

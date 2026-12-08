@@ -1,0 +1,49 @@
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.head {
+  margin-block-end: var(--s5);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--rule);
+}
+
+.item {
+  border-block-end: 1px solid var(--rule);
+}
+
+.item:last-child {
+  border-block-end: 0;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-block: var(--s3);
+  padding-inline: var(--s2);
+  color: var(--harbor);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.link:hover {
+  background: var(--paper);
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}

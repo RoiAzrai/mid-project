@@ -37,5 +37,10 @@ coverage/
 next-env.d.ts
 *.tsbuildinfo
 
+# Dev login users (scrypt hashes) and the seed's demo passwords: local only, never in git.
+.dev-users.json
+.dev-last-login.json
+.demo-credentials.txt
+
 # Local Compose overrides must never be committed.
 docker-compose.override.yml
