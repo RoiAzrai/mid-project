@@ -696,6 +696,17 @@ check "app.env gets the secret and the bucket" \
 check "instance-deploy never prints the secret or the deploy-check token" no_secret_or_token
 check "instance-deploy never prints the account id" bash -c "! grep -q '$ACCT' '$TMP/out'"
 
+# Docker COPY keeps the checkout's file modes and the containers run as non-root users. The old file
+# stands for one an earlier deploy left at 600, which git does not rewrite.
+checkout_is_readable() {
+  [ -z "$(find "$INST/opt/src" \( -type d ! -perm -o=rx \) -o \( -type f ! -perm -o=r \))" ]
+}
+inst_new
+(umask 077 && mkdir -p "$INST/opt/src/old" && : >"$INST/opt/src/old/main.py")
+inst_deploy "$SHA_A"
+check "the checkout is readable by others, also files left by an earlier deploy" checkout_is_readable
+check "app.env stays mode 600 when the checkout is made readable" mode_600 "$INST/etc/app.env"
+
 # Refusals before the release: the running release (A) is left exactly as it is.
 before=$(release_state)
 FAKE_GIT_FETCH_FAIL=1 inst_deploy "$SHA_B"
