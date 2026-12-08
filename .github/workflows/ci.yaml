@@ -2,14 +2,16 @@ name: ci
 
 # Decision 12: every pull request is checked. No branch or path filter, so no PR
 # can skip CI. Make "ci / all checks passed" the required check on main.
+# workflow_call: cd.yaml runs these same checks before every deploy (M4.4).
 on:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 # uv run from services/<project> must use 3.12, not the runner's newest Python.
@@ -108,11 +110,55 @@ jobs:
           set -e
           python3 ../../ci/audit/audit_gate.py "$RUNNER_TEMP/audit.json" --uv-exit-code "$rc"
 
+  frontend:
+    name: frontend / test
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      # No settings and no secret here: this proves the production guard does not run at build time.
+      - name: Build without any setting
+        run: npm run build
+
+      # Fails only on a critical advisory (M4 decision 4).
+      - name: Audit dependencies
+        run: npm audit --audit-level=critical
+
+  # The AWS setup scripts, against a fake aws: no AWS call and no credentials.
+  deploy-scripts:
+    name: deploy scripts / dry run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck is preinstalled on the Ubuntu runners. -x follows lib.sh through the
+      # "# shellcheck source=lib.sh" directives, found next to each script (SCRIPTDIR).
+      - name: shellcheck
+        run: shellcheck --version && shellcheck -x -P SCRIPTDIR deploy/*.sh deploy/tests/*.sh
+
+      - name: Run the deploy script tests
+        run: bash deploy/tests/test_dry_run.sh
+
   # One stable check name for branch protection, whatever the matrix contains.
   all-passed:
     name: all checks passed
     if: always()
-    needs: [test, auth-copies, audit-selftest, audit]
+    needs: [test, auth-copies, audit-selftest, audit, frontend, deploy-scripts]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any job did not succeed

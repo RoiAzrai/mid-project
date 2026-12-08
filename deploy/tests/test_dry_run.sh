@@ -1,0 +1,750 @@
+#!/usr/bin/env bash
+# Tests for the deploy scripts. No AWS call is possible: a fake `aws` (and fake docker, curl and
+# session-manager-plugin) come first on PATH, only log their arguments and answer from canned data;
+# AWS credentials and config are pointed at nothing. Needs only bash, coreutils, tar and python3.
+# Run from anywhere: bash deploy/tests/test_dry_run.sh
+set -uo pipefail
+
+DEPLOY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$DEPLOY/.." && pwd)"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+failures=0
+
+pass() { echo "ok   - $1"; }
+fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
+check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+
+# --- Fake account (AWS's all-zero dummy, built at runtime so the repo has no 12-digit number) ---
+ACCT=$(printf '%012d' 0)
+OTHER_ACCT=$(printf '%012d' 1)
+
+# --- Fakes ---------------------------------------------------------------------------------------
+mkdir -p "$TMP/bin" "$TMP/home"
+cat >"$TMP/bin/aws" <<'FAKE'
+#!/usr/bin/env bash
+# Fake aws: logs its arguments, answers from canned data, never contacts AWS.
+printf '%s\n' "$*" >>"$FAKE_LOG"
+state=${FAKE_STATE:-empty}
+# run-instances: keep the user data it was given, so the tests can read what the instance would run.
+if [[ "$1 ${2:-}" == "ec2 run-instances" ]]; then
+  prev=""
+  for arg in "$@"; do [[ $prev == --user-data ]] && cp "${arg#file://}" "$FAKE_DIR/user-data.out"; prev=$arg; done
+fi
+if [[ " $* " == *" --dry-run "* ]]; then
+  echo "An error occurred (DryRunOperation) when calling the operation: Request would have succeeded, but DryRun flag is set." >&2
+  exit 254
+fi
+missing() { echo "An error occurred ($1) when calling the operation: not found" >&2; exit 254; }
+query="" prev="" params=""
+for arg in "$@"; do
+  [[ $prev == --query ]] && query=$arg
+  [[ $prev == --parameters ]] && params=${arg#file://}
+  prev=$arg
+done
+have() { [[ $state == existing || $state == noinstance ]]; }
+case "$1 ${2:-}" in
+  "--version "*) echo "aws-cli/2.99.0 Python/3.12 Linux/6 exe/x86_64" ;;
+  "sts get-caller-identity")
+    if [[ $query == Account ]]; then echo "$FAKE_ACCOUNT"
+    else printf '%s\t%s\n' "$FAKE_ACCOUNT" "${FAKE_ARN:-arn:aws:iam::$FAKE_ACCOUNT:user/roi}"; fi ;;
+  "ec2 describe-vpcs") echo vpc-0fake ;;
+  "ec2 describe-subnets") echo subnet-0fake ;;
+  "ec2 describe-security-groups") if have; then echo sg-0fake; else echo None; fi ;;
+  "ec2 describe-security-group-rules")
+    if ! have; then echo ""
+    elif [[ $query == *'!IsEgress'* ]]; then echo sgr-0in80
+    elif [[ $query == *'!('* ]]; then echo ""
+    else echo sgr-0out443; fi ;;
+  "ec2 describe-addresses")
+    if ! have; then echo None
+    elif [[ $query == *'Addresses[0]'* ]]; then printf 'eipalloc-0fake\t198.51.100.7\teipassoc-0fake\ti-0fake\n'
+    else echo eipalloc-0fake; fi ;;
+  "ec2 describe-instances") if [[ $state == existing ]]; then echo i-0fake; fi ;;
+  "ec2 describe-volumes") if have; then echo vol-0fake; fi ;;
+  "dynamodb describe-table") have || missing ResourceNotFoundException ;;
+  "s3api head-bucket")
+    have || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
+  "s3api list-object-versions")
+    # Dry run counts; a real teardown gets one version the first time, then an empty bucket.
+    if [[ $query == length* ]]; then echo 3
+    elif [[ ! -f $FAKE_DIR/listed ]]; then : >"$FAKE_DIR/listed"; echo '{"Objects":[{"Key":"pdf/x","VersionId":"null"}],"Quiet":true}'
+    else echo '{"Objects":[],"Quiet":true}'; fi ;;
+  "secretsmanager describe-secret") have || missing ResourceNotFoundException ;;
+  "iam get-role") have || missing NoSuchEntity ;;
+  "iam get-instance-profile") if have; then echo therabrief-ec2; else missing NoSuchEntity; fi ;;
+  "iam get-open-id-connect-provider")
+    have || missing NoSuchEntity
+    case $query in
+      *Tags*) echo "${FAKE_OIDC_TAG:-therabrief}" ;;
+      *ClientIDList*) echo "${FAKE_OIDC_CLIENTS:-sts.amazonaws.com}" ;;
+    esac ;;
+  "iam list-role-policies")
+    if [[ " $* " == *" therabrief-github-deploy "* ]]; then echo therabrief-github-deploy; else echo therabrief-ec2-app; fi ;;
+  "iam list-attached-role-policies")
+    if [[ " $* " == *" therabrief-github-deploy "* ]]; then echo None; else echo arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore; fi ;;
+  "secretsmanager get-secret-value") echo "$FAKE_SECRET" ;;
+  "ssm send-command") cp "$params" "$FAKE_DIR/params.json"; echo cmd-0fake ;;
+  "ssm get-command-invocation")
+    case $query in Status) echo Success ;; StandardOutputContent) echo "deployed" ;; *) echo "" ;; esac ;;
+  *) : ;;
+esac
+FAKE
+# Fake docker: logs its arguments. For instance-deploy.sh it plays Compose in the current folder:
+# the release's tag is IMAGE_TAG from the environment (a build) or from ./.env (up, exec). The deploy
+# check fails while that tag is FAKE_BAD_TAG (or "all"); the build fails when FAKE_BUILD_FAIL=1;
+# `image inspect` finds the images of the SHAs listed in FAKE_PRESENT.
+cat >"$TMP/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+tag=${IMAGE_TAG:-$(sed -n 's/^IMAGE_TAG=//p' .env 2>/dev/null)}
+args="$*"
+printf 'docker %s [tag=%s]\n' "${args//$'\n'/ }" "$tag" >>"$FAKE_LOG"
+bad=${FAKE_BAD_TAG:-none}
+case "$1 ${2:-}" in
+  "compose exec")
+    if [[ " $* " == *" auth.py "* ]]; then echo "$FAKE_TOKEN"
+    elif [[ $bad == all || $tag == "$bad" ]]; then echo "http://records:8002/patients 500"; exit 1
+    else printf 'http://records:8002/patients 200\nhttp://appointments:8001/slots 200\n'; fi ;;
+  "compose build") [[ ${FAKE_BUILD_FAIL:-0} != 1 ]] || { echo "fake build error" >&2; exit 1; } ;;
+  "image inspect") image=${!#}; [[ " ${FAKE_PRESENT:-} " == *" ${image##*:} "* ]] || exit 1 ;;
+  "image ls") [[ -z ${FAKE_IMAGES:-} ]] || printf '%s\n' "$FAKE_IMAGES" ;;
+esac
+FAKE
+# Fake git and df for instance-deploy.sh only (in their own folder: other scripts use the real git).
+# Fake git logs its arguments. The remote has the commits in FAKE_GIT_COMMITS;
+# those in FAKE_GIT_OFF_BRANCH are not on the allowed branch. Fetch fails when FAKE_GIT_FETCH_FAIL=1.
+# Checkout copies the repository's docker-compose.yml and deploy/app.env.ec2 into the folder;
+# FAKE_GIT_HEAD makes HEAD point somewhere else afterwards.
+mkdir -p "$TMP/instbin"
+cat >"$TMP/instbin/git" <<'FAKE'
+#!/usr/bin/env bash
+printf 'git %s\n' "$*" >>"$FAKE_LOG"
+dir=.
+if [[ $1 == -C ]]; then dir=$2; shift 2; fi
+case $1 in
+  init) mkdir -p "${!#}/.git" ;;
+  fetch) [[ ${FAKE_GIT_FETCH_FAIL:-0} != 1 ]] || { echo "fatal: unable to access the remote" >&2; exit 128; } ;;
+  cat-file) [[ " ${FAKE_GIT_COMMITS:-} " == *" ${3%%^*} "* ]] ;;
+  merge-base) [[ " ${FAKE_GIT_OFF_BRANCH:-} " != *" $3 "* ]] ;;
+  checkout)
+    mkdir -p "$dir/deploy"
+    cp "$FAKE_REPO/docker-compose.yml" "$dir/"
+    cp "$FAKE_REPO/deploy/app.env.ec2" "$dir/deploy/"
+    echo "${!#}" >"$dir/.git/fake-head" ;;
+  rev-parse) echo "${FAKE_GIT_HEAD:-$(cat "$dir/.git/fake-head")}" ;;
+esac
+FAKE
+# Fake df: the instance's free disk is FAKE_FREE_GB (default plenty).
+# shellcheck disable=SC2016 # $FAKE_FREE_GB belongs to the generated fake
+printf '#!/usr/bin/env bash\nprintf "Filesystem 1G-blocks Used Available Capacity Mounted on\\n/dev/fake 30G 10G %%sG 34%%%% /\\n" "${FAKE_FREE_GB:-20}"\n' >"$TMP/instbin/df"
+# shellcheck disable=SC2016 # $* and $FAKE_LOG belong to the generated fake, not to this script
+printf '#!/usr/bin/env bash\nprintf "session-manager-plugin %%s\\n" "$*" >>"$FAKE_LOG"\n' >"$TMP/bin/session-manager-plugin"
+printf '#!/usr/bin/env bash\necho "curl must not be called" >&2\nexit 1\n' >"$TMP/bin/curl"
+chmod +x "$TMP/bin/"* "$TMP/instbin/"*
+
+# Dummy settings. A real deploy/deploy.env, if any, is never read.
+write_env() {
+  cat >"$TMP/deploy.env" <<EOF
+EXPECTED_ACCOUNT_ID=$ACCT
+EXPECTED_USER_ARN_SUFFIX=:user/roi
+AWS_REGION=${1:-us-east-1}
+INSTANCE_TYPE=t3.xlarge
+VOLUME_GB=30
+SWAP_MB=2048
+COMPOSE_VERSION=2.0.0
+COMPOSE_SHA256=$(printf '%064d' 0)
+BUILDX_VERSION=0.0.1
+BUILDX_SHA256=$(printf '%064d' 1)
+DEPLOY_WAIT_SECONDS=180
+DEPLOY_CHECK_TIMEOUT_SECONDS=10
+SSM_DEPLOY_TIMEOUT_SECONDS=1200
+REPO_URL=https://github.com/example/repo.git
+DEPLOY_BRANCH=main
+MIN_FREE_DISK_GB=5
+BUILD_CACHE_KEEP_GB=3
+EOF
+}
+write_env
+
+# No real credentials or config can be found, even if the fake were bypassed.
+export PATH="$TMP/bin:$PATH" HOME="$TMP/home" DEPLOY_ENV="$TMP/deploy.env" FAKE_DIR="$TMP"
+export AWS_CONFIG_FILE="$TMP/none" AWS_SHARED_CREDENTIALS_FILE="$TMP/none" AWS_EC2_METADATA_DISABLED=true
+unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
+# The same results inside GitHub Actions and on a laptop: each test sets these itself.
+unset GITHUB_ACTIONS GITHUB_OUTPUT GITHUB_REF CD_ENABLED DEPLOY_ROLE_ARN DEPLOY_REGION INPUT_SHA DRY_RUN
+# Values the tests look for in the output: they must never show up there.
+FAKE_SECRET="fake-dev-jwt-secret-$(printf 'q%.0s' {1..24})"
+export FAKE_SECRET FAKE_TOKEN="fake-deploy-check-token-zz"
+
+# deploy SCRIPT STATE DRY_RUN [ARGS...]: runs a script; output in $TMP/out, aws calls in $TMP/log.
+# DRY_RUN "unset" runs the script with no DRY_RUN in its environment, to test the default.
+deploy() {
+  local script=$1 state=$2 dry=$3
+  shift 3
+  local -a dry_env=("DRY_RUN=$dry")
+  [[ $dry == unset ]] && dry_env=()
+  : >"$TMP/log"
+  rm -f "$TMP/listed"
+  env -u DRY_RUN FAKE_LOG="$TMP/log" FAKE_STATE="$state" FAKE_ACCOUNT="${FAKE_ACCOUNT:-$ACCT}" "${dry_env[@]}" \
+    bash "$DEPLOY/$script" "$@" >"$TMP/out" 2>&1
+}
+out_has() { grep -Fq -- "$1" "$TMP/out"; }
+# A call that changes something, run for real (EC2 --dry-run probes are allowed).
+MUTATING='^[a-z0-9]+ (create|put|delete|attach|detach|add|remove|update|terminate|release|authorize|revoke|run|allocate|associate|disassociate|send|tag|start|stop)-'
+log_has_no_changes() { ! grep -v -- ' --dry-run' "$TMP/log" | grep -Eq "$MUTATING"; }
+
+# --- 1. Static checks ----------------------------------------------------------------------------
+check "the fake aws is the one on PATH" [ "$(command -v aws)" = "$TMP/bin/aws" ]
+for f in "$DEPLOY"/*.sh "$DEPLOY"/tests/*.sh; do
+  check "bash -n $(basename "$f")" bash -n "$f"
+done
+check "no script calls aws by absolute path" bash -c "! grep -En '/(usr/)?(local/)?bin/aws' '$DEPLOY'/*.sh"
+for f in "$DEPLOY"/iam/*.json; do
+  check "valid JSON: iam/$(basename "$f")" python3 -m json.tool "$f" >/dev/null
+done
+check "IAM JSON has no 12-digit account id" bash -c "! grep -Eq '[0-9]{12}' '$DEPLOY'/iam/*.json"
+# shellcheck disable=SC2016
+check "app.env.ec2 table names match lib.sh" bash -c '
+  for key in PATIENTS_TABLE NOTES_TABLE APPOINTMENTS_TABLE; do
+    lib=$(sed -n "s/^readonly $key=//p" "$1/lib.sh" | tr -d "\""); env=$(sed -n "s/^$key=//p" "$1/app.env.ec2")
+    [ -n "$lib" ] && [ "$lib" = "$env" ] || exit 1
+  done
+  [ "$(sed -n "s/^readonly APPOINTMENTS_INDEX=//p" "$1/lib.sh" | tr -d "\"")" = "$(sed -n "s/^APPOINTMENTS_PATIENT_INDEX=//p" "$1/app.env.ec2")" ]' _ "$DEPLOY"
+check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET)=' '$DEPLOY/app.env.ec2'"
+
+# json_check FILE EXPR: a Python expression over the policy `d`, its statements `st` and all `actions`.
+json_check() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+st = d["Statement"]
+def listify(x): return x if isinstance(x, list) else [x]
+actions = [a for s in st for a in listify(s["Action"])]
+sys.exit(0 if eval("(" + sys.argv[2] + ")") else 1)
+PY
+}
+TRUST="$DEPLOY/iam/github-trust.json"
+GH_POLICY="$DEPLOY/iam/github-deploy-policy.json"
+check "github trust: only AssumeRoleWithWebIdentity from the GitHub OIDC provider" json_check "$TRUST" \
+  'len(st) == 1 and st[0]["Effect"] == "Allow" and actions == ["sts:AssumeRoleWithWebIdentity"]
+   and st[0]["Principal"] == {"Federated": "arn:aws:iam::ACCT:oidc-provider/token.actions.githubusercontent.com"}'
+check "github trust: sub is exactly this repo's main branch" json_check "$TRUST" \
+  'st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:sub"] == "repo:RoiAzrai/mid-project:ref:refs/heads/main"'
+check "github trust: StringEquals only, never StringLike" json_check "$TRUST" 'list(st[0]["Condition"]) == ["StringEquals"]'
+check "github trust: the audience is sts.amazonaws.com" json_check "$TRUST" \
+  'st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"'
+check "github trust: no wildcard" bash -c "! grep -Fq '*' '$TRUST'"
+check "github policy: Allow statements only" json_check "$GH_POLICY" 'all(s["Effect"] == "Allow" for s in st)'
+check "github policy: no wildcard action" json_check "$GH_POLICY" 'all(a != "*" and not a.endswith("*") for a in actions)'
+check "github policy: no IAM, STS, Secrets Manager, S3, DynamoDB or SSM sessions" json_check "$GH_POLICY" \
+  'not any(a.split(":")[0] in ("iam", "sts", "secretsmanager", "s3", "dynamodb") for a in actions)
+   and not any(a.startswith("ssm:") and "Session" in a for a in actions)'
+check "github policy: SendCommand only on the tagged instance with AWS-RunShellScript" json_check "$GH_POLICY" \
+  '[(listify(s["Resource"]), s.get("Condition")) for s in st if "ssm:SendCommand" in listify(s["Action"])] == [
+     (["arn:aws:ec2:us-east-1:ACCT:instance/*"], {"StringEquals": {"ssm:resourceTag/Project": "therabrief"}}),
+     (["arn:aws:ssm:us-east-1::document/AWS-RunShellScript"], None)]
+   and all(listify(s["Action"]) == ["ssm:SendCommand"] for s in st if "ssm:SendCommand" in listify(s["Action"]))'
+check "github policy: resource * only for the 2 calls that need it, in us-east-1" json_check "$GH_POLICY" \
+  'all(sorted(listify(s["Action"])) == ["ec2:DescribeInstances", "ssm:GetCommandInvocation"]
+       and s["Condition"] == {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}
+       for s in st if "*" in listify(s["Resource"]))'
+check "github policy: only ec2:DescribeInstances, ssm:SendCommand and ssm:GetCommandInvocation" json_check "$GH_POLICY" \
+  'sorted(set(actions)) == ["ec2:DescribeInstances", "ssm:GetCommandInvocation", "ssm:SendCommand"]'
+for f in "$DEPLOY"/iam/*.json; do
+  check "no ecr: action in any IAM policy file: iam/$(basename "$f")" bash -c "! grep -Eiq '\"ecr:|arn:aws:ecr|\\<ecr\\>' '$f'"
+done
+# shellcheck disable=SC2016
+check "deploy.ci.env settings match deploy.env.example" bash -c '
+  for key in DEPLOY_WAIT_SECONDS DEPLOY_CHECK_TIMEOUT_SECONDS SSM_DEPLOY_TIMEOUT_SECONDS REPO_URL DEPLOY_BRANCH \
+    MIN_FREE_DISK_GB BUILD_CACHE_KEEP_GB; do
+    a=$(sed -n "s/^$key=//p" "$1/deploy.ci.env"); b=$(sed -n "s/^$key=//p" "$1/deploy.env.example")
+    [ -n "$a" ] && [ "$a" = "$b" ] || exit 1
+  done' _ "$DEPLOY"
+check "deploy.ci.env deploys main only" grep -qx 'DEPLOY_BRANCH=main' "$DEPLOY/deploy.ci.env"
+check "docker-compose.yml names its images without a registry" bash -c "
+  [ \"\$(grep -cE '^    image: (records|appointments|ai|frontend):\\\$\\{IMAGE_TAG:-local\\}$' '$REPO/docker-compose.yml')\" -eq 4 ] &&
+  ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml' && ! grep -q 'ECR_REGISTRY' '$REPO/.env.example'"
+check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
+
+# --- 1b. Workflows (grep: actionlint is not on the runners) ----------------------------------------
+# Names of the deleted ECR scripts, built from parts so this file never contains them itself.
+gone_a="30-""ecr"; gone_b="push-""images"
+CD="$REPO/.github/workflows/cd.yaml"
+CI="$REPO/.github/workflows/ci.yaml"
+check "cd.yaml never runs on pull requests" bash -c "! grep -q 'pull_request' '$CD'"
+check "cd.yaml runs on push to main and by hand" \
+  bash -c "grep -Eq '^  push:' '$CD' && grep -Eq '^    branches: \[main\]$' '$CD' && grep -Eq '^  workflow_dispatch:' '$CD'"
+check "cd.yaml never cancels a running deploy" grep -Eq '^  cancel-in-progress: false$' "$CD"
+check "cd.yaml top-level permissions are contents: read" bash -c "grep -A1 -E '^permissions:' '$CD' | grep -Eq '^  contents: read$'"
+# shellcheck disable=SC2016
+check "cd.yaml: id-token: write only in the deploy job" bash -c '
+  [ "$(grep -c "id-token: write" "$1")" -eq 1 ] || exit 1
+  deploy=$(grep -n "^  deploy:" "$1" | cut -d: -f1); token=$(grep -n "id-token: write" "$1" | cut -d: -f1)
+  [ -n "$deploy" ] && [ "$token" -gt "$deploy" ] && ! sed -n "$((deploy + 1)),\$p" "$1" | grep -Eq "^  [a-z-]+:$"' _ "$CD"
+check "cd.yaml: configure-aws-credentials pinned to a commit SHA" \
+  grep -Eq 'uses: aws-actions/configure-aws-credentials@[0-9a-f]{40}( |$)' "$CD"
+check "cd.yaml masks the account id" grep -Eq '^ +mask-aws-account-id: true$' "$CD"
+suffix=$(sed -n 's/^EXPECTED_USER_ARN_SUFFIX=//p' "$DEPLOY/deploy.ci.env")
+check "deploy.ci.env accepts only the GitHub role's CD session" \
+  bash -c "[[ '$suffix' == :assumed-role/therabrief-github-deploy/* ]] && grep -q 'readonly GITHUB_ROLE_NAME=\"therabrief-github-deploy\"' '$DEPLOY/lib.sh'"
+check "cd.yaml role-session-name matches deploy.ci.env" grep -Eq "^ +role-session-name: ${suffix##*/}$" "$CD"
+# shellcheck disable=SC2016
+check "cd.yaml sets DRY_RUN=0" bash -c '
+  deploy=$(grep -n "^  deploy:" "$1" | cut -d: -f1)
+  [ -n "$deploy" ] && sed -n "$((deploy + 1)),\$p" "$1" | grep -Eq "^      DRY_RUN: \"0\"$"' _ "$CD"
+check "cd.yaml uses ssm-deploy.sh" grep -q 'deploy/ssm-deploy.sh' "$CD"
+check "the CD workflow never builds or pushes" bash -c "! grep -v '^ *#' '$CD' | grep -Eiq 'docker|buildx|compose build|$gone_b|\\<ecr\\>'"
+# shellcheck disable=SC2016 # $0 and RLENGTH belong to awk, not to this script
+check "cd.yaml: no \${{ }} expression inside a run: script" awk '
+  /^[[:space:]]*(- )?run:/ { match($0, /^[[:space:]]*/); ind = RLENGTH; inrun = 1; if ($0 ~ /\$\{\{/) bad = 1; next }
+  inrun && $0 !~ /^[[:space:]]*$/ { match($0, /^[[:space:]]*/); if (RLENGTH <= ind) inrun = 0; else if ($0 ~ /\$\{\{/) bad = 1 }
+  END { exit bad }' "$CD"
+check "ci.yaml still runs on every pull request and can be called by cd.yaml" \
+  bash -c "grep -Eq '^  pull_request:' '$CI' && grep -Eq '^  workflow_call:' '$CI'"
+
+# --- 2. Identity guard: wrong account, root, wrong user, wrong region all stop before any change --
+FAKE_ACCOUNT=$OTHER_ACCT deploy 20-data.sh empty 0
+check "wrong account is refused" bash -c "grep -q 'wrong AWS account' '$TMP/out' && ! grep -Eq '$MUTATING' '$TMP/log'"
+FAKE_ARN="arn:aws:iam::$ACCT:root" deploy 20-data.sh empty 0
+check "root is refused" bash -c "grep -q 'refusing to run as the root user' '$TMP/out' && ! grep -Eq '$MUTATING' '$TMP/log'"
+FAKE_ARN="arn:aws:iam::$ACCT:user/someone" deploy 20-data.sh empty 0
+check "another IAM user is refused" bash -c "grep -q 'wrong identity' '$TMP/out' && ! grep -Eq '$MUTATING' '$TMP/log'"
+write_env eu-west-1
+deploy 20-data.sh empty 0
+check "another region is refused" bash -c "grep -q 'AWS_REGION must be us-east-1' '$TMP/out' && [ ! -s '$TMP/log' ]"
+write_env
+DEPLOY_ENV="$TMP/missing.env" deploy 20-data.sh empty 1
+check "a missing deploy.env is refused" out_has "missing $TMP/missing.env"
+# Every script that calls aws from a laptop or CI checks the identity (instance-deploy.sh and
+# user-data.sh run on the instance with its own role; cd-check.sh never calls aws).
+# shellcheck disable=SC2016 # $1 and $f belong to the inner bash
+check "every script that calls aws checks the identity" bash -c '
+  for f in "$1"/*.sh; do
+    case $(basename "$f") in lib.sh | instance-deploy.sh | user-data.sh | cd-check.sh) continue ;; esac
+    grep -Eq "^ *check_identity$" "$f" || { echo "no check_identity: $f"; exit 1; }
+  done' _ "$DEPLOY"
+for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "40-iam.sh" "45-github-oidc.sh" \
+  "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
+  "99-teardown.sh --yes $ACCT"; do
+  read -r script args <<<"$spec"
+  # shellcheck disable=SC2086 # $args is a list of words on purpose
+  FAKE_ACCOUNT=$OTHER_ACCT deploy "$script" existing 0 $args
+  check "$script refuses another account, even with DRY_RUN=0" \
+    bash -c "grep -q 'wrong AWS account' '$TMP/out' && ! grep -Eq '$MUTATING' '$TMP/log'"
+done
+
+# --- 2b. Dry run by default: with DRY_RUN unset, every script prints its changes and makes none -----
+NO_DRY_SHA=$(printf 'b%.0s' {1..40})
+for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
+  "50-ec2.sh empty" "set-my-ip.sh existing 203.0.113.50" "ssm-deploy.sh existing $NO_DRY_SHA" \
+  "99-teardown.sh existing --yes $ACCT"; do
+  read -r script state args <<<"$spec"
+  # shellcheck disable=SC2086 # $args is a list of words on purpose
+  deploy "$script" "$state" unset $args
+  check "with no DRY_RUN set nothing is changed: $script" bash -c "out_has() { grep -Fq -- \"\$1\" '$TMP/out'; }
+    out_has 'DRY RUN' && out_has 'DRY_RUN=0' && ! grep -v -- ' --dry-run' '$TMP/log' | grep -Eq '$MUTATING'"
+done
+deploy ssm-deploy.sh existing unset "$NO_DRY_SHA"
+check "with no DRY_RUN set ssm-deploy sends nothing" out_has "dry run: nothing was sent"
+deploy 99-teardown.sh existing unset --yes "$ACCT"
+check "with no DRY_RUN set teardown --yes says how to delete for real" out_has "To delete everything: DRY_RUN=0"
+
+# --- 3. Fresh account, DRY_RUN=1: every create is printed, nothing is changed -------------------
+deploy 00-preflight.sh empty 1
+check "00-preflight passes" out_has "preflight passed"
+
+deploy 10-network.sh empty 1 300.1.2.3
+check "10-network refuses a bad IP" out_has "not an IPv4 address"
+deploy 10-network.sh empty 1 203.0.113.9
+check "10-network dry run: no change made" log_has_no_changes
+for want in "create-security-group" "revoke-security-group-egress" "authorize-security-group-egress" \
+  "CidrIp=203.0.113.9/32,Description=owner-ip" "allocate-address" "Key=Project,Value=therabrief"; do
+  check "10-network prints $want" out_has "$want"
+done
+
+deploy 20-data.sh empty 1
+check "20-data dry run: no change made" log_has_no_changes
+check "20-data prints 3 create-table" [ "$(grep -c 'create-table' "$TMP/out")" -eq 3 ]
+for want in "AttributeName=sk,AttributeType=S" "patient-index" "PAY_PER_REQUEST" "create-bucket" \
+  "BlockPublicAcls=true" "AES256" "aws:SecureTransport" "http://localhost:8080" "AbortIncompleteMultipartUpload" \
+  "create-secret" "--secret-string file://"; do
+  check "20-data prints $want" out_has "$want"
+done
+check "20-data never shows a secret value on a command line" bash -c "! grep -E 'secret-string [^f]' '$TMP/out'"
+
+deploy 40-iam.sh empty 1
+check "40-iam dry run: no change made" log_has_no_changes
+for want in create-role put-role-policy "attach-role-policy" "AmazonSSMManagedInstanceCore" \
+  create-instance-profile add-role-to-instance-profile; do
+  check "40-iam prints $want" out_has "$want"
+done
+
+deploy 45-github-oidc.sh empty 1
+check "45-github-oidc dry run: no change made" log_has_no_changes
+for want in create-open-id-connect-provider "--url https://token.actions.githubusercontent.com" \
+  "--client-id-list sts.amazonaws.com" "create-role --role-name therabrief-github-deploy" \
+  "put-role-policy --role-name therabrief-github-deploy" "Key=Project,Value=therabrief"; do
+  check "45-github-oidc prints $want" out_has "$want"
+done
+check "45-github-oidc prints the command for the role ARN, not the ARN" \
+  bash -c "grep -q 'get-role --role-name therabrief-github-deploy --query Role.Arn' '$TMP/out' && ! grep -q ':role/therabrief-github-deploy' '$TMP/out'"
+
+deploy 50-ec2.sh empty 1
+check "50-ec2 dry run: no change made" log_has_no_changes
+for want in run-instances "HttpTokens=required" "HttpPutResponseHopLimit=2" "Encrypted=true" \
+  "CpuCredits=standard" "al2023-ami-kernel-default-x86_64" associate-address; do
+  check "50-ec2 prints $want" out_has "$want"
+done
+
+# --- 4. Everything exists, DRY_RUN=1: the scripts are idempotent ---------------------------------
+for s in 10-network.sh 20-data.sh 40-iam.sh 45-github-oidc.sh 50-ec2.sh; do
+  if [[ $s == 10-network.sh ]]; then deploy "$s" existing 1 203.0.113.9; else deploy "$s" existing 1; fi
+  check "$s re-run: exit 0" grep -q ' done' "$TMP/out"
+  check "$s re-run: no change made" log_has_no_changes
+  check "$s re-run: creates nothing" bash -c "! grep -Eq 'create-|run-instances|allocate-address|associate-address' '$TMP/out'"
+done
+deploy 50-ec2.sh existing 1
+check "50-ec2 re-run says it will not launch a second one" out_has "not launching a second one"
+deploy 10-network.sh existing 1 203.0.113.9
+check "10-network re-run: EC2 checks permissions with --dry-run" grep -q 'authorize-security-group-ingress.* --dry-run' "$TMP/log"
+
+deploy 45-github-oidc.sh existing 1
+check "45-github-oidc re-run: the trust policy is rewritten" out_has "update-assume-role-policy --role-name therabrief-github-deploy"
+check "45-github-oidc leaves a provider that has the audience alone" bash -c "! grep -q add-client-id '$TMP/out'"
+FAKE_OIDC_CLIENTS=other.example deploy 45-github-oidc.sh existing 1
+check "45-github-oidc adds the sts.amazonaws.com audience when it is missing" \
+  out_has "add-client-id-to-open-id-connect-provider"
+
+# The user data the instance would run: every placeholder is filled, and a missing or badly formed
+# plugin setting stops 50-ec2.sh before any AWS call (fail closed).
+rm -f "$TMP/user-data.out"
+deploy 50-ec2.sh noinstance 1
+check "no placeholder left in user-data" bash -c "[ -s '$TMP/user-data.out' ] && ! grep -Eq '__[A-Z0-9_]+__' '$TMP/user-data.out'"
+check "user-data gets the Compose and buildx versions and checksums" bash -c "
+  grep -qx 'COMPOSE_VERSION=\"2.0.0\"' '$TMP/user-data.out' && grep -qx 'COMPOSE_SHA256=\"$(printf '%064d' 0)\"' '$TMP/user-data.out' &&
+  grep -qx 'BUILDX_VERSION=\"0.0.1\"' '$TMP/user-data.out' && grep -qx 'BUILDX_SHA256=\"$(printf '%064d' 1)\"' '$TMP/user-data.out'"
+check "50-ec2 launches the instance type and disk from the settings" bash -c "
+  grep -q 'run-instances' '$TMP/log' && grep -q -- '--instance-type t3.xlarge' '$TMP/log' && grep -q 'VolumeSize=30,VolumeType=gp3' '$TMP/log'"
+check "every placeholder of user-data.sh is filled by 50-ec2.sh" bash -c "
+  for p in \$(grep -o '__[A-Z0-9_]*__' '$DEPLOY/user-data.sh' | sort -u); do grep -q \"\$p\" '$DEPLOY/50-ec2.sh' || exit 1; done"
+for key in COMPOSE_VERSION COMPOSE_SHA256 BUILDX_VERSION BUILDX_SHA256; do
+  grep -v "^$key=" "$TMP/deploy.env" >"$TMP/no-ec2.env"
+  DEPLOY_ENV="$TMP/no-ec2.env" deploy 50-ec2.sh empty 1
+  check "50-ec2 requires $key (fails closed, no AWS call)" bash -c "grep -q '$key is not set' '$TMP/out' && [ ! -s '$TMP/log' ]"
+done
+for bad in "BUILDX_VERSION=v0.1.0" "BUILDX_VERSION=0.1" "BUILDX_SHA256=abc" "BUILDX_SHA256=$(printf 'G%.0s' {1..64})" \
+  "COMPOSE_SHA256=abc"; do
+  grep -v "^${bad%%=*}=" "$TMP/deploy.env" >"$TMP/bad-ec2.env"
+  printf '%s\n' "$bad" >>"$TMP/bad-ec2.env"
+  DEPLOY_ENV="$TMP/bad-ec2.env" deploy 50-ec2.sh empty 1
+  check "50-ec2 refuses $bad (fails closed, no AWS call)" bash -c "grep -q 'ERROR' '$TMP/out' && [ ! -s '$TMP/log' ]"
+done
+UD="$DEPLOY/user-data.sh"
+check "user-data checks both plugins against their sha256 and stops on a mismatch" bash -c "
+  grep -q '^set -euo pipefail' '$UD' && [ \"\$(grep -c 'sha256sum -c -' '$UD')\" -eq 2 ] &&
+  grep -q 'COMPOSE_SHA256}  /tmp/docker-compose' '$UD' && grep -q 'BUILDX_SHA256}  /tmp/docker-buildx' '$UD'"
+check "git is installed in user-data" grep -Eq '^dnf install -y docker git$' "$UD"
+check "the ECR credential helper is gone from user-data" bash -c "
+  ! grep -Eiq '\\<ecr\\>|ecr-login|amazon-ecr|credsStore|credential' '$UD' && ! grep -q '/root/.docker/config.json' '$UD'"
+check "the deleted scripts are not referenced anywhere in deploy/" bash -c "
+  ! grep -rEn '$gone_a|$gone_b' '$DEPLOY' && [ ! -e '$DEPLOY/$gone_a.sh' ] && [ ! -e '$DEPLOY/$gone_b.sh' ]"
+
+deploy set-my-ip.sh existing 1 203.0.113.50
+check "set-my-ip replaces the old port-80 rule" bash -c "grep -q 'revoke-security-group-ingress.*sgr-0in80' '$TMP/out' && grep -q 'CidrIp=203.0.113.50/32' '$TMP/out'"
+check "set-my-ip dry run: no change made" log_has_no_changes
+
+# --- 5. ssm-deploy ----------------------------------------------------------------------------------
+deploy ssm-deploy.sh existing 1 not-a-sha
+check "ssm-deploy refuses a short SHA" out_has "usage:"
+SHA=$(printf 'a%.0s' {1..40})
+deploy ssm-deploy.sh existing 1 "$SHA"
+check "ssm-deploy dry run: nothing sent" log_has_no_changes
+check "ssm-deploy dry run: the payload is only instance-deploy.sh" \
+  bash -c "grep -Eq 'payload files: instance-deploy.sh *$' '$TMP/out'"
+# Real mode, still against the fake: checks the command that would reach SSM.
+deploy ssm-deploy.sh existing 0 "$SHA"
+check "ssm-deploy sends one command" grep -q '^ssm send-command' "$TMP/log"
+check "ssm-deploy parameters are valid JSON" python3 -m json.tool "$TMP/params.json" >/dev/null
+mkdir -p "$TMP/payload"
+python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commands"][0])' "$TMP/params.json" >"$TMP/command"
+sed -E 's/.*echo ([A-Za-z0-9+/=]+) \| base64.*/\1/' "$TMP/command" | base64 -d | tar -xz -C "$TMP/payload"
+check "payload holds only instance-deploy.sh" bash -c "[ \"\$(ls -A '$TMP/payload')\" = instance-deploy.sh ]"
+check "payload instance-deploy.sh is the repo's" cmp -s "$DEPLOY/instance-deploy.sh" "$TMP/payload/instance-deploy.sh"
+check "the SSM command carries the repository, branch, disk and cache settings" bash -c "
+  grep -q 'REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 ' '$TMP/command'"
+check "the SSM command has the configured timeout" grep -q '"executionTimeout":\["1200"\]' "$TMP/params.json"
+check "the SSM command carries the SHA and no account id" \
+  bash -c "grep -q 'DEPLOY_SHA=$SHA' '$TMP/command' && ! grep -q '$ACCT' '$TMP/command'"
+check "instance-deploy.sh never uses set -x" bash -c "! grep -v '^ *#' '$DEPLOY/instance-deploy.sh' | grep -Eq 'set -[a-z]*x'"
+
+# Settings that reach a root shell on the instance: anything unusual is refused before any AWS call.
+# deploy.env is sourced, so the values are quoted here: a test must never run what they contain.
+for bad in "DEPLOY_BRANCH='main;touch x'" "DEPLOY_BRANCH='--upload-pack=x'" "DEPLOY_BRANCH=''" \
+  "REPO_URL='git@github.com:x/y.git'" "REPO_URL='https://github.com/x/y.git;touch x'" "REPO_URL='https://x/a b'" \
+  "MIN_FREE_DISK_GB='five'" "BUILD_CACHE_KEEP_GB='-1'"; do
+  grep -v "^${bad%%=*}=" "$TMP/deploy.env" >"$TMP/bad.env"
+  printf '%s\n' "$bad" >>"$TMP/bad.env"
+  DEPLOY_ENV="$TMP/bad.env" deploy ssm-deploy.sh existing 0 "$SHA"
+  check "ssm-deploy refuses $bad before any AWS call" bash -c "grep -q 'ERROR' '$TMP/out' && [ ! -s '$TMP/log' ]"
+done
+
+GITHUB_ACTIONS=true deploy ssm-deploy.sh existing 0 "$SHA"
+check "ssm-deploy masks the instance id in GitHub Actions" out_has "::add-mask::i-0fake"
+deploy ssm-deploy.sh existing 0 "$SHA"
+check "ssm-deploy prints no mask command outside GitHub Actions" bash -c "! grep -q '::add-mask::' '$TMP/out'"
+
+# --- 5b. The CD identity: deploy.ci.env as cd.yaml builds it (no EC2 settings) --------------------
+{ cat "$DEPLOY/deploy.ci.env"; printf 'AWS_REGION=us-east-1\nEXPECTED_ACCOUNT_ID=%s\n' "$ACCT"; } >"$TMP/ci.env"
+CD_ARN="arn:aws:sts::$ACCT:assumed-role/therabrief-github-deploy/therabrief-cd"
+FAKE_ARN=$CD_ARN DEPLOY_ENV="$TMP/ci.env" deploy ssm-deploy.sh existing 0 "$SHA"
+check "the CD session is accepted with the CI settings" bash -c "grep -q 'identity ok' '$TMP/out' && grep -q '^ssm send-command' '$TMP/log'"
+for arn in "arn:aws:sts::$ACCT:assumed-role/therabrief-github-deploy/other-session" \
+  "arn:aws:sts::$ACCT:assumed-role/other-role/therabrief-cd" "arn:aws:iam::$ACCT:user/roi"; do
+  FAKE_ARN=$arn DEPLOY_ENV="$TMP/ci.env" deploy ssm-deploy.sh existing 0 "$SHA"
+  check "the CI settings refuse ${arn#*:"$ACCT":}" \
+    bash -c "grep -q 'wrong identity' '$TMP/out' && ! grep -Eq '$MUTATING' '$TMP/log'"
+done
+
+# --- 6. Teardown -----------------------------------------------------------------------------------
+deploy 99-teardown.sh existing 0
+check "teardown without --yes is a dry run" out_has "DRY RUN finished: nothing was deleted"
+check "teardown without --yes: no change made" log_has_no_changes
+for want in terminate-instances release-address delete-security-group delete-instance-profile \
+  delete-role-policy detach-role-policy delete-role delete-bucket delete-secret "--force-delete-without-recovery" \
+  "delete-role-policy --role-name therabrief-github-deploy" "delete-role --role-name therabrief-github-deploy" \
+  delete-open-id-connect-provider; do
+  check "teardown dry run prints $want" out_has "$want"
+done
+FAKE_OIDC_TAG=None deploy 99-teardown.sh existing 0
+check "teardown leaves an OIDC provider that is not tagged Project=therabrief" \
+  bash -c "grep -q 'not tagged Project=therabrief: left in place' '$TMP/out' && ! grep -q delete-open-id-connect-provider '$TMP/out'"
+check "teardown dry run prints 4 delete-repository" [ "$(grep -c 'delete-repository' "$TMP/out")" -eq 4 ]
+check "teardown dry run prints 3 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 3 ]
+
+deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
+check "teardown --yes with the wrong account id is refused" \
+  bash -c "grep -q -- '--yes must be followed by the account ID' '$TMP/out' && [ ! -s '$TMP/log' ]"
+deploy 99-teardown.sh existing 0 --yes
+check "teardown --yes without an id is refused" bash -c "grep -q 'usage:' '$TMP/out' && [ ! -s '$TMP/log' ]"
+deploy 99-teardown.sh existing 1 --yes "$ACCT"
+check "teardown --yes under DRY_RUN=1 stays a dry run" log_has_no_changes
+
+# Real mode against the fake: the deletes run in the planned order.
+deploy 99-teardown.sh existing 0 --yes "$ACCT"
+order=(terminate-instances release-address delete-security-group remove-role-from-instance-profile
+  delete-instance-profile delete-role-policy detach-role-policy "iam delete-role " \
+  "iam delete-role --role-name therabrief-github-deploy" delete-open-id-connect-provider delete-repository
+  delete-objects delete-bucket delete-table delete-secret describe-volumes)
+last=0 in_order=1
+for op in "${order[@]}"; do
+  line=$(grep -nF -- "$op" "$TMP/log" | head -1 | cut -d: -f1)
+  if [[ -z $line || $line -le $last ]]; then in_order=0; echo "     order problem at: $op"; fi
+  last=${line:-$last}
+done
+check "teardown --yes deletes in the planned order" [ "$in_order" -eq 1 ]
+deploy 99-teardown.sh empty 0
+check "teardown on an empty account finds nothing" bash -c "grep -q 'no instances' '$TMP/out' && grep -q 'no bucket' '$TMP/out'"
+check "teardown on an empty account finds no GitHub role or OIDC provider" \
+  bash -c "grep -q 'no role therabrief-github-deploy' '$TMP/out' && grep -q 'no OIDC provider' '$TMP/out'"
+
+# --- 7. instance-deploy.sh on a fake instance: commit, disk, build, deploy check, rollback, images ---
+INST="$TMP/inst"
+SHA_A=$(printf 'a%.0s' {1..40}) SHA_B=$(printf 'b%.0s' {1..40}) SHA_C=$(printf 'c%.0s' {1..40})
+OLD=$(printf 'd%.0s' {1..40}) SHA_UNKNOWN=$(printf 'e%.0s' {1..40}) SHA_OFF=$(printf 'f%.0s' {1..40})
+: >"$TMP/all-out"
+# A fresh instance: only instance-deploy.sh, as ssm-deploy.sh unpacks it. The checkout comes from git.
+inst_new() {
+  rm -rf "$INST"
+  mkdir -p "$INST/src" "$INST/opt" "$INST/etc"
+  cp "$DEPLOY/instance-deploy.sh" "$INST/src/"
+}
+# inst_deploy SHA [BAD_TAG]: output in $TMP/out (also kept in $TMP/all-out), docker, git and aws calls
+# in $TMP/log, exit code in $rc. The fake remote knows A, B, C and OFF; OFF is not on main.
+inst_deploy() {
+  : >"$TMP/log"
+  rc=0
+  PATH="$TMP/instbin:$PATH" FAKE_REPO="$REPO" FAKE_LOG="$TMP/log" FAKE_STATE=existing FAKE_ACCOUNT=$ACCT \
+    FAKE_BAD_TAG=${2:-none} FAKE_GIT_COMMITS="$SHA_A $SHA_B $SHA_C $SHA_OFF" FAKE_GIT_OFF_BRANCH="$SHA_OFF" \
+    DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret BUCKET_PREFIX=therabrief-files \
+    WAIT_SECONDS=1 CHECK_TIMEOUT_SECONDS=1 APP_DIR="$INST/opt" ETC_DIR="$INST/etc" \
+    REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 \
+    bash "$INST/src/instance-deploy.sh" >"$TMP/out" 2>&1 || rc=$?
+  cat "$TMP/out" >>"$TMP/all-out"
+}
+no_secret_or_token() { ! grep -Fq -e "$FAKE_SECRET" -e "$FAKE_TOKEN" "$TMP/out"; }
+mode_600() { [ "$(stat -c %a "$1")" = 600 ]; }
+# The release on the instance: every file outside the checkout. "Nothing changed" means this is the same.
+release_state() { (cd "$INST" && find opt etc -path opt/src -prune -o -type f -print | sort | xargs -r sha256sum); }
+# Refused before the release: same state, no docker call, no secret read, and the given message.
+refused_untouched() {
+  [ "$rc" -eq 1 ] && grep -q "$1" "$TMP/out" && grep -q 'nothing changed' "$TMP/out" &&
+    [ "$(release_state)" = "$before" ] && ! grep -q '^docker ' "$TMP/log" && ! grep -q 'get-secret-value' "$TMP/log"
+}
+builds() { grep -c '^docker compose build' "$TMP/log"; }
+ups_never_build() { ! grep '^docker compose up' "$TMP/log" | grep -v -- '--no-build --pull never' | grep -q .; }
+
+inst_new
+inst_deploy "$SHA_A" "$SHA_A"
+check "first deploy that fails: nothing to roll back to, exit 1" \
+  bash -c "[ $rc -eq 1 ] && grep -q 'nothing to roll back to' '$TMP/out' && [ ! -e '$INST/opt/last-good-sha' ]"
+
+inst_new
+inst_deploy "$SHA_A"
+check "deploy passes: exit 0 and 'deployed <sha>'" bash -c "[ $rc -eq 0 ] && grep -q '^deployed $SHA_A$' '$TMP/out'"
+check "deploy passes: the allowed branch is fetched from the repository" \
+  grep -q '^git -C .* fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main$' "$TMP/log"
+check "deploy passes: the commit is checked out detached" grep -q "^git -C .* checkout -q --detach --force $SHA_A$" "$TMP/log"
+check "deploy passes: built once, from the checkout, with the SHA as tag" \
+  bash -c "[ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 1 ] && grep -q '^docker compose build --quiet \[tag=$SHA_A\]$' '$TMP/log'"
+check "deploy passes: started without building or pulling" ups_never_build
+check "deploy passes: last-good-sha is the SHA" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
+check "deploy passes: .env has the tag and no registry" \
+  bash -c "grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' && ! grep -q 'ECR_REGISTRY' '$INST/opt/.env'"
+check "deploy passes: the release is kept for rollback" bash -c "
+  cmp -s '$INST/opt/docker-compose.yml' '$INST/opt/good/docker-compose.yml' && cmp -s '$INST/opt/.env' '$INST/opt/good/.env' &&
+  cmp -s '$INST/etc/app.env' '$INST/etc/app.env.good'"
+check "deploy passes: compose file and app.env come from the checkout" bash -c "
+  cmp -s '$REPO/docker-compose.yml' '$INST/opt/docker-compose.yml' && grep -qx 'AUTH_ISSUER=therabrief-dev' '$INST/etc/app.env'"
+check "app.env and its rollback copy are mode 600" bash -c "$(declare -f mode_600); mode_600 '$INST/etc/app.env' && mode_600 '$INST/etc/app.env.good'"
+check "app.env gets the secret and the bucket" \
+  bash -c "grep -qx 'DEV_JWT_SECRET=$FAKE_SECRET' '$INST/etc/app.env' && grep -qx 'FILES_BUCKET=therabrief-files-$ACCT-us-east-1' '$INST/etc/app.env'"
+check "instance-deploy never prints the secret or the deploy-check token" no_secret_or_token
+check "instance-deploy never prints the account id" bash -c "! grep -q '$ACCT' '$TMP/out'"
+
+# Refusals before the release: the running release (A) is left exactly as it is.
+before=$(release_state)
+FAKE_GIT_FETCH_FAIL=1 inst_deploy "$SHA_B"
+check "fetch fails, so nothing changes" refused_untouched "git fetch of main failed"
+FAKE_GIT_HEAD=$OLD inst_deploy "$SHA_B"
+check "wrong SHA is refused: the checkout is at another commit" refused_untouched "the checkout is not at"
+inst_deploy "$SHA_UNKNOWN"
+check "wrong SHA is refused: the remote does not have it" refused_untouched "is not on main"
+inst_deploy "abc123"
+check "wrong SHA is refused: not a full SHA, before any git call" \
+  bash -c "$(declare -f refused_untouched release_state); before='$before' rc=$rc INST='$INST' TMP='$TMP'
+    refused_untouched 'not a full commit SHA' && ! grep -q '^git ' '$TMP/log'"
+inst_deploy "$SHA_OFF"
+check "SHA not on the allowed branch is refused" \
+  bash -c "$(declare -f refused_untouched release_state); before='$before' rc=$rc INST='$INST' TMP='$TMP'
+    refused_untouched 'is not on main' && ! grep -q ' checkout ' '$TMP/log'"
+FAKE_FREE_GB=4 inst_deploy "$SHA_B"
+check "disk low, so it stops before building" \
+  bash -c "$(declare -f refused_untouched release_state); before='$before' rc=$rc INST='$INST' TMP='$TMP'
+    refused_untouched 'only 4 GB free, at least 5 GB needed' && ! grep -q '^git ' '$TMP/log'"
+check "after every refusal, last-good-sha is still the running release" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
+
+FAKE_BUILD_FAIL=1 inst_deploy "$SHA_B"
+check "build fails, so the previous release comes back" bash -c "
+  [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' && grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' &&
+  [ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ] && tail -n 5 '$TMP/log' | grep -q 'compose up .*\[tag=$SHA_A\]'"
+check "rollback never builds: after a failed build" \
+  bash -c "[ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 1 ] && grep -q '^docker compose build --quiet \[tag=$SHA_B\]$' '$TMP/log'"
+check "rollback never builds: every start is --no-build --pull never" ups_never_build
+
+FAKE_PRESENT="$SHA_B" inst_deploy "$SHA_B" "$SHA_B"
+check "failed deploy check: rolled back, exit 1" bash -c "[ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out'"
+check "failed deploy check: the previous release runs again" \
+  bash -c "grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' && tail -n 5 '$TMP/log' | grep -q 'compose up .*\[tag=$SHA_A\]'"
+check "rollback never builds: after a failed deploy check" bash -c "[ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ]"
+check "failed deploy check: last-good-sha unchanged" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
+check "failed deploy check: no image is removed" bash -c "! grep -q 'image rm' '$TMP/log'"
+check "rollback never prints the secret or the deploy-check token" no_secret_or_token
+
+FAKE_PRESENT="$SHA_C" inst_deploy "$SHA_C"
+check "images already present, so the build is skipped" \
+  bash -c "[ $rc -eq 0 ] && grep -q 'build skipped' '$TMP/out' && [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ]"
+
+inst_deploy "$SHA_B" all
+check "rollback that fails too: ROLLBACK FAILED, exit 2" bash -c "[ $rc -eq 2 ] && grep -q '^ROLLBACK FAILED' '$TMP/out'"
+
+inst_new
+inst_deploy "$SHA_A"
+FAKE_IMAGES="records $SHA_A
+records $SHA_B
+records $OLD
+ai $OLD
+other $OLD
+someone/records $OLD" inst_deploy "$SHA_B"
+check "old images removed and cache pruned: other tags of the 4 services are removed" \
+  bash -c "grep -q 'image rm records:$OLD' '$TMP/log' && grep -q 'image rm ai:$OLD' '$TMP/log'"
+check "old images removed and cache pruned: the current and the previous SHA are kept" \
+  bash -c "! grep -Eq 'image rm .*:($SHA_A|$SHA_B)' '$TMP/log'"
+check "old images removed and cache pruned: other images are left alone" \
+  bash -c "! grep -Eq 'image rm (other|someone/records):' '$TMP/log'"
+check "old images removed and cache pruned: build cache trimmed to the configured size" \
+  grep -q '^docker builder prune -f --keep-storage 3GB' "$TMP/log"
+
+check "app.env and secrets are never printed" bash -c "
+  ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"
+check "instance-deploy never pulls an image" bash -c "! grep -Eq '^[^#]*docker (compose )?pull' '$DEPLOY/instance-deploy.sh'"
+
+# --- 8. cd-check.sh: the CD gate, the main-branch check and the run summary -------------------------
+ROLE_OK="arn:aws:iam::$ACCT:role/therabrief-github-deploy"
+# gate VAR=VALUE...: runs the gate with only these settings; output in $TMP/out, exit code in $rc.
+gate() {
+  rc=0
+  env "$@" bash "$DEPLOY/cd-check.sh" gate >"$TMP/out" 2>&1 || rc=$?
+}
+gate
+check "gate: CD_ENABLED not set: skipped, exit 0" bash -c "[ $rc -eq 0 ] && grep -qx 'enabled=false' '$TMP/out' && grep -q 'CD skipped' '$TMP/out'"
+gate CD_ENABLED=false DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1
+check "gate: CD_ENABLED=false: skipped, exit 0" bash -c "[ $rc -eq 0 ] && grep -qx 'enabled=false' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_REGION=us-east-1
+check "gate: switched on without the role secret: fails" bash -c "[ $rc -ne 0 ] && grep -q 'AWS_DEPLOY_ROLE_ARN' '$TMP/out' && ! grep -q 'enabled=true' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK"
+check "gate: switched on without the region: fails" bash -c "[ $rc -ne 0 ] && grep -q 'AWS_REGION' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="arn:aws:iam::$ACCT:role/someone-else" DEPLOY_REGION=us-east-1
+check "gate: a role other than therabrief-github-deploy fails, and is not printed" \
+  bash -c "[ $rc -ne 0 ] && ! grep -q 'someone-else' '$TMP/out' && ! grep -q '$ACCT' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 GITHUB_REF=refs/heads/main
+check "gate: switched on and set up: enabled" bash -c "[ $rc -eq 0 ] && grep -qx 'enabled=true' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 GITHUB_REF=refs/heads/feature
+check "gate: a run from another branch fails" bash -c "[ $rc -ne 0 ] && grep -q 'only from main' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 INPUT_SHA="${SHA_A:0:12}"
+check "gate: a short sha input is refused" bash -c "[ $rc -ne 0 ] && grep -q 'full 40-character' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 INPUT_SHA="${SHA_A:0:39};"
+check "gate: a sha input with shell characters is refused" bash -c "[ $rc -ne 0 ] && grep -q 'full 40-character' '$TMP/out'"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 INPUT_SHA="${SHA_A^^}"
+check "gate: an upper-case sha input is refused" bash -c "[ $rc -ne 0 ]"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 INPUT_SHA="$SHA_A"
+check "gate: a full sha input is accepted" bash -c "[ $rc -eq 0 ] && grep -qx 'enabled=true' '$TMP/out'"
+: >"$TMP/gh-output"
+gate CD_ENABLED=true DEPLOY_ROLE_ARN="$ROLE_OK" DEPLOY_REGION=us-east-1 GITHUB_OUTPUT="$TMP/gh-output"
+check "gate: writes enabled to GITHUB_OUTPUT in Actions" grep -qx 'enabled=true' "$TMP/gh-output"
+
+# A small repository: one commit on main (also as origin/main), one only on a branch.
+GIT_REPO="$TMP/git"
+git_q() { git -C "$GIT_REPO" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+mkdir -p "$GIT_REPO"
+git_q init -b main
+git_q commit --allow-empty -m on-main
+git_q update-ref refs/remotes/origin/main HEAD
+ON_MAIN=$(git -C "$GIT_REPO" rev-parse HEAD)
+git_q checkout -b feature
+git_q commit --allow-empty -m off-main
+OFF_MAIN=$(git -C "$GIT_REPO" rev-parse HEAD)
+on_main() { rc=0; (cd "$GIT_REPO" && bash "$DEPLOY/cd-check.sh" on-main "$1") >"$TMP/out" 2>&1 || rc=$?; }
+on_main "$ON_MAIN"
+check "on-main: a commit on main is accepted" bash -c "[ $rc -eq 0 ]"
+on_main "$OFF_MAIN"
+check "on-main: a commit that is not on main is refused" bash -c "[ $rc -ne 0 ] && grep -q 'not on main' '$TMP/out'"
+on_main "not-a-sha"
+check "on-main: a malformed sha is refused" bash -c "[ $rc -ne 0 ]"
+
+summary() { printf '%s\n' "$2" >"$TMP/deploy.log"; bash "$DEPLOY/cd-check.sh" summary "$1" "$TMP/deploy.log" >"$TMP/out" 2>&1; }
+summary "$SHA_A" "deployed $SHA_A"
+check "summary: deployed" bash -c "grep -q '${SHA_A:0:12}' '$TMP/out' && grep -q 'deployed' '$TMP/out' && ! grep -q '$SHA_A' '$TMP/out'"
+summary "$SHA_B" "ROLLED BACK to ${SHA_A:0:12}: the deploy of ${SHA_B:0:12} failed"
+check "summary: rolled back" grep -q 'rolled back' "$TMP/out"
+summary "$SHA_B" "ROLLBACK FAILED: nothing healthy is running"
+check "summary: rollback failed" grep -q 'rollback failed' "$TMP/out"
+rm -f "$TMP/deploy.log"
+bash "$DEPLOY/cd-check.sh" summary "$SHA_B" "$TMP/deploy.log" >"$TMP/out" 2>&1
+check "summary: no deploy log: not deployed" grep -q 'not deployed' "$TMP/out"
+
+echo
+if (( failures )); then
+  echo "$failures test(s) failed"
+  exit 1
+fi
+echo "all deploy tests passed"

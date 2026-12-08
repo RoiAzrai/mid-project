@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PatientsTable",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"],
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-patients"
+    },
+    {
+      "Sid": "NotesAndAppointments",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes",
+        "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-appointments"
+      ]
+    },
+    {
+      "Sid": "AppointmentsPatientIndex",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-appointments/index/patient-index"
+    },
+    {
+      "Sid": "FileObjects",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": ["arn:aws:s3:::BUCKET/pdf/*", "arn:aws:s3:::BUCKET/audio/*"]
+    },
+    {
+      "Sid": "FileBucketList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::BUCKET"
+    },
+    {
+      "Sid": "DevJwtSecret",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"
+    }
+  ]
+}

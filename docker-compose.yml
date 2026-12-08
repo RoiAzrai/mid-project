@@ -1,0 +1,63 @@
+# Deploy contract: docs/build-plan.md, "M4.1 contracts". Only the frontend is published.
+name: therabrief
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 10s
+
+# Every service: comes back after a crash or a reboot, and its logs cannot fill the disk.
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  records:
+    <<: *runtime
+    image: records:${IMAGE_TAG:-local}
+    build: ./services/records-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8002"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+
+  appointments:
+    <<: *runtime
+    image: appointments:${IMAGE_TAG:-local}
+    build: ./services/appointments-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8001"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+
+  ai:
+    <<: *runtime
+    image: ai:${IMAGE_TAG:-local}
+    build: ./services/ai-service
+    env_file: ${APP_ENV_FILE:-.env}
+    expose: ["8003"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+
+  frontend:
+    <<: *runtime
+    image: frontend:${IMAGE_TAG:-local}
+    build: ./services/frontend
+    env_file: ${APP_ENV_FILE:-.env}
+    ports: ["80:3000"]
+    depends_on:
+      records:
+        condition: service_healthy
+      appointments:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

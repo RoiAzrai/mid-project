@@ -1,0 +1,25 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "NoResourceLevel",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeInstances", "ssm:GetCommandInvocation"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
+      "Sid": "RunCommandOnOwnInstance",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ec2:us-east-1:ACCT:instance/*",
+      "Condition": { "StringEquals": { "ssm:resourceTag/Project": "therabrief" } }
+    },
+    {
+      "Sid": "RunShellScriptOnly",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ssm:us-east-1::document/AWS-RunShellScript"
+    }
+  ]
+}

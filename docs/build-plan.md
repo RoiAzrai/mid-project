@@ -235,7 +235,8 @@ Deploy settings, not container variables:
 
 | Where | Names |
 |---|---|
-| GitHub Actions variables | `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REGISTRY`, `EC2_INSTANCE_ID` |
+| GitHub Actions variables | `AWS_REGION`, `CD_ENABLED` (CD runs only when `true`) |
+| GitHub Actions secret | `AWS_DEPLOY_ROLE_ARN` (it holds the account ID; the logs are public). The registry and the instance ID are found at runtime (M4.4 decision 2) |
 | Compose on the instance | `ECR_REGISTRY`, `IMAGE_TAG` (commit SHA) |
 
 ### Deploy
@@ -302,7 +303,7 @@ R5 covers rejection of: too large, empty, wrong content type, changed key, expir
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
 - `transcribe-lambda`: plain Python 3.12 handler.
-- `frontend` (M4): Next.js, React, shadcn, Tailwind, zod, server-only; node test and Playwright. Versions match AgroPilot.
+- `frontend` (M4): Next.js, React, shadcn, Tailwind, zod, server-only; vitest and Playwright. Versions match AgroPilot.
 - Services never import each other's code; they talk over HTTP only. A small `auth.py` is copied into each service that needs it. All settings come from `config.py` / `.env`. `.env` is never committed.
 - Local ports: appointments 8001, records 8002, ai 8003.
 
