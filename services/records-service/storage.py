@@ -56,11 +56,22 @@ class Storage:
             "metadata": found.get("Metadata", {}),
         }
 
-    def download_url(self, key: str) -> str:
-        """A presigned GET for this one object."""
+    def download_url(
+        self,
+        key: str,
+        *,
+        content_type: str | None = None,
+        disposition: str | None = None,
+    ) -> str:
+        """A presigned GET for this one object. The response headers are set only when given."""
+        params: dict[str, str] = {"Bucket": self.bucket, "Key": key}
+        if content_type is not None:
+            params["ResponseContentType"] = content_type
+        if disposition is not None:
+            params["ResponseContentDisposition"] = disposition
         return self.client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": self.bucket, "Key": key},
+            Params=params,
             ExpiresIn=self._download_ttl,
         )
 

@@ -60,6 +60,30 @@
   justify-content: flex-start;
 }
 
+.hint {
+  color: var(--stone);
+}
+
+.hint summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.hint p {
+  margin-block: var(--s2);
+}
+
+.example {
+  margin: 0;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border-inline-start: 3px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: start;
+  white-space: pre-wrap;
+}
+
 .tableWrap {
   overflow-x: auto;
 }

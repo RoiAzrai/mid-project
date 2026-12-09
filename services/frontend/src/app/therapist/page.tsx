@@ -87,28 +87,6 @@ export default async function TherapistHome() {
               </p>
             </>
           )}
-
-          {day.appointments.length > 0 && (
-            <section className={styles.patients} aria-labelledby="today-patients">
-              <h2 id="today-patients">המטופלים של היום</h2>
-              <ul>
-                {day.appointments.map((item) => (
-                  <li key={item.slotId}>
-                    <bdi dir="ltr" className={styles.time}>
-                      {`${item.startText}–${item.endText}`}
-                    </bdi>
-                    {item.patientId ? (
-                      <Link href={`/therapist/patients/${encodeURIComponent(item.patientId)}`}>
-                        <bdi>{item.name}</bdi>
-                      </Link>
-                    ) : (
-                      <bdi>{item.name}</bdi>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
         </>
       )}
     </>

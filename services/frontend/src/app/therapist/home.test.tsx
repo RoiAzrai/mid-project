@@ -98,12 +98,7 @@ describe("the therapist home", () => {
     expect(html).toMatch(/מתחיל ב-<bdi dir="ltr">11:00<\/bdi>, מסיים ב-<bdi dir="ltr">15:50<\/bdi>/);
     expect(html).toContain("--days:1");
     expect(html).toContain('data-state="open"');
-    const list = html.slice(html.indexOf(LIST_TITLE));
-    expect(list.indexOf("נועה דמו")).toBeLessThan(list.indexOf("איתי דמו"));
-    expect(list).toContain('href="/therapist/patients/patient-1"');
-    expect(list).toContain('href="/therapist/patients/patient-2"');
     expect(html.indexOf("מתחיל")).toBeLessThan(html.indexOf("--days:1"));
-    expect(html.indexOf("--days:1")).toBeLessThan(html.indexOf(LIST_TITLE));
     expect(html).not.toContain(NONE_PLANNED);
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(OFF_GRID);
@@ -123,19 +118,25 @@ describe("the therapist home", () => {
     expectAssistantBox(html);
   });
 
-  it("counts an off-grid appointment: in the note, the bounds and the list", async () => {
+  it("counts an off-grid appointment: in the note and the bounds", async () => {
     serve([slot("2026-12-07T16:30:00Z")]); // 18:30
     const html = await render();
     expect(html).toContain(OFF_GRID);
     expect(html).toMatch(/מסיים ב-<bdi dir="ltr">19:20<\/bdi>/);
-    expect(html).toContain(LIST_TITLE);
     expect(html).not.toContain(NONE_PLANNED);
   });
 
-  it("lists an unknown patient by the fallback name, with no link", async () => {
+  // Named: the home has no list of today's patients, only the grid, the bounds and the off-grid note.
+  it("has no list of today's patients, even with appointments", async () => {
+    serve([slot("2026-12-07T09:00:00Z"), slot("2026-12-07T13:00:00Z", { patient_id: "patient-2" })]);
+    const html = await render();
+    expect(html).not.toContain(LIST_TITLE);
+  });
+
+  it("shows an unknown patient by the fallback name, with no link", async () => {
     serve([slot("2026-12-07T09:00:00Z", { patient_id: "gone" })]);
     const html = await render();
-    expect(html).toContain("<bdi>מטופל/ת לא מזוהה/ת</bdi>");
+    expect(html).toContain("מטופל/ת לא מזוהה/ת");
     expect(html).not.toContain("/therapist/patients/");
   });
 

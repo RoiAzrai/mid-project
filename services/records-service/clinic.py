@@ -8,6 +8,7 @@ browser nor a log sees a document's text.
 
 import hmac
 from typing import Literal
+from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -21,6 +22,8 @@ from clinic_files import (
     PLAIN_ID,
     ClinicFile,
     document_set,
+    download_content_type,
+    download_disposition,
     extension,
     file_id,
     key_for,
@@ -28,6 +31,7 @@ from clinic_files import (
     metadata_for,
     read_text,
     stem,
+    stored_content_type,
 )
 from handbook_client import HandbookRejected, HandbookUnavailable
 
@@ -125,7 +129,7 @@ def add_clinic_routes(app: FastAPI) -> None:
             raise HTTPException(409, messages.NAME_TAKEN)
         form = storage.upload_form(
             key_for(new_id),
-            body.content_type,
+            stored_content_type(body.content_type),
             settings.handbook_max_file_bytes,
             metadata_for(body.name, body.title, body.version, principal.user_id),
         )
@@ -183,10 +187,17 @@ def add_clinic_routes(app: FastAPI) -> None:
     @app.get("/clinic/files/{file}/download", dependencies=THERAPIST_ONLY)
     def download(file: str, request: Request) -> dict:
         file = _known_id(file)
-        _must_exist(request, file)
         storage = request.app.state.storage
+        found = storage.head(key_for(file))
+        if found is None:
+            raise HTTPException(404, messages.NOT_FOUND)
+        name = unquote(found["metadata"].get("name", "")) or file
         return {
-            "url": storage.download_url(key_for(file)),
+            "url": storage.download_url(
+                key_for(file),
+                content_type=download_content_type(name),
+                disposition=download_disposition(name),
+            ),
             "expires_in_seconds": request.app.state.settings.download_url_ttl_seconds,
         }
 

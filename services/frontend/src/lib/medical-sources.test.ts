@@ -96,7 +96,11 @@ describe("the message for a failed call", () => {
   });
 
   it("shows the service's own 422 message only when it is one of the known messages", () => {
-    expect(sourceErrorText("finish", "invalid-input", "המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-\"## \" ואחריה שם הסעיף.")).toContain("לפחות סעיף אחד");
+    // Named: a file without a section gets the plain message, and the service's text is not shown.
+    const noSection = "המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-\"## \" ואחריה שם הסעיף.";
+    expect(sourceErrorText("finish", "invalid-input", noSection)).toBe(SOURCE_MESSAGES.noSection);
+    expect(SOURCE_MESSAGES.noSection).toContain("## ");
+    expect(SOURCE_MESSAGES.noSection).not.toBe(noSection);
     expect(sourceErrorText("finish", "invalid-input", "a raw body with a patient")).toBe(SOURCE_MESSAGES.refused);
     expect(sourceErrorText("finish", "invalid-input", undefined)).toBe(SOURCE_MESSAGES.refused);
   });

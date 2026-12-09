@@ -67,10 +67,49 @@
 }
 
 .section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
   margin-block: var(--s3) 0;
+  padding-block: var(--s1);
+  padding-inline: var(--s3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
   color: var(--stone);
+  font: inherit;
   font-size: var(--text-sm, 0.875rem);
   font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.section:hover {
+  color: var(--ink);
+}
+
+.section:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.chevron {
+  flex: none;
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  transition: transform 150ms ease;
+}
+
+/* Closed: the chevron points left, the way an RTL page reads on. Open: it points down. */
+.chevronClosed {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
 }
 
 .links {

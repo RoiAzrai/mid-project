@@ -6,7 +6,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { dayMonth, weekdayName } from "../lib/booking-text";
 import { type GridCell, type GridDay, type OffGridAppointment, OPEN_LABEL, SCHEDULED_LABEL } from "../lib/grid";
 import { GRID_HOURS, LAST_HOUR } from "../lib/week";
-import { Badge } from "./Badge";
 import styles from "./ScheduleGrid.module.css";
 
 const EMPTY_NAME = "אין פגישה ואין שעה פתוחה";
@@ -50,10 +49,7 @@ function CellContent({ day, cell, editing }: { day: GridDay; cell: GridCell; edi
     <>
       <Time cell={cell} />
       {cell.state === "booked" ? (
-        <>
-          <bdi className={styles.name}>{cell.name}</bdi>
-          <Badge compact>{SCHEDULED_LABEL}</Badge>
-        </>
+        <bdi className={styles.name}>{cell.name}</bdi>
       ) : (
         <span className={styles.openText}>{look === "hidden" ? HIDDEN_LABEL : OPEN_LABEL}</span>
       )}
@@ -129,7 +125,7 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
         <ul aria-labelledby="schedule-legend">
           <li>
             <span className={`${styles.swatch} ${styles.booked}`} aria-hidden="true" />
-            פגישה ({SCHEDULED_LABEL})
+            פגישה
           </li>
           <li>
             <span className={`${styles.swatch} ${styles.open}`} aria-hidden="true" />

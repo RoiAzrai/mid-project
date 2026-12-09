@@ -50,7 +50,19 @@ export const SOURCE_MESSAGES = {
   gone: "המסמך כבר לא במאגר. רעננו את הדף.",
   popupBlocked: "הדפדפן חסם את החלון. אפשרו חלונות קופצים ונסו שוב.",
   refused: "המסמך לא נשמר: התוכן שלו לא תקין.",
+  noSection:
+    "המסמך לא נשמר כי אין בו אף סעיף. כל סעיף צריך להתחיל בשורה שמתחילה ב-## ואחריה שם הסעיף. הדוגמה מתחת לטופס מראה איך.",
 } as const;
+
+/** The hint under the upload form: how a file must be built, with a two-line example. */
+export const SOURCE_HINT = {
+  summary: "איך בנוי מסמך?",
+  rule: "המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-## ואחריה שם הסעיף, והתוכן בשורות שמתחת לה.",
+  example: ["## שם הסעיף הראשון", "התוכן של הסעיף הראשון."],
+} as const;
+
+/** The service's 422 text for a file without a section (ai-service handbook_loader.py, copied by records-service). */
+const SERVER_NO_SECTION = 'המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-"## " ואחריה שם הסעיף.';
 
 /** The 422 messages the services send for a rule (copied from records-service clinic_messages.py and
  *  ai-service handbook_loader.py; tests/test_clinic_messages.py on the records side checks the copies). */
@@ -61,7 +73,7 @@ const SERVER_REFUSALS: readonly string[] = [
   "המסמך גדול מדי.",
   "הכותרת של המסמך לא תקינה: נדרשים מזהה, כותרת וגרסה.",
   "מסמך בלי כותרת חייב לכלול שם, כותרת וגרסה.",
-  'המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-"## " ואחריה שם הסעיף.',
+  SERVER_NO_SECTION,
   "יש טקסט לפני הסעיף הראשון. כל התוכן צריך להיות בתוך סעיף.",
   "יש סעיף בלי שם או בלי תוכן.",
   "סעיף ארוך מדי. אפשר לפצל אותו לכמה סעיפים.",
@@ -106,6 +118,7 @@ export type SourceStep = "create" | "finish" | "delete" | "download";
 
 /** The service's own 422 message when the browser knows it, else the generic refusal. */
 export function serverRefusal(detail: string | undefined): string {
+  if (detail === SERVER_NO_SECTION) return SOURCE_MESSAGES.noSection;
   return detail !== undefined && SERVER_REFUSALS.includes(detail) ? detail : SOURCE_MESSAGES.refused;
 }
 

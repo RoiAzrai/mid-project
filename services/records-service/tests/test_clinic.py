@@ -3,6 +3,7 @@ fake (httpx.MockTransport) that records what it was sent: no real network, no re
 
 import json
 import os
+from urllib.parse import parse_qs, urlparse
 
 import boto3
 import httpx
@@ -12,7 +13,7 @@ from conftest import create_patient, patient, therapist
 from fastapi.testclient import TestClient
 
 import clinic_messages as messages
-from clinic_files import key_for, metadata_for
+from clinic_files import file_id, key_for, metadata_for
 
 SECRET = "handbook-test-secret-0123456789abcdef"
 BUCKET = os.environ.get("FILES_BUCKET", "")
@@ -128,7 +129,7 @@ def test_create_returns_a_signed_upload_form(client):
     assert response.status_code == 201
     body = response.json()
     assert body["id"] == "new.md"
-    assert body["upload"]["fields"]["Content-Type"] == "text/markdown"
+    assert body["upload"]["fields"]["Content-Type"] == "text/markdown; charset=utf-8"
     assert body["upload"]["fields"]["x-amz-meta-uploaded-by"] == "dev-t1"
 
 
@@ -366,6 +367,30 @@ def test_download_returns_a_short_lived_url(client, s3):
     assert response.status_code == 200
     assert response.json()["url"].startswith("http")
     assert response.json()["expires_in_seconds"] > 0
+
+
+def signed_params(url: str) -> dict[str, list[str]]:
+    return parse_qs(urlparse(url).query)
+
+
+def test_download_asks_s3_for_an_attachment_with_the_utf8_type(client, s3):
+    put(s3, "a.md")
+    url = client.get("/clinic/files/a.md/download", headers=therapist()).json()["url"]
+    params = signed_params(url)
+    assert params["response-content-type"] == ["text/markdown; charset=utf-8"]
+    assert params["response-content-disposition"] == ["attachment; filename=\"a.md\"; filename*=UTF-8''a.md"]
+    assert params["X-Amz-Expires"] == ["300"]
+
+
+def test_download_of_a_hebrew_name_has_an_ascii_fallback_and_the_encoded_name(client, s3):
+    put(s3, "שלום.txt")
+    file = file_id("שלום.txt")
+    url = client.get(f"/clinic/files/{file}/download", headers=therapist()).json()["url"]
+    params = signed_params(url)
+    assert params["response-content-type"] == ["text/plain; charset=utf-8"]
+    assert params["response-content-disposition"] == [
+        "attachment; filename=\"____.txt\"; filename*=UTF-8''%D7%A9%D7%9C%D7%95%D7%9D.txt"
+    ]
 
 
 def test_download_refuses_a_request_without_a_login(client, s3):

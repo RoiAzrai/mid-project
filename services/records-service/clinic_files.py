@@ -20,6 +20,24 @@ PLAIN_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
 CONTENT_TYPES = {".md": "text/markdown", ".txt": "text/plain"}
 
 
+def stored_content_type(content_type: str) -> str:
+    """The content type S3 keeps for a new file: the UTF-8 text type, so a browser shows the Hebrew right."""
+    return f"{content_type}; charset=utf-8"
+
+
+def download_content_type(name: str) -> str:
+    """The content type of a download, from the extension. text/plain when the extension is unknown."""
+    base = next((kind for ext, kind in CONTENT_TYPES.items() if name.lower().endswith(ext)), "text/plain")
+    return stored_content_type(base)
+
+
+def download_disposition(name: str) -> str:
+    """Attachment, so the browser saves the file. The ASCII fallback is for old clients; filename* keeps the
+    Hebrew name (RFC 6266 / RFC 5987)."""
+    fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\;' else "_" for ch in name) or "download"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
 def extension(name: str) -> str:
     return name[name.rindex(".") :]
 

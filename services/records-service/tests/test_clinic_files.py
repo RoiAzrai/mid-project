@@ -8,11 +8,14 @@ from botocore.exceptions import ClientError
 
 from clinic_files import (
     document_set,
+    download_content_type,
+    download_disposition,
     file_id,
     key_for,
     list_files,
     metadata_for,
     read_text,
+    stored_content_type,
 )
 from config import get_settings
 from storage import Storage
@@ -81,3 +84,20 @@ def test_document_set_skips_a_stored_file_that_is_not_text(s3):
     store(s3, "bin.md", b"\xff\xfe\x00", metadata_for("bin.md", "B", "1", "dev-t1"))
     storage = real_storage()
     assert document_set(storage, list_files(storage)) == []
+
+
+def test_a_new_file_is_stored_with_the_utf8_charset():
+    assert stored_content_type("text/markdown") == "text/markdown; charset=utf-8"
+    assert stored_content_type("text/plain") == "text/plain; charset=utf-8"
+
+
+def test_a_download_has_the_type_of_its_extension_and_text_plain_by_default():
+    assert download_content_type("a.md") == "text/markdown; charset=utf-8"
+    assert download_content_type("B.TXT") == "text/plain; charset=utf-8"
+    assert download_content_type("odd.pdf") == "text/plain; charset=utf-8"
+
+
+def test_a_download_name_cannot_break_out_of_the_quoted_fallback():
+    assert download_disposition('a"b;c\\d.md') == (
+        'attachment; filename="a_b_c_d.md"; filename*=UTF-8\'\'a%22b%3Bc%5Cd.md'
+    )
