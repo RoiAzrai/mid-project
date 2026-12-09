@@ -551,8 +551,9 @@ Approved on 08-12-2026. M5 is the pre-session brief, M6 the therapist assistant.
 11. Order: M5 first, the assistant (M6) last. If time runs short, the assistant is cut first.
 12. M7 retry is cut: no `POST {n}/retry`, no `MAX_PROCESSING_ATTEMPTS`, no button. A failed recording is replaced by a new upload.
 13. PRs: M7 merges first. The commit with these contracts then merges on its own, as the small merge that proves CD. Then one PR for M5 and one for M6.
-14. **Assistant prompt `assistant-v2` (owner-approved, 09-12-2026).** `SYSTEM_PROMPT` is unchanged word for word, and so are the tools and the number check. Two things change. (a) The second system block (the date text) also says that numbers, times and dates from earlier answers are not available and that the model calls the tool again to give one; and it carries a short reminder that a policy, fee, rule or number from the clinic handbook is stated only if it is in a `search_handbook` result of this message, otherwise the answer is that it is not in the handbook. (b) `REWRITE_PROMPT` no longer asks for the answer "without these numbers": it asks the model to call a tool or to say plainly that it does not have the information, and never to leave a sentence whose number was removed. Why: in a message with no tool call the check knows only the date text, so numbers repeated from the history were stripped and left broken sentences. Known limit, unchanged: earlier turns are not proof of anything, so they are never counted as known numbers.
+14. **Assistant prompt `assistant-v2` (owner-approved, 09-12-2026).** `SYSTEM_PROMPT` is unchanged word for word, and so are the tools and the number check. Two things change. (a) The second system block (the date text) also says that numbers, times and dates from earlier answers are not available and that the model calls the tool again to give one; and it carries a short reminder that a policy, fee, rule or number from the clinic handbook is stated only if it is in a `search_handbook` result of this message, otherwise the answer is that it is not in the handbook. (b) `REWRITE_PROMPT` no longer asks for the answer "without these numbers": it asks the model to call a tool or to say plainly that it does not have the information, and never to leave a sentence whose number was removed. Why: in a message with no tool call the check knows only the date text, so numbers repeated from the history were stripped and left broken sentences. Known limit, unchanged: earlier turns are not proof of anything, so they are never counted as known numbers. The two rules of this decision moved to `SYSTEM_PROMPT` in decision 16.
 15. **Assistant prompt `assistant-v3` (owner-approved, 09-12-2026).** A third system block, apart from the date text, asks that an answer with three or more items (for example appointment times) is shown as plain-text lines starting with "•", one item per line, time first, with no markdown. The block has no digits, and the graph still counts only the digits of the date text and of tool results; the "•" marker is not a number, so times after it are checked as before. `SYSTEM_PROMPT`, the tools and the number check are unchanged, and earlier turns are still not proof of anything.
+16. **Assistant prompt `assistant-v4` (owner-approved, 09-12-2026).** The two rules of decision 14 moved from the date block into `SYSTEM_PROMPT`, as additions to rules 2 and 3, so the rules sit in one place: numbers, times and dates from earlier answers are not available, so the tool is called again; and a policy, fee, rule or number from the handbook is stated only if a `search_handbook` result of this message has it, otherwise the answer is that it is not in the handbook. The date block keeps only the date text, and the format block stays separate. Tools, the number check and the PHI rules are unchanged.
 
 Never cut: the `patient_id` filter, the threshold with "not enough information", the source check, therapist-only access and the ownership 403.
 
@@ -689,15 +690,15 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v1`:
+Assistant, `assistant-v4`:
 
 ```text
 אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
 כלים: todays_appointments (הפגישות של היום), get_patient_brief (תקציר לפני פגישה למטופל/ת של המטפל/ת), search_handbook (חיפוש בנוהלי המרפאה).
 כללים:
 1. ענה בעברית, בקצרה.
-2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע.
-3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים הוא "הצעה מתוך נוהלי המרפאה", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא.
+2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע. מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך; כדי לתת אותם שוב, הפעל שוב את הכלי.
+3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים הוא "הצעה מתוך נוהלי המרפאה", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא. מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אפשר לתת רק אם הם מופיעים בתוצאת search_handbook בהודעה הזו; אם לא, אמור שזה לא מופיע בנוהלי המרפאה.
 4. אל תנסח מחדש תקציר. כתוב משפט אחד שהתקציר מוצג; המערכת מציגה אותו עם המקורות.
 5. אינך יכול לשנות דבר: לא לקבוע, לבטל או להזיז פגישות ולא לכתוב רשומות. אם מבקשים, הסבר שזה נעשה במסכי האפליקציה.
 6. מטופל/ת מזוהה רק דרך הכלי. אם הכלי מחזיר "אין הרשאה" או "לא נמצא", אמור זאת ואל תנחש. אם יש כמה התאמות, שאל למי הכוונה.

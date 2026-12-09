@@ -128,7 +128,7 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v1`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v4`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -534,12 +534,16 @@ def test_the_rewrite_request_asks_for_a_tool_or_no_information_not_for_a_gap(tmp
     assert "בלי המספרים" not in text
 
 
-def test_the_date_block_says_old_numbers_are_gone_and_to_call_the_tool_again(tmp_path):
+def test_the_permanent_rules_are_in_the_system_prompt_and_not_in_the_date_block(tmp_path):
     setup = Setup(tmp_path, says("שלום."))
     setup.run()
+    assert "מתשובות קודמות בשיחה אינם זמינים לך" in SYSTEM_PROMPT
+    assert "הפעל שוב את הכלי" in SYSTEM_PROMPT
+    assert "רק אם הם מופיעים בתוצאת search_handbook בהודעה הזו" in SYSTEM_PROMPT
+    assert "אמור שזה לא מופיע בנוהלי המרפאה" in SYSTEM_PROMPT
     text = date_text(setup)
-    assert "מתשובות קודמות בשיחה אינם זמינים" in text
-    assert "הפעל שוב את הכלי" in text
+    assert "מתשובות קודמות" not in text
+    assert "search_handbook" not in text
 
 
 def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
@@ -548,8 +552,8 @@ def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
     reply = setup.run("מה הנוהל לגבי תשלום על ביטול?")
     assert reply.reply == answer
     assert setup.results() == [{"chunks": []}]
-    assert "אלא אם הם מופיעים בתוצאת search_handbook" in date_text(setup)
-    assert "זה לא מופיע בנוהלי המרפאה" in date_text(setup)
+    assert "רק אם הם מופיעים בתוצאת search_handbook" in SYSTEM_PROMPT
+    assert "זה לא מופיע בנוהלי המרפאה" not in date_text(setup)
 
 
 def test_the_format_rule_is_its_own_block_apart_from_the_date(tmp_path):

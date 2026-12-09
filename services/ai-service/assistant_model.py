@@ -11,7 +11,7 @@ from config import Settings
 from summarizer import NotConfigured
 
 # Change it with any change to the prompt or the tools: traces are compared by it.
-PROMPT_VERSION = "assistant-v3"
+PROMPT_VERSION = "assistant-v4"
 
 # Word for word from "M5 and M6 contracts" in docs/build-plan.md: a test compares them.
 SYSTEM_PROMPT = """\
@@ -19,8 +19,8 @@ SYSTEM_PROMPT = """\
 כלים: todays_appointments (הפגישות של היום), get_patient_brief (תקציר לפני פגישה למטופל/ת של המטפל/ת), search_handbook (חיפוש בנוהלי המרפאה).
 כללים:
 1. ענה בעברית, בקצרה.
-2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע.
-3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים הוא "הצעה מתוך נוהלי המרפאה", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא.
+2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע. מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך; כדי לתת אותם שוב, הפעל שוב את הכלי.
+3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים הוא "הצעה מתוך נוהלי המרפאה", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא. מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אפשר לתת רק אם הם מופיעים בתוצאת search_handbook בהודעה הזו; אם לא, אמור שזה לא מופיע בנוהלי המרפאה.
 4. אל תנסח מחדש תקציר. כתוב משפט אחד שהתקציר מוצג; המערכת מציגה אותו עם המקורות.
 5. אינך יכול לשנות דבר: לא לקבוע, לבטל או להזיז פגישות ולא לכתוב רשומות. אם מבקשים, הסבר שזה נעשה במסכי האפליקציה.
 6. מטופל/ת מזוהה רק דרך הכלי. אם הכלי מחזיר "אין הרשאה" או "לא נמצא", אמור זאת ואל תנחש. אם יש כמה התאמות, שאל למי הכוונה.
@@ -37,8 +37,7 @@ def today_text(now: datetime, zone: ZoneInfo) -> str:
     """The date, the weekday and the time now in the app time zone, for the model.
 
     Tomorrow and the week (Sunday to Saturday) are given too, so the model never counts days.
-    The dates are digits on purpose: the graph's number check accepts these and no others, so the
-    rules after them have no digits.
+    The dates are digits on purpose: the graph's number check accepts these and no others.
     """
     local = now.astimezone(zone)
     day = local.date()
@@ -50,11 +49,7 @@ def today_text(now: datetime, zone: ZoneInfo) -> str:
         "היום, של מחר ושל השבוע; לשאר התאריכים והשעות חל הכלל הרגיל: רק מתוצאת כלי.\n"
         f"היום: יום {WEEKDAYS[day.weekday()]}, {day.isoformat()}, השעה {local:%H:%M}.\n"
         f"מחר: יום {WEEKDAYS[tomorrow.weekday()]}, {tomorrow.isoformat()}.\n"
-        f"השבוע (ראשון עד שבת): {week_start.isoformat()} עד {week_end.isoformat()}.\n"
-        "מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך. "
-        "כדי לתת שוב מספר, שעה או תאריך, הפעל שוב את הכלי.\n"
-        "אל תציין נוהל, מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אלא אם הם מופיעים בתוצאת "
-        "search_handbook בהודעה הזו. אם החיפוש לא החזיר טקסט רלוונטי, אמור שזה לא מופיע בנוהלי המרפאה."
+        f"השבוע (ראשון עד שבת): {week_start.isoformat()} עד {week_end.isoformat()}."
     )
 
 
