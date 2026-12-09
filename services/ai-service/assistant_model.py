@@ -11,7 +11,7 @@ from config import Settings
 from summarizer import NotConfigured
 
 # Change it with any change to the prompt or the tools: traces are compared by it.
-PROMPT_VERSION = "assistant-v1"
+PROMPT_VERSION = "assistant-v2"
 
 # Word for word from "M5 and M6 contracts" in docs/build-plan.md: a test compares them.
 SYSTEM_PROMPT = """\
@@ -37,7 +37,8 @@ def today_text(now: datetime, zone: ZoneInfo) -> str:
     """The date, the weekday and the time now in the app time zone, for the model.
 
     Tomorrow and the week (Sunday to Saturday) are given too, so the model never counts days.
-    The dates are digits on purpose: the graph's number check accepts these and no others.
+    The dates are digits on purpose: the graph's number check accepts these and no others, so the
+    rules after them have no digits.
     """
     local = now.astimezone(zone)
     day = local.date()
@@ -49,7 +50,11 @@ def today_text(now: datetime, zone: ZoneInfo) -> str:
         "היום, של מחר ושל השבוע; לשאר התאריכים והשעות חל הכלל הרגיל: רק מתוצאת כלי.\n"
         f"היום: יום {WEEKDAYS[day.weekday()]}, {day.isoformat()}, השעה {local:%H:%M}.\n"
         f"מחר: יום {WEEKDAYS[tomorrow.weekday()]}, {tomorrow.isoformat()}.\n"
-        f"השבוע (ראשון עד שבת): {week_start.isoformat()} עד {week_end.isoformat()}."
+        f"השבוע (ראשון עד שבת): {week_start.isoformat()} עד {week_end.isoformat()}.\n"
+        "מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך. "
+        "כדי לתת שוב מספר, שעה או תאריך, הפעל שוב את הכלי.\n"
+        "אל תציין נוהל, מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אלא אם הם מופיעים בתוצאת "
+        "search_handbook בהודעה הזו. אם החיפוש לא החזיר טקסט רלוונטי, אמור שזה לא מופיע בנוהלי המרפאה."
     )
 
 

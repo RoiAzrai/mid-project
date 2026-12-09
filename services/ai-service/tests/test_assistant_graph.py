@@ -511,6 +511,46 @@ def test_a_number_the_user_or_an_old_answer_gave_is_not_a_tool_result(tmp_path):
     assert setup.run("יש לי 5?", "יש 5.", "בטוח? 5?").reply == NUMBERS_MESSAGE
 
 
+def test_an_old_answers_number_is_fetched_again_after_the_rewrite_request(tmp_path):
+    # 10:30 is not in the date text. The model repeats it from the history, with no tool call.
+    services = Services(slots=[slot("2026-12-08T08:30:00Z", "P1")])
+    answer = "הפגישה בשעה 10:30."
+    setup = Setup(tmp_path, says(answer), calls(TODAY), says(answer), services=services)
+    reply = setup.run("מתי הפגישה עם דנה?", "הפגישה בשעה 10:30.", "ושוב?")
+    assert reply.reply == answer
+    assert setup.results() == [
+        {"count": 1, "appointments": [{"time": "10:30", "patient_name": DANA_LEVI}]}
+    ]
+
+
+def test_the_rewrite_request_asks_for_a_tool_or_no_information_not_for_a_gap(tmp_path):
+    setup = Setup(tmp_path, says("יש 7 פגישות."), says("אין לי את המידע."))
+    setup.run()
+    text = setup.model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "7" in text
+    assert "הפעל כלי" in text
+    assert "אמור במפורש שאין לך את המידע" in text
+    assert "בלי המספרים" not in text
+
+
+def test_the_date_block_says_old_numbers_are_gone_and_to_call_the_tool_again(tmp_path):
+    setup = Setup(tmp_path, says("שלום."))
+    setup.run()
+    text = date_text(setup)
+    assert "מתשובות קודמות בשיחה אינם זמינים" in text
+    assert "הפעל שוב את הכלי" in text
+
+
+def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
+    answer = "זה לא מופיע בנוהלי המרפאה."
+    setup = Setup(tmp_path, calls(handbook(WORK)), says(answer))
+    reply = setup.run("מה הנוהל לגבי תשלום על ביטול?")
+    assert reply.reply == answer
+    assert setup.results() == [{"chunks": []}]
+    assert "אלא אם הם מופיעים בתוצאת search_handbook" in date_text(setup)
+    assert "זה לא מופיע בנוהלי המרפאה" in date_text(setup)
+
+
 def test_the_rewrite_may_call_a_tool(tmp_path):
     answer = "הפגישה בשעה 09:00."
     setup = Setup(tmp_path, says(answer), calls(TODAY), says(answer))
