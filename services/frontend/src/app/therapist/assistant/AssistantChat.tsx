@@ -7,6 +7,7 @@ import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { EmptyState } from "../../../components/EmptyState";
 import { SendHint } from "../../../components/SendHint";
+import { Thinking } from "../../../components/Thinking";
 import {
   ASSISTANT_MESSAGES,
   MESSAGE_MAX_CHARS,
@@ -89,7 +90,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
           </ol>
         )}
       </div>
-      {waiting && <p role="status">{ASSISTANT_MESSAGES.waiting}</p>}
+      {waiting && <Thinking label={ASSISTANT_MESSAGES.thinking} note={ASSISTANT_MESSAGES.slow} />}
       {error && <Alert tone="danger">{error}</Alert>}
       <div className={styles.compose}>
         <label htmlFor="assistant-message" className={shared.label}>

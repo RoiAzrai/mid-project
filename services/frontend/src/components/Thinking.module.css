@@ -1,0 +1,60 @@
+.thinking {
+  display: grid;
+  gap: var(--s1);
+  margin-block-start: var(--s3);
+  padding-inline: var(--s3);
+  color: var(--stone);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.dots {
+  display: inline-flex;
+  gap: var(--s1);
+}
+
+.dots span {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--harbor);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+/* No motion: the text alone says it. */
+@media (prefers-reduced-motion: reduce) {
+  .dots {
+    display: none;
+  }
+}

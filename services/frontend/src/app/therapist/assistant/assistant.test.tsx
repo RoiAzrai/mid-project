@@ -156,7 +156,8 @@ describe("sending a message", () => {
     expect(screen.find(SEND)!.props.disabled).toBe(true);
     expect(screen.find(SEND)!.props["aria-busy"]).toBe(true);
     expect(input(screen).props.readOnly).toBe(true);
-    expect(statusText(screen)).toContain("העוזר מכין תשובה");
+    expect(statusText(screen)).toContain("העוזר חושב");
+    expect(statusText(screen)).toContain("זה יכול להימשך עד שתי דקות.");
     expect(textOf(messages(screen)[0])).toContain("שאלה");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
@@ -165,6 +166,29 @@ describe("sending a message", () => {
     expect(screen.find(SEND)!.props.disabled).toBe(false);
     expect(input(screen).props.readOnly).toBe(false);
     expect(statusText(screen)).toBe("");
+  });
+
+  it("shows an accessible thinking indicator that stops at the reply", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    type(screen, "שאלה");
+    screen.click(SEND);
+    const status = screen.nodes().filter((n) => n.props.role === "status");
+    expect(status).toHaveLength(1);
+    expect(status[0].props["aria-label"]).toBe("העוזר חושב. זה יכול להימשך עד שתי דקות.");
+    // The dots are decoration only.
+    expect(screen.nodes().filter((n) => n.props["aria-hidden"] === "true")).toHaveLength(1);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(screen.nodes().some((n) => n.props.role === "status")).toBe(false);
+  });
+
+  it("stops the animation for prefers-reduced-motion and keeps the logical, RTL-safe styles", () => {
+    const css = readFileSync(new URL("../../../components/Thinking.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*display: none/);
+    expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
   // Named: the reply is plain text, never HTML.

@@ -29,7 +29,8 @@ export function recentMessages(messages: ChatMessage[], max: number): ChatMessag
 export const ASSISTANT_MESSAGES = {
   intro: "אפשר לשאול על הפגישות של היום, לבקש תקציר לפני פגישה או לחפש בנוהלי המרפאה.",
   unsaved: "השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.",
-  waiting: "העוזר מכין תשובה… זה יכול להימשך עד שתי דקות.",
+  thinking: "העוזר חושב",
+  slow: "זה יכול להימשך עד שתי דקות.",
   failed: "לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר בדף המטופל/ת.",
 } as const;
 
