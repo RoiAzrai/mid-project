@@ -14,6 +14,12 @@
   margin-block-start: var(--s4);
 }
 
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
 .name {
   margin-block: var(--s3) var(--s5);
   overflow-wrap: anywhere;

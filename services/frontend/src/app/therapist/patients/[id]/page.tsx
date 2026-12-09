@@ -42,6 +42,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     return {
       brief: brief === null || brief === "failed" ? null : briefView(brief, timeZone),
       briefFailed: brief === "failed",
+      gender: patient.gender ?? null,
       name: patient.display_name,
       notes: noteViews(notes, id, timeZone),
       sessions: sessionViews({ slots: slots ?? [], notes, consents, patientId: id, timeZone }),
@@ -60,7 +61,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   return (
     <div className={styles.page}>
       <Link href="/therapist/patients">חזרה לרשימת המטופלים</Link>
-      <PatientTitle name={loaded.name} />
+      <PatientTitle name={loaded.name} gender={loaded.gender} />
       <section className={styles.card} aria-labelledby="brief-title">
         <h2 id="brief-title" className={styles.head}>
           תקציר לפני פגישה

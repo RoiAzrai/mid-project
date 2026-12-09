@@ -23,6 +23,13 @@ const day = (date: string, cells: GridCell[] = [cell(8)]): GridDay => ({ date, w
 const render = (days: GridDay[]) => renderToStaticMarkup(<ScheduleGrid days={days} caption="פגישות השבוע" />);
 
 describe("ScheduleGrid", () => {
+  it("shows no patient avatar on appointment rows, even for a booked patient", () => {
+    const html = render([day("2026-12-07", [booked(8, { name: "נועה דמו" }), cell(9)])]);
+    expect(html).toContain("נועה דמו");
+    expect(html).not.toContain('role="img"');
+    expect(html).not.toMatch(/aria-label="מטופל/);
+  });
+
   it("has one column per day given: one for a day view, five for a week, Sunday first", () => {
     expect(render([day("2026-12-07")])).toContain("--days:1");
     const html = render(weekDates("2026-12-06").map((date) => day(date)));

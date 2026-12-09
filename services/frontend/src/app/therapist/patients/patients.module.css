@@ -31,6 +31,7 @@
   min-block-size: 2.75rem;
   padding-block: var(--s3);
   padding-inline: var(--s2);
+  gap: var(--s3);
   color: var(--harbor);
   font-size: var(--text-lg);
   font-weight: 600;

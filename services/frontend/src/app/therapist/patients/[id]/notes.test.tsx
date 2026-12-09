@@ -161,7 +161,7 @@ describe("the new note screen", () => {
     screen.click("אישור");
     expect(replace).toHaveBeenCalledExactlyOnceWith("/therapist/patients/patient-1");
     // The heading of the patient page takes the focus when it arrives, and only that time.
-    const h1 = () => mount(<PatientTitle name="נועה דמו" />).nodes().find((n) => n.type === "h1")!;
+    const h1 = () => mount(<PatientTitle name="נועה דמו" gender={null} />).nodes().find((n) => n.type === "h1")!;
     const arrived = { focus: vi.fn() };
     (h1().props.ref as (node: object) => void)(arrived);
     (h1().props.ref as (node: object) => void)(arrived);

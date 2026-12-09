@@ -57,6 +57,21 @@ describe("the patients page", () => {
     expect(html.indexOf("איתי דמו")).toBeLessThan(html.indexOf("שירה דמו"));
   });
 
+  it("shows each patient's avatar before the name, by gender", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse([
+        { ...patient("id-1", "איתי דמו"), gender: "male" },
+        { ...patient("id-2", "שירה דמו"), gender: "female" },
+        { ...patient("id-3", "נועם דמו"), gender: null },
+      ]),
+    );
+    const html = await render();
+    expect(html.match(/role="img"/g)).toHaveLength(3);
+    expect(html.indexOf('aria-label="מטופל"')).toBeLessThan(html.indexOf("איתי דמו"));
+    expect(html.indexOf('aria-label="מטופלת"')).toBeLessThan(html.indexOf("שירה דמו"));
+    expect(html.indexOf('aria-label="מטופל/ת"')).toBeLessThan(html.indexOf("נועם דמו"));
+  });
+
   it("shows the name only: no clinical details in the list", async () => {
     fetchMock.mockResolvedValue(jsonResponse([patient("id-1", "איתי דמו")]));
     const html = await render();

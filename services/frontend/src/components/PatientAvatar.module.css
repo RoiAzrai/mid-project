@@ -1,0 +1,48 @@
+/* Soft, low-saturation tints. Each one keeps the silhouette at 4.5:1 or better. */
+.avatar {
+  --avatar-bg: #e9ecec;
+  --avatar-fg: #5a6872;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--avatar-bg);
+  color: var(--avatar-fg);
+}
+
+.female {
+  --avatar-bg: #f3e6ea;
+  --avatar-fg: #8a5a6b;
+}
+
+.male {
+  --avatar-bg: #e3ecf2;
+  --avatar-fg: #3f6a86;
+}
+
+.unknown {
+  --avatar-bg: #e9ecec;
+  --avatar-fg: #5a6872;
+}
+
+.sm {
+  inline-size: 28px;
+  block-size: 28px;
+}
+
+.md {
+  inline-size: 40px;
+  block-size: 40px;
+}
+
+.avatar svg {
+  inline-size: 100%;
+  block-size: 100%;
+  fill: currentColor;
+}
+
+.hair {
+  fill: currentColor;
+}

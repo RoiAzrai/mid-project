@@ -26,6 +26,7 @@ const EMPTY = "אין סיכומים עדיין";
 const PATIENT = {
   patient_id: "patient-1",
   display_name: "נועה דמו",
+  gender: "female",
   treatment_approaches: [],
   focus_topics: [],
   index_event: "SECRET-EVENT",
@@ -70,6 +71,13 @@ afterEach(() => {
 });
 
 describe("the patient page", () => {
+  it("shows the patient's avatar before the name in the header", async () => {
+    serve([]);
+    const html = await render();
+    expect(html.indexOf('aria-label="מטופלת"')).toBeGreaterThan(-1);
+    expect(html.indexOf('aria-label="מטופלת"')).toBeLessThan(html.indexOf("<bdi>נועה דמו</bdi>"));
+  });
+
   it("reads that patient, their saved brief, consents and notes and the therapist's slots, on every request", async () => {
     serve([]);
     await render();
