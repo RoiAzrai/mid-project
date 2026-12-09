@@ -1,14 +1,22 @@
 .badge {
   display: inline-flex;
   align-items: center;
+  gap: calc(var(--s1) * 1.5);
+  padding-block: 2px;
+  padding-inline: calc(var(--s2) * 1.5);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: calc(var(--text-sm) * 1.5);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The schedule grid's cells are small: its badge keeps the small size. */
+.compact {
   gap: var(--s1);
   padding-block: 1px;
   padding-inline: var(--s2);
-  border: 1px solid currentColor;
-  border-radius: 999px;
   font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .neutral {

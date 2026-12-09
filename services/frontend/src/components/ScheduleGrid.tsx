@@ -52,7 +52,7 @@ function CellContent({ day, cell, editing }: { day: GridDay; cell: GridCell; edi
       {cell.state === "booked" ? (
         <>
           <bdi className={styles.name}>{cell.name}</bdi>
-          <Badge>{SCHEDULED_LABEL}</Badge>
+          <Badge compact>{SCHEDULED_LABEL}</Badge>
         </>
       ) : (
         <span className={styles.openText}>{look === "hidden" ? HIDDEN_LABEL : OPEN_LABEL}</span>
