@@ -29,7 +29,7 @@ from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
 from appointments_client import AppointmentsClient, AppointmentsError
 from assistant_graph import NUMBERS_MESSAGE, ROUND_CAP_MESSAGE, AssistantGraph
-from assistant_model import SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
+from assistant_model import FORMAT_TEXT, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
 from assistant_tools import NO_ACCESS, NOT_FOUND, AssistantTools
 from brief_graph import BriefGraph
 from brief_writer import BriefWriter
@@ -142,7 +142,8 @@ def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
     [call] = setup.model.calls
     assert call["modelId"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
     assert call["system"][0] == {"text": SYSTEM_PROMPT}
-    assert len(call["system"]) == 2
+    assert [b["text"] for b in call["system"][::2]] == [SYSTEM_PROMPT, FORMAT_TEXT]
+    assert len(call["system"]) == 3
     assert call["inferenceConfig"] == {"maxTokens": 1000, "temperature": 0.1}
     assert call["toolConfig"] == TOOL_CONFIG
     specs = {t["toolSpec"]["name"]: t["toolSpec"] for t in TOOL_CONFIG["tools"]}
@@ -549,6 +550,25 @@ def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
     assert setup.results() == [{"chunks": []}]
     assert "אלא אם הם מופיעים בתוצאת search_handbook" in date_text(setup)
     assert "זה לא מופיע בנוהלי המרפאה" in date_text(setup)
+
+
+def test_the_format_rule_is_its_own_block_apart_from_the_date(tmp_path):
+    setup = Setup(tmp_path, says("שלום."))
+    setup.run()
+    blocks = [block["text"] for block in setup.model.calls[0]["system"]]
+    assert blocks[2] == FORMAT_TEXT
+    assert "•" in FORMAT_TEXT
+    assert "•" not in blocks[1]
+    assert "היום: יום" not in FORMAT_TEXT
+    assert not re.search(r"\d", FORMAT_TEXT)
+
+
+def test_times_after_a_bullet_pass_when_they_came_from_a_tool(tmp_path):
+    slots = [slot(f"2026-12-08T0{hour}:30:00Z", "P1") for hour in (6, 7, 8)]
+    answer = "הפגישות היום:\n• 08:30 " + DANA_LEVI + "\n• 09:30 " + DANA_LEVI + "\n• 10:30 " + DANA_LEVI
+    setup = Setup(tmp_path, calls(TODAY), says(answer), services=Services(slots=slots))
+    assert setup.run().reply == answer
+    assert len(setup.model.calls) == 2
 
 
 def test_the_rewrite_may_call_a_tool(tmp_path):

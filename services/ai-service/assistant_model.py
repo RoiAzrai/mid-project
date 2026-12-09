@@ -11,7 +11,7 @@ from config import Settings
 from summarizer import NotConfigured
 
 # Change it with any change to the prompt or the tools: traces are compared by it.
-PROMPT_VERSION = "assistant-v2"
+PROMPT_VERSION = "assistant-v3"
 
 # Word for word from "M5 and M6 contracts" in docs/build-plan.md: a test compares them.
 SYSTEM_PROMPT = """\
@@ -56,6 +56,14 @@ def today_text(now: datetime, zone: ZoneInfo) -> str:
         "אל תציין נוהל, מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אלא אם הם מופיעים בתוצאת "
         "search_handbook בהודעה הזו. אם החיפוש לא החזיר טקסט רלוונטי, אמור שזה לא מופיע בנוהלי המרפאה."
     )
+
+
+# A third block, apart from the date text. It has no digits, and the graph counts the digits of
+# the date text only.
+FORMAT_TEXT = (
+    "עיצוב: כשהתשובה מונה שלושה פריטים או יותר (למשל שעות של פגישות), הצג אותם בשורות "
+    "שמתחילות ב-\"•\", פריט אחד בכל שורה, והשעה קודם. טקסט רגיל בלבד, בלי markdown."
+)
 
 
 def _tool(name: str, description: str, **arguments: str) -> dict:
@@ -118,8 +126,8 @@ class AssistantModel:
             raise NotConfigured()
         return self.client.converse(
             modelId=self.model_id,
-            # The prompt is the contract in the build plan, word for word; the date is a second block.
-            system=[{"text": SYSTEM_PROMPT}, {"text": today}],
+            # The prompt is the contract in the build plan, word for word; the date and the format rule are the next two blocks.
+            system=[{"text": SYSTEM_PROMPT}, {"text": today}, {"text": FORMAT_TEXT}],
             messages=messages,
             inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
