@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { Alert } from "./Alert";
 import { Button } from "./Button";
+import { CONSENT_SAVED } from "../lib/recordings";
 import styles from "./ConsentControl.module.css";
 
 type Result = { ok: true } | { ok: false; message: string };
@@ -29,13 +30,16 @@ export function ConsentControl({ mine, other, otherName, locked, when, action }:
   const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function save(consent: boolean) {
     setError(null);
+    setSaved(null);
     startTransition(async () => {
       const result = await action(consent);
-      if (!result.ok) setError(result.message);
+      if (result.ok) setSaved(consent ? CONSENT_SAVED.given : CONSENT_SAVED.withdrawn);
+      else setError(result.message);
       setAsking(false);
       router.refresh();
     });
@@ -50,6 +54,7 @@ export function ConsentControl({ mine, other, otherName, locked, when, action }:
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
+      {saved && <Alert tone="success">{saved}</Alert>}
       {locked ? (
         <p>ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.</p>
       ) : !mine ? (

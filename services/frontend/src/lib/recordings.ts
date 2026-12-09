@@ -68,6 +68,7 @@ export const RECORDING_MESSAGES = {
 } as const;
 
 export const CONSENT_NOT_SAVED = "ההסכמה לא נשמרה. נסו שוב.";
+export const CONSENT_SAVED = { given: "ההסכמה להקלטה נשמרה", withdrawn: "ההסכמה להקלטה בוטלה" } as const;
 export const CONSENT_NOTICE =
   "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
 export const NO_CONSENT: AppointmentConsent = { patient: false, therapist: false, locked: false };

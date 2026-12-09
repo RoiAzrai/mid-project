@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
-import { mount, settle } from "../../../test/mini-react";
+import { mount, settle, textOf } from "../../../test/mini-react";
 
 const patientToken = signToken(
   { role: "patient", therapistId: "therapist-demo", patientId: "patient-1", displayName: "נועה דמו" },
@@ -52,6 +52,7 @@ const serve = (appointments: unknown[], consents: object = {}) =>
     jsonResponse(init.method === "PUT" ? entry(true, true) : url === APPOINTMENTS ? appointments : consents),
   );
 const puts = () => fetchMock.mock.calls.filter(([, init]) => init.method === "PUT");
+const statuses = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.props.role === "status").map(textOf);
 const buttons = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.type === "button");
 
 beforeEach(() => {
@@ -103,6 +104,29 @@ describe("the patient's consent screen", () => {
     expect(JSON.parse(init.body)).toEqual({ consent: give });
     expect(init.headers.Authorization).toBe(`Bearer ${patientToken}`);
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [true, "ההסכמה להקלטה נשמרה"],
+    [false, "ההסכמה להקלטה בוטלה"],
+  ])("confirms a saved consent in a status message (%s), and no error", async (give, message) => {
+    serve([appointment(PAST)], { [PAST]: entry(!give, true) });
+    const screen = mount(await Page());
+    expect(statuses(screen)).toEqual([]);
+    screen.click(give ? GRANT : WITHDRAW);
+    if (!give) screen.click(CONFIRM);
+    await settle();
+    expect(statuses(screen)).toEqual([message]);
+    expect(screen.nodes().some((n) => n.props.role === "alert")).toBe(false);
+  });
+
+  it("shows no confirmation when saving fails", async () => {
+    const screen = mount(await Page());
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
+    screen.click(GRANT);
+    await settle();
+    expect(statuses(screen)).toEqual([]);
+    expect(screen.nodes().some((n) => n.props.role === "alert")).toBe(true);
   });
 
   it("asks before withdrawing, and 'no' sends nothing", async () => {

@@ -298,6 +298,20 @@ describe("the consent of each appointment", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [true, "ההסכמה להקלטה נשמרה"],
+    [false, "ההסכמה להקלטה בוטלה"],
+  ])("confirms a saved consent in a status message (%s)", async (give, message) => {
+    services(() => jsonResponse(NONE));
+    const screen = open([upcoming({ ...NONE, therapist: !give })]);
+    screen.click(give ? GRANT : WITHDRAW);
+    if (!give) screen.click("כן, לבטל את ההסכמה");
+    await settle();
+    const statuses = screen.nodes().filter((n) => n.props.role === "status").map(textOf);
+    expect(statuses).toContain(message);
+    expect(alertText(screen)).toBe("");
+  });
+
   it("says what a withdrawal does before sending it", () => {
     const screen = open([upcoming(BOTH)]);
     screen.click(WITHDRAW);

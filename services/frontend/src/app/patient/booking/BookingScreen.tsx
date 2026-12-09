@@ -17,7 +17,7 @@ import { WeekGrid } from "./WeekGrid";
 type Props = { week: Week; caption: string; timeZone: string; therapistName: string | null };
 type Picked = { day: Day; cell: Cell };
 type Message =
-  | { tone: "success"; text: string; event?: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
+  | { tone: "success"; text: string; range?: string; event?: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
   | { tone: "danger"; text: string };
 
 /** The day and time of a picked cell, as the home page writes them. */
@@ -45,7 +45,8 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
         const when = appointmentWhen(result.startTime, result.endTime, timeZone);
         setMessage({
           tone: "success",
-          text: `התור נקבע: ${when.day}, ${when.range}.`,
+          text: `התור נקבע: ${when.day},`,
+          range: when.range,
           event: { slotId: result.slotId, startIso: result.startTime, endIso: result.endTime, therapistName },
         });
       } else {
@@ -66,7 +67,15 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
       <div aria-live="polite" className={styles.live}>
         {message?.tone === "success" && (
           <Alert tone="success">
-            {message.text} {message.event && <CalendarLinks event={message.event} />}
+            {message.text}
+            {/* LTR on its own: in the RTL line "10:00–10:50" would otherwise read "10:50–10:00". */}
+            {message.range && (
+              <>
+                {" "}
+                <bdi dir="ltr">{message.range}</bdi>.
+              </>
+            )}{" "}
+            {message.event && <CalendarLinks event={message.event} />}
           </Alert>
         )}
         {message?.tone === "danger" && <Alert tone="danger">{message.text}</Alert>}
