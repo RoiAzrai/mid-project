@@ -184,14 +184,8 @@
   }
 
   .details,
-  .signature {
-    margin-inline: 0;
-  }
-
-  .section {
-    margin-inline: 0;
-  }
-
+  .signature,
+  .section,
   .footer {
     margin-inline: 0;
   }

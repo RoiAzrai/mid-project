@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }), re
 vi.mock("next/link", () => ({ default: (props: object) => <a {...props} /> }));
 
 const pageModule = await import("./page");
-const { PrintSummary } = await import("./PrintSummary");
+const { PrintSummary } = await import("../../../../../../components/summary/PrintSummary");
 const Page = pageModule.default;
 
 const NOTE_ID = "20261207T080000000000Z-0123456789abcdef";

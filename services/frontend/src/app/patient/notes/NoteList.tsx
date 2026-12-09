@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 
-import { saveTextFile, summaryFile, type Summary } from "../../../lib/notes";
+import type { Summary } from "../../../lib/notes";
 import { NoteItem } from "./NoteItem";
 import styles from "./notes.module.css";
 
 export function NoteList({ summaries }: { summaries: Summary[] }) {
-  // Keyed by the file name: unique per note, and it holds only a date.
+  // Keyed by the note id: unique per note.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   function toggle(key: string) {
@@ -22,11 +22,10 @@ export function NoteList({ summaries }: { summaries: Summary[] }) {
     <ul className={styles.list}>
       {summaries.map((summary) => (
         <NoteItem
-          key={summary.fileName}
+          key={summary.noteId}
           summary={summary}
-          open={open.has(summary.fileName)}
-          onToggle={() => toggle(summary.fileName)}
-          onDownload={() => saveTextFile(summary.fileName, summaryFile(summary))}
+          open={open.has(summary.noteId)}
+          onToggle={() => toggle(summary.noteId)}
         />
       ))}
     </ul>

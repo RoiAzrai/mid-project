@@ -1,19 +1,17 @@
-// The approved summary as the printed PDF shows it. Only what the note holds: nothing is added.
+// A summary as the printed PDF shows it. Only what the note holds: nothing is added.
 // Patient text: never logged, never put in a URL or the document title.
-import type { Note } from "./api/schemas";
+import type { Note, PatientNote } from "./api/schemas";
 
-export type SummaryPrint = {
-  /** The browser's default file name when saving as PDF. No patient name. */
+/** What the shared print view draws. A row or line with no data is left out, never filled in. */
+export type SummaryDocumentData = {
+  /** The browser's default file name when saving as PDF. The day only, never a name. */
   title: string;
-  patientName: string;
-  therapistName: string;
-  /** A linked recording is dated by its appointment; anything else by when the summary was written. */
-  dateLabel: string;
-  date: string;
-  /** Only for an appointment-linked summary. */
-  time: string | null;
+  /** The status shown in the band, or null when there is none to show. */
+  badge: string | null;
+  details: { label: string; value: string; ltr?: boolean }[];
   paragraphs: string[];
   tasks: string[];
+  signature: string | null;
 };
 
 const lines = (text: string | null): string[] =>
@@ -22,22 +20,53 @@ const lines = (text: string | null): string[] =>
     .map((line) => line.trim())
     .filter(Boolean);
 
+const dayOf = (date: Date, timeZone: string) => date.toLocaleDateString("en-CA", { timeZone }); // YYYY-MM-DD
+const longDate = (date: Date, timeZone: string) =>
+  new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" }).format(date);
+const clock = (date: Date, timeZone: string) =>
+  new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+
+/** The therapist's view: the patient, the therapist, the appointment (if linked) and the approved text. */
 export function summaryPrint(
   note: Note,
   { patientName, therapistName, timeZone }: { patientName: string; therapistName: string; timeZone: string },
-): SummaryPrint {
+): SummaryDocumentData {
   // The slot id is the appointment's start in UTC (appointments-service).
   const linked = note.appointment_id !== null;
   const when = new Date(linked ? note.appointment_id! : note.created_at);
-  const day = when.toLocaleDateString("en-CA", { timeZone }); // YYYY-MM-DD
   return {
-    title: `TheraBrief-summary-${day}`,
-    patientName,
-    therapistName,
-    dateLabel: linked ? "תאריך הפגישה" : "תאריך הסיכום",
-    date: new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" }).format(when),
-    time: linked ? new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(when) : null,
+    title: `TheraBrief-summary-${dayOf(when, timeZone)}`,
+    badge: "מאושר",
+    details: [
+      { label: "מטופל/ת", value: patientName },
+      { label: "מטפל/ת", value: therapistName },
+      { label: linked ? "תאריך הפגישה" : "תאריך הסיכום", value: longDate(when, timeZone) },
+      ...(linked ? [{ label: "שעת הפגישה", value: clock(when, timeZone), ltr: true }] : []),
+    ],
     paragraphs: lines(note.text),
     tasks: lines(note.homework),
+    signature: therapistName,
+  };
+}
+
+/**
+ * The patient's view. Only what the notes page already shows of a published summary (its date, text
+ * and homework), plus the therapist's name when the session has it. No patient name and no time.
+ */
+export function patientSummaryPrint(
+  note: PatientNote,
+  { therapistName, timeZone }: { therapistName: string | null; timeZone: string },
+): SummaryDocumentData {
+  const when = new Date(note.created_at);
+  return {
+    title: `TheraBrief-summary-${dayOf(when, timeZone)}`,
+    badge: null,
+    details: [
+      ...(therapistName ? [{ label: "מטפל/ת", value: therapistName }] : []),
+      { label: "תאריך הסיכום", value: longDate(when, timeZone) },
+    ],
+    paragraphs: lines(note.text),
+    tasks: lines(note.homework),
+    signature: therapistName,
   };
 }

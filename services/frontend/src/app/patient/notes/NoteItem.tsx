@@ -1,13 +1,15 @@
+import Link from "next/link";
 import { useId } from "react";
 
+import buttonStyles from "../../../components/Button.module.css";
 import { Button } from "../../../components/Button";
 import type { Summary } from "../../../lib/notes";
 import styles from "./notes.module.css";
 
-type Props = { summary: Summary; open: boolean; onToggle: () => void; onDownload: () => void };
+type Props = { summary: Summary; open: boolean; onToggle: () => void };
 
 /** The note is rendered as plain text only: React escapes it, so markup in a note shows as typed. */
-export function NoteItem({ summary, open, onToggle, onDownload }: Props) {
+export function NoteItem({ summary, open, onToggle }: Props) {
   const bodyId = useId();
   return (
     <li className={styles.item}>
@@ -23,9 +25,13 @@ export function NoteItem({ summary, open, onToggle, onDownload }: Props) {
           >
             תוכן הסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
           </Button>
-          <Button variant="quiet" onClick={onDownload} aria-label={`הורדה: ${summary.title}`}>
-            הורדה
-          </Button>
+          <Link
+            href={`/patient/notes/${summary.noteId}`}
+            className={`${buttonStyles.button} ${buttonStyles.quiet}`}
+            aria-label={`שמירה כ-PDF: ${summary.title}`}
+          >
+            שמירה כ-PDF
+          </Link>
         </div>
       </div>
       <div id={bodyId} className={styles.body} hidden={!open}>

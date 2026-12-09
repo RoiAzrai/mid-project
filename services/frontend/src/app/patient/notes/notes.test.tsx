@@ -72,7 +72,7 @@ describe("the summaries page", () => {
     expect(Object.keys(pageModule).sort()).toEqual(["default", "dynamic"]);
   });
 
-  it("shows the header, and one collapsed item per note with its title and download", async () => {
+  it("shows the header, and one collapsed item per note with its title and a print link", async () => {
     fetchMock.mockResolvedValue(jsonResponse([note()]));
     const html = await render();
     expect(html).toContain(">הסיכומים שלי</h1>");
@@ -80,9 +80,18 @@ describe("the summaries page", () => {
     expect(html).not.toContain("שהמטפל");
     expect(html).toContain("סיכום מתאריך 7 בדצמבר 2026");
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain(">הורדה</button>");
     expect(html).not.toContain(EMPTY_TEXT);
-    expect(html).not.toContain("0123456789abcdef");
+    // The note id is only the print link's target; the patient's id never appears.
+    expect(html).toContain('href="/patient/notes/20261207T080000000000Z-0123456789abcdef"');
+    expect(html).not.toContain("patient-1");
+  });
+
+  it("has no TXT download any more: no download button, no file name", async () => {
+    fetchMock.mockResolvedValue(jsonResponse([note()]));
+    const html = await render();
+    expect(html).not.toContain("הורדה");
+    expect(html).not.toContain(".txt");
+    expect(html).not.toContain("therabrief-summary-");
   });
 
   it("drops another patient's note and a non-written one", async () => {
@@ -139,13 +148,13 @@ describe("the summaries page", () => {
 
 describe("one summary", () => {
   const summary = {
+    noteId: "20261207T080000000000Z-0123456789abcdef",
     title: "סיכום מתאריך 7 בדצמבר 2026",
-    fileName: "therabrief-summary-2026-12-07.txt",
     text: '<img src=x onerror="alert(1)"><b>bold</b>\nsecond line',
     homework: "<script>steal()</script>",
   };
   const item = (open: boolean, over: object = {}) =>
-    renderToStaticMarkup(<NoteItem summary={{ ...summary, ...over }} open={open} onToggle={() => {}} onDownload={() => {}} />);
+    renderToStaticMarkup(<NoteItem summary={{ ...summary, ...over }} open={open} onToggle={() => {}} />);
 
   // Named: a note is shown as plain text, never as HTML.
   it("shows HTML in a note literally", () => {
@@ -183,10 +192,11 @@ describe("one summary", () => {
     expect(open).toContain(`<div id="${controls}"`);
   });
 
-  it("names both buttons with the note's title", () => {
+  it("names the toggle and the print link with the note's title", () => {
     const html = item(false);
     expect(html).toContain('aria-label="תוכן הסיכום: סיכום מתאריך 7 בדצמבר 2026"');
-    expect(html).toContain('aria-label="הורדה: סיכום מתאריך 7 בדצמבר 2026"');
+    expect(html).toContain('aria-label="שמירה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
+    expect(html).toContain('href="/patient/notes/20261207T080000000000Z-0123456789abcdef"');
   });
 
   it("labels the homework part, only when there is homework", () => {
