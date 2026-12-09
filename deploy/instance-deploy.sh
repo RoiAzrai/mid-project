@@ -76,11 +76,11 @@ try:
     assert isinstance(data, dict)
 except (ValueError, AssertionError):
     sys.exit(f"the secret {name} is not a JSON object")
-for key in ("SUMMARY_SERVICE_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+for key in ("SUMMARY_SERVICE_SECRET", "HANDBOOK_SERVICE_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
     value = data.get(key)
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         sys.exit(f"the secret {name}: {key} is missing or has characters that are not allowed")
-    if key == "SUMMARY_SERVICE_SECRET" and len(value) < 32:
+    if key.endswith("_SERVICE_SECRET") and len(value) < 32:
         sys.exit(f"the secret {name}: {key} is shorter than 32 characters")
     print(f"{key}={value}")
 PY

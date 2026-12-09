@@ -59,7 +59,7 @@ PATIENT_ALLOWED = {
 
 def call(client, route, patient_id: str, note_id: str, headers=None, body="default"):
     method, template = route
-    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT)
+    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT, file=note_id)
     json = BODIES.get(route) if body == "default" else body
     return client.request(method, path, json=json, headers=headers or {})
 
@@ -84,7 +84,9 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    assert len(routes - PUBLIC) == 17  # /me, the two /patients routes and the fourteen above
+    # /me, the two /patients routes, the fourteen above, the six clinic routes, and the internal
+    # handbook route (it also answers 401 without a secret, checked in test_clinic.py)
+    assert len(routes - PUBLIC) == 24
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)

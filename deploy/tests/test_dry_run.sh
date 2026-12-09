@@ -79,6 +79,7 @@ case "$1 ${2:-}" in
       if [[ -f $FAKE_DIR/index-created ]]; then echo ACTIVE; else echo "${FAKE_INDEX_STATUS:-ACTIVE}"; fi
     fi ;;
   "dynamodb update-table") : >"$FAKE_DIR/index-created" ;;
+  "s3api head-object") have || missing "Not Found" ;;
   "s3api head-bucket")
     have || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
   "s3api list-object-versions")
@@ -204,8 +205,9 @@ export FAKE_SECRET FAKE_TOKEN="fake-deploy-check-token-zz"
 # The app secret (25-app-secret.sh). Dummy keys in the Langfuse shape.
 FAKE_PK="pk-lf-fake-public-0000" FAKE_SK="sk-lf-fake-secret-1111"
 FAKE_SERVICE_SECRET="fake-service-secret-$(printf 'z%.0s' {1..24})"
-# app_json SERVICE_SECRET PUBLIC_KEY SECRET_KEY
-app_json() { printf '{"SUMMARY_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' "$@"; }
+FAKE_HANDBOOK_SECRET="fake-handbook-secret-$(printf 'y%.0s' {1..24})"
+# app_json SUMMARY_SECRET PUBLIC_KEY SECRET_KEY: the handbook secret is the fixed fake above.
+app_json() { printf '{"SUMMARY_SERVICE_SECRET":"%s","HANDBOOK_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' "$1" "$FAKE_HANDBOOK_SECRET" "$2" "$3"; }
 FAKE_APP_SECRET=$(app_json "$FAKE_SERVICE_SECRET" "$FAKE_PK" "$FAKE_SK")
 export FAKE_APP_SECRET
 
@@ -340,9 +342,10 @@ check "instance policy: the three Transcribe job actions, on therabrief-* jobs o
   '[(sorted(listify(s["Action"])), s["Resource"]) for s in st if any(a.startswith("transcribe:") for a in listify(s["Action"]))]
    == [(["transcribe:DeleteTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:StartTranscriptionJob"],
         "arn:aws:transcribe:us-east-1:ACCT:transcription-job/therabrief-*")]'
-check "instance policy: delete only recordings and transcripts" json_check "$POLICY" \
+check "instance policy: delete only recordings, transcripts and clinic handbook files" json_check "$POLICY" \
   '[(listify(s["Action"]), listify(s["Resource"])) for s in st if any(a.startswith("s3:Delete") for a in listify(s["Action"]))]
-   == [(["s3:DeleteObject"], ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"])]'
+   == [(["s3:DeleteObject"], ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"]),
+       (["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["arn:aws:s3:::BUCKET/clinic/*"])]'
 check "instance policy: Query on the notes processing-index" json_check "$POLICY" \
   '[listify(s["Action"]) for s in st if "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes/index/processing-index" in listify(s["Resource"])]
    == [["dynamodb:Query"]]'
@@ -427,7 +430,7 @@ check "every script that calls aws checks the identity" bash -c '
   done' _ "$DEPLOY"
 for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "25-app-secret.sh" "40-iam.sh" "45-github-oidc.sh" \
   "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
-  "99-teardown.sh --yes $ACCT"; do
+  "seed-clinic-files.sh" "99-teardown.sh --yes $ACCT"; do
   read -r script args <<<"$spec"
   # shellcheck disable=SC2086 # $args is a list of words on purpose
   FAKE_ACCOUNT=$OTHER_ACCT deploy "$script" existing 0 $args
@@ -439,7 +442,7 @@ done
 NO_DRY_SHA=$(printf 'b%.0s' {1..40})
 for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "25-app-secret.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
   "50-ec2.sh empty" "set-my-ip.sh existing 203.0.113.50" "ssm-deploy.sh existing $NO_DRY_SHA" \
-  "99-teardown.sh existing --yes $ACCT"; do
+  "seed-clinic-files.sh empty" "99-teardown.sh existing --yes $ACCT"; do
   read -r script state args <<<"$spec"
   # shellcheck disable=SC2086 # $args is a list of words on purpose
   deploy "$script" "$state" unset $args
@@ -504,15 +507,16 @@ sent_secret_ok() {
   python3 - "$TMP/secret.out" "$FAKE_PK" "$FAKE_SK" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
-ok = (sorted(d) == ["LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "SUMMARY_SERVICE_SECRET"]
+ok = (sorted(d) == ["HANDBOOK_SERVICE_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "SUMMARY_SERVICE_SECRET"]
       and d["LANGFUSE_PUBLIC_KEY"] == sys.argv[2] and d["LANGFUSE_SECRET_KEY"] == sys.argv[3]
-      and re.fullmatch(r"[A-Za-z0-9_-]{64}", d["SUMMARY_SERVICE_SECRET"]))
+      and re.fullmatch(r"[A-Za-z0-9_-]{64}", d["SUMMARY_SERVICE_SECRET"])
+      and re.fullmatch(r"[A-Za-z0-9_-]{64}", d["HANDBOOK_SERVICE_SECRET"]))
 sys.exit(0 if ok else 1)
 PY
 }
 nothing_leaked() {
   local generated
-  generated=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["SUMMARY_SERVICE_SECRET"])' "$TMP/secret.out") &&
+  generated=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["SUMMARY_SERVICE_SECRET"]); print(d["HANDBOOK_SERVICE_SECRET"])' "$TMP/secret.out") &&
     [ -n "$generated" ] && ! grep -Fq -e "$FAKE_PK" -e "$FAKE_SK" -e "$generated" "$TMP/out" "$TMP/log" &&
     [ -z "$(ls -A "$TMP/secret-tmp")" ]
 }
@@ -531,6 +535,21 @@ check "25-app-secret updates a secret that exists" bash -c "
   ! grep -q 'create-secret' '$TMP/log'"
 check "25-app-secret update sends the same three keys" sent_secret_ok
 check "25-app-secret update leaks nothing" nothing_leaked
+
+# The clinic handbook seed (seed-clinic-files.sh): dry run by default, one upload per repo file, and a
+# file already in the bucket is skipped, so a second run changes nothing.
+deploy seed-clinic-files.sh empty 1
+check "seed dry run prints an upload for each repo handbook file" bash -c "
+  grep -q 'put-object --bucket therabrief-files-$ACCT-us-east-1 --key clinic/handbook/cancellations.md' '$TMP/out' &&
+  grep -q 'key clinic/handbook/session-preparation.md' '$TMP/out'"
+check "seed dry run changes nothing" log_has_no_changes
+deploy seed-clinic-files.sh existing 1
+check "seed skips a file that is already in the handbook" bash -c "
+  grep -q 'already in the clinic handbook: cancellations.md (skipped)' '$TMP/out' && ! grep -q 'put-object' '$TMP/out'"
+deploy seed-clinic-files.sh empty 0
+check "seed uploads a file with its metadata, marked as the seed" bash -c "
+  grep -q '^s3api put-object --bucket therabrief-files-$ACCT-us-east-1 --key clinic/handbook/cancellations.md .*--content-type text/markdown --metadata name=cancellations.md,title=' '$TMP/log' &&
+  grep -q 'uploaded-by=seed' '$TMP/log'"
 # bad_input NAME PUBLIC SECRET: refused before anything is written, without echoing what was typed.
 bad_input() {
   app_secret empty "$2" "$3"
@@ -899,8 +918,10 @@ app_refused "that cannot be read" missing "cannot read the secret therabrief/dev
 app_refused "that is not JSON" "typed-value" "is not a JSON object"
 app_refused "that is not an object" '["typed-value"]' "is not a JSON object"
 app_refused "without the service secret" '{"LANGFUSE_PUBLIC_KEY":"a","LANGFUSE_SECRET_KEY":"b"}' "SUMMARY_SERVICE_SECRET is missing"
-app_refused "without the public key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"LANGFUSE_SECRET_KEY\":\"b\"}" "LANGFUSE_PUBLIC_KEY is missing"
-app_refused "without the secret key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"LANGFUSE_PUBLIC_KEY\":\"a\"}" "LANGFUSE_SECRET_KEY is missing"
+app_refused "without the public key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"HANDBOOK_SERVICE_SECRET\":\"$FAKE_HANDBOOK_SECRET\",\"LANGFUSE_SECRET_KEY\":\"b\"}" "LANGFUSE_PUBLIC_KEY is missing"
+app_refused "without the secret key" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"HANDBOOK_SERVICE_SECRET\":\"$FAKE_HANDBOOK_SECRET\",\"LANGFUSE_PUBLIC_KEY\":\"a\"}" "LANGFUSE_SECRET_KEY is missing"
+app_refused "without the handbook secret" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"LANGFUSE_PUBLIC_KEY\":\"a\",\"LANGFUSE_SECRET_KEY\":\"b\"}" "HANDBOOK_SERVICE_SECRET is missing"
+app_refused "a short handbook secret" "{\"SUMMARY_SERVICE_SECRET\":\"$FAKE_SERVICE_SECRET\",\"HANDBOOK_SERVICE_SECRET\":\"short\",\"LANGFUSE_PUBLIC_KEY\":\"a\",\"LANGFUSE_SECRET_KEY\":\"b\"}" "HANDBOOK_SERVICE_SECRET is shorter than 32"
 app_refused "with an empty key" "$(app_json "$FAKE_SERVICE_SECRET" "" b)" "LANGFUSE_PUBLIC_KEY is missing"
 app_refused "with a value that would break the env file" "$(app_json "$FAKE_SERVICE_SECRET" 'typed-value\nAPP_ENV=x' b)" "LANGFUSE_PUBLIC_KEY is missing or has characters"
 app_refused "with a short service secret" "$(app_json typed-value a b)" "SUMMARY_SERVICE_SECRET is shorter than 32"

@@ -561,6 +561,29 @@ Approved on 08-12-2026. M5 is the pre-session brief, M6 the therapist assistant.
 
 Never cut: the `patient_id` filter, the threshold with "not enough information", the source check, therapist-only access and the ownership 403.
 
+## Clinic files: records-service contracts (part B, proposed, not yet approved)
+
+Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
+
+| Route | 200/201 | Other statuses |
+| --- | --- | --- |
+| `GET /clinic/files` | list: `id, name, title, version, size, uploaded_at, uploaded_by` | 401, 403 |
+| `POST /clinic/files` `{name, content_type, title, version}` | 201: `id` and a presigned POST `upload` (key `clinic/handbook/<id>`, metadata in the signed policy) | 401, 403, 409 name taken, 422 bad name, bad type or full |
+| `POST /clinic/files/{id}/finished` | 200: the file, after ai-service accepts the set | 401, 403, 404 bad id, 409 upload not done, 422 (file removed), 502 (file removed) |
+| `DELETE /clinic/files/{id}` | 200: `{id, deleted}`; the index is updated first | 401, 403, 404, 409 last file, 422 and 502 (file kept) |
+| `GET /clinic/files/{id}/download` | 200: a presigned `url` and `expires_in_seconds` | 401, 403, 404 |
+| `GET /clinic/index` | 200: the ai-service status (counts and generation, no text) | 401, 403, 502 |
+| `GET /internal/handbook/documents` (records to ai) | 200: `{documents: [{name, text, title, version}]}` | 401 without or with a wrong `X-Service-Secret`; a login token is never accepted here |
+
+- **Order.** A new file is kept only if ai-service accepts the set with it, so a refused or unreachable upload is removed at once. A delete removes the file only after ai-service accepts the set without it.
+- **Refusals.** ai-service's 422 message is shown only when it is one of the fixed messages copied into `clinic_messages.py`; anything else shows the generic refusal. The copies are checked against ai-service's source by `tests/test_clinic_messages.py`.
+- **Metadata.** `name`, `title`, `version` and `uploaded-by` are percent-encoded, because S3 metadata is ASCII. A file without them is not listed.
+- **The last file** cannot be deleted (409), so a restart never falls back to the repo seed by accident.
+- **Names.** A name is `.md` or `.txt`; the stem must be unique without regard to case. A name outside `[A-Za-z0-9._-]` gets the key `clinic/handbook/file-<hash>.<ext>`.
+- **Seed.** `deploy/seed-clinic-files.sh` loads the five repo handbook files once, with `uploaded-by=seed`. It skips a file that is already there, and it is dry run by default. It is not run by this change.
+- **Secret.** `HANDBOOK_SERVICE_SECRET` is a second random secret, held by records-service and ai-service only. `deploy/25-app-secret.sh` creates it with `SUMMARY_SERVICE_SECRET`; rotating one rotates both.
+- **IAM.** `ClinicHandbookObjects` in `deploy/iam/instance-policy.json` lets the instance get, put and delete `clinic/*`. It is not applied until `deploy/40-iam.sh` is run.
+
 ## M5 and M6 contracts
 
 ### Routes

@@ -16,15 +16,45 @@ class Storage:
         self._ttl = settings.upload_url_ttl_seconds
         self._download_ttl = settings.download_url_ttl_seconds
 
-    def upload_form(self, key: str, content_type: str, max_bytes: int) -> dict:
-        """A presigned POST that accepts only this key, this content type and 1..max_bytes."""
+    def upload_form(
+        self, key: str, content_type: str, max_bytes: int, metadata: dict[str, str] | None = None
+    ) -> dict:
+        """A presigned POST that accepts only this key, this content type, these metadata values and
+        1..max_bytes. The metadata is part of the signed policy: the browser cannot change it."""
+        fields = {"Content-Type": content_type, **{f"x-amz-meta-{k}": v for k, v in (metadata or {}).items()}}
         return self.client.generate_presigned_post(
             self.bucket,
             key,
-            Fields={"Content-Type": content_type},
-            Conditions=[{"Content-Type": content_type}, ["content-length-range", 1, max_bytes]],
+            Fields=fields,
+            Conditions=[
+                *({k: v} for k, v in fields.items()),
+                ["content-length-range", 1, max_bytes],
+            ],
             ExpiresIn=self._ttl,
         )
+
+    def list_keys(self, prefix: str) -> list[str]:
+        keys: list[str] = []
+        for page in self.client.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=prefix
+        ):
+            keys += [item["Key"] for item in page.get("Contents", [])]
+        return keys
+
+    def head(self, key: str) -> dict | None:
+        """Size, time, content type and the user metadata of one object, or None when it is not there."""
+        try:
+            found = self.client.head_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "404":
+                raise
+            return None
+        return {
+            "size": found["ContentLength"],
+            "modified": found["LastModified"],
+            "content_type": found.get("ContentType", ""),
+            "metadata": found.get("Metadata", {}),
+        }
 
     def download_url(self, key: str) -> str:
         """A presigned GET for this one object."""

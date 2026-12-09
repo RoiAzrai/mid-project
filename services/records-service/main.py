@@ -5,12 +5,14 @@ import boto3
 from fastapi import Depends, FastAPI
 
 import brief
+import clinic
 import notes
 import patients
 import recordings
 from auth import Principal, make_jwks_client, require_role
 from config import get_settings
 from db import Database
+from handbook_client import HandbookIndexClient
 from poller import Poller, run_forever
 from storage import Storage
 from summaries import SummaryClient
@@ -41,12 +43,13 @@ async def run_poller(app: FastAPI):
     stop.set()
 
 
-def create_app() -> FastAPI:
+def create_app(handbook_transport=None) -> FastAPI:
     app = FastAPI(title=SERVICE_NAME, lifespan=run_poller)
     app.state.settings = get_settings()
     app.state.jwks_client = make_jwks_client(app.state.settings)
     app.state.db = Database(app.state.settings)
     app.state.storage = Storage(app.state.settings)
+    app.state.handbook = HandbookIndexClient(app.state.settings, handbook_transport)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -60,6 +63,7 @@ def create_app() -> FastAPI:
     notes.register(app)
     recordings.register(app)
     brief.register(app)
+    clinic.add_clinic_routes(app)
     return app
 
 
