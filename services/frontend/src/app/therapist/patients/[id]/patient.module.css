@@ -122,9 +122,12 @@
   gap: var(--s4);
 }
 
+/* 1.25 times the size of the page: width, padding, text and button. Never wider than the screen. */
 .dialog {
-  min-inline-size: min(20rem, 90vw);
-  padding: var(--s5);
+  min-inline-size: min(25rem, 90vw);
+  max-inline-size: 90vw;
+  padding: calc(var(--s5) * 1.25);
+  font-size: calc(var(--text-md) * 1.25);
   border: 1px solid var(--rule);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -136,9 +139,14 @@
   background: rgb(28 43 51 / 45%);
 }
 
+.dialog button {
+  min-block-size: calc(2.75rem * 1.25);
+  padding-inline: calc(var(--s5) * 1.25);
+}
+
 .dialogText {
-  margin-block-end: var(--s4);
-  font-size: var(--text-lg);
+  margin-block-end: calc(var(--s4) * 1.25);
+  font-size: calc(var(--text-lg) * 1.25);
   font-weight: 600;
 }
 
