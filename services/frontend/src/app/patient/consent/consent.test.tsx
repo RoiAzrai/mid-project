@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
-import { mount, settle } from "../../../test/mini-react";
+import { mount, settle, textOf } from "../../../test/mini-react";
 
 const patientToken = signToken(
   { role: "patient", therapistId: "therapist-demo", patientId: "patient-1", displayName: "נועה דמו" },
@@ -44,7 +44,9 @@ const NOTICE =
   "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
 const GRANT = /^אני מסכים\/ה להקלטה/;
 const WITHDRAW = /^ביטול ההסכמה שלי/;
-const CONFIRM = "כן, לבטל את ההסכמה";
+const CONFIRM = "ביטול ההסכמה";
+const CONFIRM_GIVE = "אישור ההסכמה";
+const BACK = "חזרה";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (appointments: unknown[], consents: object = {}) =>
@@ -52,6 +54,8 @@ const serve = (appointments: unknown[], consents: object = {}) =>
     jsonResponse(init.method === "PUT" ? entry(true, true) : url === APPOINTMENTS ? appointments : consents),
   );
 const puts = () => fetchMock.mock.calls.filter(([, init]) => init.method === "PUT");
+const statuses = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.props.role === "status").map(textOf);
+const dialogOf = (screen: ReturnType<typeof mount>) => screen.nodes().find((n) => n.type === "dialog");
 const buttons = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.type === "button");
 
 beforeEach(() => {
@@ -95,7 +99,7 @@ describe("the patient's consent screen", () => {
     serve([appointment(PAST), appointment(FUTURE)], { [FUTURE]: entry(!give, true), [PAST]: entry(!give, true) });
     const screen = mount(await Page());
     screen.click(give ? GRANT : WITHDRAW); // the first row: the later appointment
-    if (!give) screen.click(CONFIRM);
+    screen.click(give ? CONFIRM_GIVE : CONFIRM);
     await settle();
     const [[url, init]] = puts();
     expect(puts()).toHaveLength(1);
@@ -105,15 +109,72 @@ describe("the patient's consent screen", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("asks before withdrawing, and 'no' sends nothing", async () => {
+  it.each([
+    [true, "ההסכמה להקלטה נשמרה"],
+    [false, "ההסכמה להקלטה בוטלה"],
+  ])("confirms a saved consent in a status message (%s), and no error", async (give, message) => {
+    serve([appointment(PAST)], { [PAST]: entry(!give, true) });
+    const screen = mount(await Page());
+    expect(statuses(screen)).toEqual([]);
+    screen.click(give ? GRANT : WITHDRAW);
+    screen.click(give ? CONFIRM_GIVE : CONFIRM);
+    await settle();
+    expect(statuses(screen)).toEqual([message]);
+    expect(screen.nodes().some((n) => n.props.role === "alert")).toBe(false);
+  });
+
+  it("shows no confirmation when saving fails", async () => {
+    const screen = mount(await Page());
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 500));
+    screen.click(GRANT);
+    screen.click(CONFIRM_GIVE);
+    await settle();
+    expect(statuses(screen)).toEqual([]);
+    expect(screen.nodes().some((n) => n.props.role === "alert")).toBe(true);
+  });
+
+  it("asks before giving: a modal dialog with the appointment and the notice, and nothing is sent", async () => {
+    const screen = mount(await Page());
+    expect(dialogOf(screen)).toBeUndefined();
+    screen.click(GRANT);
+    const dialog = dialogOf(screen)!;
+    expect(dialog.props).toMatchObject({ role: "dialog", "aria-modal": "true", "aria-labelledby": "confirm-dialog-title" });
+    expect(textOf(dialog)).toContain("אישור הסכמה להקלטה");
+    expect(textOf(dialog)).toContain("1 בדצמבר");
+    expect(textOf(dialog)).toContain(NOTICE);
+    expect(screen.find(CONFIRM_GIVE)).toBeDefined();
+    expect(puts()).toEqual([]);
+  });
+
+  it("asks before withdrawing, and says what it does", async () => {
     serve([appointment(PAST)], { [PAST]: entry(true, true) });
     const screen = mount(await Page());
     screen.click(WITHDRAW);
+    expect(textOf(dialogOf(screen)!)).toContain("ביטול ההסכמה להקלטה");
     expect(screen.text()).toContain("לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק.");
-    expect(screen.text()).not.toContain("והתמלולים יימחקו");
-    screen.click("לא, להשאיר");
-    await settle();
+    expect(screen.find(CONFIRM)).toBeDefined();
     expect(puts()).toEqual([]);
+  });
+
+  // Named: no request on "חזרה" or Escape, for giving and for withdrawing.
+  it.each([
+    ["back button", true],
+    ["Escape", true],
+    ["back button", false],
+    ["Escape", false],
+  ])("sends nothing on %s (give: %s)", async (how, give) => {
+    serve([appointment(PAST)], { [PAST]: entry(!give, true) });
+    const screen = mount(await Page());
+    screen.click(give ? GRANT : WITHDRAW);
+    if (how === "Escape") {
+      const event = { preventDefault: vi.fn() };
+      (dialogOf(screen)!.props.onCancel as (e: object) => void)(event);
+      expect(event.preventDefault).toHaveBeenCalled();
+    } else screen.click(BACK);
+    await settle();
+    expect(dialogOf(screen)).toBeUndefined();
+    expect(puts()).toEqual([]);
+    expect(statuses(screen)).toEqual([]);
   });
 
   it("shows each side's state, and no control over the therapist's", async () => {
@@ -152,6 +213,7 @@ describe("the patient's consent screen", () => {
     const screen = mount(await Page());
     fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, status));
     screen.click(GRANT);
+    screen.click(CONFIRM_GIVE);
     await settle();
     expect(screen.text()).toContain(message);
     expect(screen.text()).not.toContain("RAW-BODY");

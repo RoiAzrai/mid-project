@@ -169,7 +169,7 @@ describe("the patient page", () => {
         : jsonResponse(url.includes("/slots") ? slots : url.endsWith("/consents") ? consents : url.endsWith("/notes") ? notes : PATIENT),
     );
 
-  it("offers an upload for a started appointment, only for the audio types", async () => {
+  it("offers an upload for a booked appointment, only for the audio types", async () => {
     serveSlots([STARTED], []);
     const html = await render();
     expect(html).toContain('type="file"');
@@ -184,12 +184,14 @@ describe("the patient page", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
   });
 
-  it("gives an upcoming appointment a consent control and no upload", async () => {
+  it("gives an upcoming appointment a consent control and a disabled upload", async () => {
     const start = "2099-01-05T08:00:00Z";
     serveSlots([{ ...STARTED, slot_id: start, start_time: start, end_time: "2099-01-05T08:50:00Z" }], [], {});
     const html = await render();
     expect(html).toContain(">אני מסכים/ה להקלטה</button>");
-    expect(html).not.toContain('type="file"');
+    expect(html).toContain("נדרשת הסכמה להקלטה משני הצדדים");
+    expect(html).toMatch(/<input type="file"[^>]*disabled=""/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
   });
 
   // Named: no status of a recording breaks the page, and a written note stays readable beside it.

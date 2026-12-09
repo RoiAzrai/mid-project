@@ -4,7 +4,6 @@ import type { Consents, Note, Slot } from "./api/schemas";
 import { audioContentType, recordingErrorText, recordingMessage, sessionViews, statusBadge } from "./recordings";
 
 const TZ = "Asia/Jerusalem";
-const NOW = new Date("2026-12-08T12:00:00Z");
 const SLOT_ID = "2026-12-07T08:00:00Z";
 
 const slot = (over: Partial<Slot> = {}): Slot => ({
@@ -35,7 +34,7 @@ const note = (over: Partial<Note> = {}): Note => ({
   ...over,
 });
 const views = (slots: Slot[], notes: Note[], consents: Consents = {}) =>
-  sessionViews({ slots, notes, consents, patientId: "patient-1", timeZone: TZ, now: NOW });
+  sessionViews({ slots, notes, consents, patientId: "patient-1", timeZone: TZ });
 
 describe("the content type of a recording", () => {
   it.each([
@@ -94,13 +93,13 @@ describe("error messages", () => {
 });
 
 describe("sessions and their recordings", () => {
-  it("lists this patient's booked appointments, newest first, with an upload only once started", () => {
+  it("lists this patient's booked appointments, newest first, with an upload for each booked one", () => {
     const later = "2026-12-08T09:00:00Z";
     const list = views(
       [
         slot(),
         slot({ slot_id: later, start_time: later }),
-        slot({ slot_id: "2026-12-08T13:00:00Z", start_time: "2026-12-08T13:00:00Z" }), // not started
+        slot({ slot_id: "2026-12-08T13:00:00Z", start_time: "2026-12-08T13:00:00Z" }), // later: still takes an upload
         slot({ slot_id: "2026-12-06T08:00:00Z", start_time: "2026-12-06T08:00:00Z", status: "cancelled" }),
         slot({ slot_id: "2026-12-05T08:00:00Z", start_time: "2026-12-05T08:00:00Z", status: "free", patient_id: null }),
         slot({ slot_id: "2026-12-04T08:00:00Z", start_time: "2026-12-04T08:00:00Z", patient_id: "patient-2" }),
@@ -108,7 +107,7 @@ describe("sessions and their recordings", () => {
       [],
     );
     expect(list.map((s) => [s.appointmentId, s.recording, s.canUpload])).toEqual([
-      ["2026-12-08T13:00:00Z", null, false],
+      ["2026-12-08T13:00:00Z", null, true],
       [later, null, true],
       [SLOT_ID, null, true],
     ]);

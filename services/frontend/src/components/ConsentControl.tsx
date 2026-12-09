@@ -5,6 +5,8 @@ import { useState, useTransition } from "react";
 
 import { Alert } from "./Alert";
 import { Button } from "./Button";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { CONSENT_NOTICE, CONSENT_SAVED } from "../lib/recordings";
 import styles from "./ConsentControl.module.css";
 
 type Result = { ok: true } | { ok: false; message: string };
@@ -22,21 +24,38 @@ type Props = {
   action: (consent: boolean) => Promise<Result>;
 };
 
+/** Wraps each time ("10:00", "10:00–10:50") in its own LTR run, so a range keeps its order in an RTL line. */
+function withTimes(text: string) {
+  return text.split(/(\d{1,2}:\d{2}(?:–\d{1,2}:\d{2})?)/).map((part, at) =>
+    at % 2 ? (
+      <bdi key={at} dir="ltr">
+        {part}
+      </bdi>
+    ) : (
+      part
+    ),
+  );
+}
+
 const word = (granted: boolean) => (granted ? "ניתנה" : "לא ניתנה");
 
-/** Both sides' consent to recording one appointment. Withdrawing asks first. */
+/** Both sides' consent to recording one appointment. Giving and withdrawing both ask first, in a dialog. */
 export function ConsentControl({ mine, other, otherName, locked, when, action }: Props) {
   const router = useRouter();
-  const [asking, setAsking] = useState(false);
+  // Which question is open. Nothing is sent until it is confirmed.
+  const [asking, setAsking] = useState<"give" | "withdraw" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function save(consent: boolean) {
+    setAsking(null);
     setError(null);
+    setSaved(null);
     startTransition(async () => {
       const result = await action(consent);
-      if (!result.ok) setError(result.message);
-      setAsking(false);
+      if (result.ok) setSaved(consent ? CONSENT_SAVED.given : CONSENT_SAVED.withdrawn);
+      else setError(result.message);
       router.refresh();
     });
   }
@@ -50,29 +69,29 @@ export function ConsentControl({ mine, other, otherName, locked, when, action }:
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
+      {saved && <Alert tone="success">{saved}</Alert>}
       {locked ? (
         <p>ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.</p>
       ) : !mine ? (
-        <Button onClick={() => save(true)} disabled={pending} aria-busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
+        <Button onClick={() => setAsking("give")} disabled={pending} aria-busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
           אני מסכים/ה להקלטה
         </Button>
-      ) : asking ? (
-        <div role="group" aria-label={`אישור ביטול ההסכמה: ${when}`} className={styles.confirm}>
-          <p>
-            לבטל את ההסכמה להקלטת הפגישה הזו? לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק. פגישות
-            אחרות לא ישתנו.
-          </p>
-          <Button onClick={() => save(false)} disabled={pending} aria-busy={pending}>
-            כן, לבטל את ההסכמה
-          </Button>
-          <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>
-            לא, להשאיר
-          </Button>
-        </div>
       ) : (
-        <Button variant="secondary" onClick={() => setAsking(true)} aria-label={`ביטול ההסכמה שלי: ${when}`}>
+        <Button variant="secondary" onClick={() => setAsking("withdraw")} disabled={pending} aria-label={`ביטול ההסכמה שלי: ${when}`}>
           ביטול ההסכמה שלי
         </Button>
+      )}
+      {asking === "give" && (
+        <ConfirmDialog title="אישור הסכמה להקלטה" confirmLabel="אישור ההסכמה" onConfirm={() => save(true)} onBack={() => setAsking(null)}>
+          <p>הפגישה: {withTimes(when)}</p>
+          <p>{CONSENT_NOTICE}</p>
+        </ConfirmDialog>
+      )}
+      {asking === "withdraw" && (
+        <ConfirmDialog title="ביטול ההסכמה להקלטה" confirmLabel="ביטול ההסכמה" onConfirm={() => save(false)} onBack={() => setAsking(null)}>
+          <p>לבטל את ההסכמה להקלטת הפגישה: {withTimes(when)}?</p>
+          <p>לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק. פגישות אחרות לא ישתנו.</p>
+        </ConfirmDialog>
       )}
     </div>
   );
