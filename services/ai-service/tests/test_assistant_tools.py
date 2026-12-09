@@ -1,6 +1,8 @@
 import inspect
+import json
 import logging
 import traceback
+from dataclasses import asdict
 
 import httpx
 import pytest
@@ -10,23 +12,28 @@ from assistant_fakes import (
     NOAM,
     OTHER_TOKEN,
     OWNER,
+    SECRET_TEXT,
     TOKEN,
     YOAV,
     Services,
     at,
+    recording,
     slot,
 )
 from brief_fakes import BRIEF_ENV, HANDBOOK, FakeModel
 from rag_fakes import SLEEP, WORK, FakeEmbedder
 
 from appointments_client import AppointmentsClient, AppointmentsError
+from assistant_model import TOOL_CONFIG
 from assistant_tools import (
+    INVALID_RANGE,
     NO_ACCESS,
     NOT_FOUND,
     AssistantTools,
     Candidates,
     PatientBrief,
     Refusal,
+    WeekAppointments,
 )
 from brief_graph import BriefGraph
 from brief_writer import BriefWriter
@@ -34,8 +41,8 @@ from config import get_settings
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient, RecordsError
 
-TOOLS = ("todays_appointments", "get_patient_brief", "search_handbook")
-NOW = "2026-12-08T09:00:00Z"
+TOOLS = ("todays_appointments", "get_patient_brief", "search_handbook", "week_appointments")
+NOW = "2026-12-08T09:00:00Z"  # a Tuesday; the working week is 6 to 10 December
 NAMES = (DANA_LEVI, DANA_COHEN, YOAV, NOAM)
 
 
@@ -311,6 +318,188 @@ def test_a_blank_query_is_not_embedded(tmp_path):
     assert setup.embedder.calls == []
 
 
+# week_appointments
+
+WEEK = "2026-12-08T07:00:00Z"  # 09:00 in Jerusalem, on Tuesday
+
+
+def week(setup: Setup, first: str = "", last: str = "", token: str = TOKEN):
+    return setup.tools.week_appointments(token, first, last)
+
+
+def test_week_counts_only_booked_slots(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-08T07:00:00Z", "P1"),
+            slot("2026-12-08T08:00:00Z"),  # free
+            slot("2026-12-08T10:00:00Z", "P2", status="cancelled"),
+            slot("2026-12-10T12:00:00Z", "P3"),  # Thursday, in the working week
+            slot("2026-12-13T07:00:00Z", "P1"),  # the next Sunday, outside it
+        ]
+    )
+    result = week(Setup(tmp_path, services))
+    assert isinstance(result, WeekAppointments)
+    assert result.booked_count == 2
+    assert [(a.date, a.time, a.patient_name) for a in result.appointments] == [
+        ("2026-12-08", "09:00", DANA_LEVI),
+        ("2026-12-10", "14:00", YOAV),
+    ]
+
+
+def test_week_range_is_capped_at_the_setting(tmp_path):
+    setup = Setup(tmp_path)
+    # 14 days is the default cap (ASSISTANT_WEEK_MAX_DAYS).
+    assert isinstance(week(setup, "2026-12-01", "2026-12-14"), WeekAppointments)
+    assert week(setup, "2026-12-01", "2026-12-15") == Refusal(INVALID_RANGE)
+    assert setup.services.requests[0].url.params["to"].startswith("2026-12-14")
+
+
+@pytest.mark.parametrize(
+    "first,last",
+    [
+        ("2026-12-10", "2026-12-08"),  # reversed
+        ("2026-12-08", ""),  # only one side given
+        ("", "2026-12-10"),
+        ("08-12-2026", "2026-12-10"),  # not YYYY-MM-DD
+        ("2026-1-8", "2026-12-10"),
+        ("2026-02-30", "2026-03-02"),  # no such day
+        ("today", "tomorrow"),
+    ],
+)
+def test_week_bad_range_is_refused(tmp_path, first, last):
+    setup = Setup(tmp_path)
+    assert week(setup, first, last) == Refusal(INVALID_RANGE)
+    assert setup.services.requests == []  # nothing is read for a refused range
+
+
+def test_week_tool_takes_no_therapist_id(tmp_path):
+    assert list(inspect.signature(AssistantTools.week_appointments).parameters)[1:] == [
+        "token",
+        "first",
+        "last",
+    ]
+    [spec] = [t["toolSpec"] for t in TOOL_CONFIG["tools"] if t["toolSpec"]["name"] == "week_appointments"]
+    assert list(spec["inputSchema"]["json"]["properties"]) == ["from", "to"]
+
+
+def test_week_tool_forwards_only_the_callers_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUMMARY_SERVICE_SECRET", "service-secret-not-for-tools")
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [recording(WEEK, "draft")]
+    setup = Setup(tmp_path, services)
+    week(setup)
+    assert services.calls() == ["GET /slots", "GET /patients", "GET /patients/P1/notes"]
+    for request in services.requests:
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert "x-service-secret" not in request.headers
+        assert "service-secret-not-for-tools" not in str(request.headers)
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("uploaded", "processing"),
+        ("transcribing", "processing"),
+        ("summarizing", "processing"),
+        ("draft", "ready"),
+        ("approved", "approved"),
+        ("failed", "failed"),
+        (None, "none"),  # no recording at all
+    ],
+)
+def test_summary_status_maps_each_state(tmp_path, status, expected):
+    services = Services(slots=[slot(WEEK, "P1")])
+    if status:
+        services.patient_notes["P1"] = [recording(WEEK, status)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == expected
+
+
+@pytest.mark.parametrize(
+    "recordings,expected",
+    [
+        ([("withdrawn", WEEK)], "none"),  # withdrawn does not count
+        ([("failed", WEEK)], "failed"),
+        ([("failed", WEEK), ("approved", WEEK)], "approved"),  # a live one wins
+        ([("withdrawn", WEEK), ("draft", WEEK)], "ready"),
+        ([("approved", "2026-12-08T08:00:00Z")], "none"),  # another appointment's
+    ],
+)
+def test_failed_and_withdrawn_notes_are_not_a_summary(tmp_path, recordings, expected):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [
+        recording(appointment, status, number)
+        for number, (status, appointment) in enumerate(recordings)
+    ]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == expected
+
+
+def test_week_output_has_no_summary_text(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [recording(WEEK, "approved")]
+    result = week(Setup(tmp_path, services))
+    text = json.dumps(asdict(result), ensure_ascii=False)
+    assert SECRET_TEXT not in text
+    assert "homework" not in text and "note_id" not in text
+
+
+def test_week_refuses_when_notes_are_forbidden(tmp_path):
+    # P404 is not this therapist's patient, so records-service answers 403 for the notes.
+    services = Services(slots=[slot(WEEK, "P404")])
+    assert week(Setup(tmp_path, services)) == Refusal(NO_ACCESS)
+
+
+@pytest.mark.parametrize(
+    "clock,first,last",
+    [
+        ("2026-12-08T09:00:00Z", "2026-12-06", "2026-12-10"),  # Tuesday
+        ("2026-12-12T10:00:00Z", "2026-12-06", "2026-12-10"),  # Saturday: the week is the same
+        ("2026-12-13T10:00:00Z", "2026-12-13", "2026-12-17"),  # Sunday: a new week
+    ],
+)
+def test_week_sunday_to_thursday_default(tmp_path, clock, first, last):
+    setup = Setup(tmp_path, now=clock)
+    result = week(setup)
+    assert (result.range_from, result.range_to) == (first, last)
+
+
+def test_week_list_is_capped_at_50_with_truncated_flag(tmp_path):
+    slots = [slot(f"2026-12-08T{6 + i // 6:02d}:{(i % 6) * 10:02d}:00Z", "P1") for i in range(55)]
+    services = Services(slots=slots)
+    services.patient_notes["P1"] = [recording(slots[54]["start_time"], "approved")]
+    result = week(Setup(tmp_path, services))
+    assert result.booked_count == 55
+    assert len(result.appointments) == 50
+    assert result.truncated is True
+    # The counts cover all 55, including the approved one that is past the cap.
+    assert (result.with_summary, result.approved_count) == (1, 1)
+
+
+def test_week_list_under_the_cap_is_not_truncated(tmp_path):
+    result = week(Setup(tmp_path, Services(slots=[slot(WEEK, "P1")])))
+    assert result.truncated is False
+
+
+def test_processing_is_not_counted_in_with_summary(tmp_path):
+    slots = [
+        slot("2026-12-08T07:00:00Z", "P1"),
+        slot("2026-12-08T08:00:00Z", "P2"),
+        slot("2026-12-08T09:00:00Z", "P3"),
+        slot("2026-12-08T10:00:00Z", "P1"),
+    ]
+    services = Services(slots=slots)
+    services.patient_notes = {
+        "P1": [recording("2026-12-08T07:00:00Z", "summarizing")],  # processing
+        "P2": [recording("2026-12-08T08:00:00Z", "draft", 2)],  # ready
+        "P3": [recording("2026-12-08T09:00:00Z", "approved", 3)],  # approved
+    }
+    result = week(Setup(tmp_path, services))
+    assert result.booked_count == 4
+    assert (result.with_summary, result.approved_count, result.processing_count) == (2, 1, 1)
+    assert result.without_summary == 2  # the processing one and the one with no recording
+
+
 # All tools
 
 
@@ -319,10 +508,11 @@ def _run_all(setup: Setup, token: str) -> list:
         setup.tools.todays_appointments(token),
         setup.tools.get_patient_brief(token, "P1"),
         setup.tools.search_handbook(SLEEP),
+        setup.tools.week_appointments(token, "", ""),
     ]
 
 
-def test_the_assistant_has_these_three_tools():
+def test_the_assistant_has_these_four_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
     assert public == set(TOOLS)
 
@@ -337,6 +527,7 @@ def test_tools_take_no_therapist_id():
         "todays_appointments": ["token"],
         "get_patient_brief": ["token", "patient", "report"],
         "search_handbook": ["query", "retrieved"],
+        "week_appointments": ["token", "first", "last"],
     }
 
 
@@ -344,7 +535,7 @@ def test_tools_forward_only_the_callers_token(tmp_path, monkeypatch):
     monkeypatch.setenv("SUMMARY_SERVICE_SECRET", "service-secret-not-for-tools")
     setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
     _run_all(setup, TOKEN)
-    assert len(setup.services.requests) == 6
+    assert len(setup.services.requests) == 9
     for request in setup.services.requests:
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
         assert "cookie" not in request.headers

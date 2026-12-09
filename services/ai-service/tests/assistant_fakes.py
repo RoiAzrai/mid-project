@@ -45,6 +45,8 @@ class Services:
         }
         self.slots = {OWNER: slots or []}
         self.notes = [note(text=SLEEP)]
+        # Recordings per patient id, as records-service returns them. None means `notes`.
+        self.patient_notes: dict[str, list[dict]] = {}
         self.fail: dict[str, int | Exception] = {}
         self.requests: list[httpx.Request] = []
         self.saved: list[dict] = []
@@ -78,6 +80,8 @@ class Services:
         if not suffix:
             return httpx.Response(200, json=self._patient(patient_id, own[patient_id]))
         if suffix == "notes":
+            if patient_id in self.patient_notes:
+                return httpx.Response(200, json=self.patient_notes[patient_id])
             return httpx.Response(200, json=[item.model_dump() for item in self.notes])
         self.saved.append(json.loads(request.content))
         return httpx.Response(200, content=request.content)
@@ -90,6 +94,24 @@ class Services:
             "focus_topics": [],
             "index_event": None,
         }
+
+
+SECRET_TEXT = "תוכן סיכום סודי בדוי"
+
+
+def recording(appointment_id: str, status: str, number: int = 1) -> dict:
+    """An audio note of one appointment, as records-service returns it to the therapist."""
+    return {
+        "note_id": f"20261201T070000000000Z-{number:016x}",
+        "patient_id": "P1",
+        "type": "audio",
+        "status": status,
+        "text": SECRET_TEXT,
+        "homework": None,
+        "appointment_id": appointment_id,
+        "created_at": "2026-12-01T07:00:00Z",
+        "updated_at": "2026-12-01T07:00:00Z",
+    }
 
 
 def at(utc: str):

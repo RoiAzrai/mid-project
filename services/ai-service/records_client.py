@@ -39,6 +39,14 @@ class Note(BaseModel):
     updated_at: str
 
 
+class RecordedNote(BaseModel):
+    """The only note fields the week tool reads: never the text, the homework or the file."""
+
+    type: str
+    status: str
+    appointment_id: str | None = None
+
+
 class RecordsError(ServiceError):
     service = "records-service"
 
@@ -58,6 +66,9 @@ class RecordsClient(ServiceClient):
 
     def list_notes(self, token: str, patient_id: str) -> list[Note]:
         return self._parse(list[Note], self._send("GET", token, patient_id, "/notes"))
+
+    def list_recordings(self, token: str, patient_id: str) -> list[RecordedNote]:
+        return self._parse(list[RecordedNote], self._send("GET", token, patient_id, "/notes"))
 
     def save_brief(self, token: str, patient_id: str, brief: dict) -> None:
         # A PUT replaces the saved brief, so sending it again is safe.

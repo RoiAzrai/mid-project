@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     assistant_temperature: float = Field(0.1, ge=0, le=1)
     assistant_max_tool_rounds: int = Field(3, gt=0)
     assistant_max_messages: int = Field(12, gt=0)
+    # week_appointments: the longest range asked for, and the appointments listed (counts are not capped).
+    assistant_week_max_days: int = Field(14, gt=0)
+    assistant_week_max_items: int = Field(50, gt=0)
 
     @field_validator("app_time_zone")
     @classmethod

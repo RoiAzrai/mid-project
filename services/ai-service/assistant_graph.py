@@ -19,10 +19,10 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context  # installed with langgraph
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant_model import AssistantModel
-from assistant_tools import AssistantTools, Candidates, PatientBrief, Refusal
+from assistant_tools import AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
 from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from schemas import AssistantReply, ChatMessage, HandbookSource
@@ -61,10 +61,17 @@ class _Query(_NoArguments):
     query: str
 
 
+class _Range(_NoArguments):
+    # "from" is a Python keyword, so the field has an alias. Both are "" for the working week.
+    from_: str = Field(alias="from")
+    to: str
+
+
 ARGUMENTS = {
     "todays_appointments": _NoArguments,
     "get_patient_brief": _Patient,
     "search_handbook": _Query,
+    "week_appointments": _Range,
 }
 
 
@@ -126,6 +133,14 @@ def _values(result) -> str:
     if isinstance(result, list):
         return " ".join(_values(item) for item in result)
     return "" if result is None else str(result)
+
+
+def _week_result(week: WeekAppointments) -> dict:
+    """The model's view of the week: the range is keyed "from" and "to", as the tool takes it."""
+    result = asdict(week)
+    result["from"] = result.pop("range_from")
+    result["to"] = result.pop("range_to")
+    return result
 
 
 def _history(messages: list[ChatMessage]) -> list[dict]:
@@ -256,6 +271,13 @@ class AssistantGraph:
             return asdict(self._tools.todays_appointments(request.token))
         if call.name == "search_handbook":
             return self._search_handbook(request, call.arguments.query)
+        if call.name == "week_appointments":
+            outcome = self._tools.week_appointments(
+                request.token, call.arguments.from_, call.arguments.to
+            )
+            if isinstance(outcome, Refusal):
+                return {"refusal": outcome.message}
+            return _week_result(outcome)
         # Once, whatever the outcome: the model can neither pick one of several matches nor try
         # other names, and a reply has room for one brief.
         if report.brief is not None:

@@ -4,22 +4,36 @@ No tool takes a therapist id: the token the caller sent goes to the services as 
 decide whose data it reaches. The only write is the brief the brief graph saves.
 """
 
+import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from appointments_client import AppointmentsClient
+from assistant_model import working_week
 from brief_graph import BriefGraph, BriefReport
 from config import Settings
 from handbook_loader import HandbookChunk
 from rag_index import HandbookIndex
-from records_client import PatientName, RecordsClient, RecordsError
+from records_client import PatientName, RecordedNote, RecordsClient, RecordsError
 from schemas import Brief
 
 # The two refusals the assistant prompt names.
 NOT_FOUND = "לא נמצא"
 NO_ACCESS = "אין הרשאה"
+# A range that is not YYYY-MM-DD dates, reversed, or longer than ASSISTANT_WEEK_MAX_DAYS.
+INVALID_RANGE = "טווח התאריכים לא תקין"
+# A note's status as the therapist sees a summary. failed and withdrawn are handled apart.
+SUMMARY_OF_STATUS = {
+    "uploaded": "processing",
+    "transcribing": "processing",
+    "summarizing": "processing",
+    "draft": "ready",
+    "approved": "approved",
+}
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 @dataclass(frozen=True)
@@ -32,6 +46,37 @@ class Appointment:
 class TodaysAppointments:
     count: int
     appointments: list[Appointment]
+
+
+@dataclass(frozen=True)
+class WeekAppointment:
+    date: str  # YYYY-MM-DD in APP_TIME_ZONE
+    time: str  # HH:MM in APP_TIME_ZONE
+    patient_name: str | None = field(repr=False)
+    summary_status: str  # none, processing, ready, approved or failed
+
+
+@dataclass(frozen=True)
+class WeekAppointments:
+    range_from: str  # the range asked for, or the working week: always named
+    range_to: str
+    booked_count: int  # every booked slot in the range, whatever the list shows
+    with_summary: int  # ready or approved; processing is not counted here
+    approved_count: int
+    processing_count: int
+    without_summary: int
+    appointments: list[WeekAppointment]  # at most ASSISTANT_WEEK_MAX_ITEMS
+    truncated: bool
+
+
+def summary_status(recordings: list[RecordedNote], slot_id: str) -> str:
+    """The state of one appointment's summary. A failed or withdrawn recording does not count
+    as a summary, unless it is the only one: a failed one is then shown as failed."""
+    own = [r for r in recordings if r.type == "audio" and r.appointment_id == slot_id]
+    live = [r for r in own if r.status not in ("failed", "withdrawn")]
+    if live:
+        return SUMMARY_OF_STATUS[live[0].status]
+    return "failed" if any(r.status == "failed" for r in own) else "none"
 
 
 @dataclass(frozen=True)
@@ -87,6 +132,8 @@ class AssistantTools:
         self._handbook_index = handbook_index
         self._brief_graph = brief_graph
         self._clock = clock
+        self._max_days = settings.assistant_week_max_days
+        self._max_items = settings.assistant_week_max_items
 
     def todays_appointments(self, token: str) -> TodaysAppointments:
         today = self._clock().astimezone(self._time_zone).date()
@@ -109,6 +156,73 @@ class AssistantTools:
             for s in booked
         ]
         return TodaysAppointments(len(appointments), appointments)
+
+    def week_appointments(self, token: str, first: str, last: str) -> WeekAppointments | Refusal:
+        """Booked slots from `first` to `last` (YYYY-MM-DD, both included). Both empty: the working week."""
+        days = self._range(first, last)
+        if days is None:
+            return Refusal(INVALID_RANGE)
+        start_day, end_day = days
+        start = datetime.combine(start_day, time(), self._time_zone)
+        end = datetime.combine(end_day + timedelta(days=1), time(), self._time_zone)
+        slots = self._appointments.list_slots(
+            token, _utc_text(start), _utc_text(end - timedelta(seconds=1))
+        )
+        booked = sorted((s for s in slots if s.status == "booked"), key=lambda s: s.start_time)
+        names: dict[str, str] = {}
+        recordings: dict[str, list[RecordedNote]] = {}
+        if booked:
+            names = {p.patient_id: p.display_name for p in self._records.list_patients(token)}
+            for patient_id in {s.patient_id for s in booked if s.patient_id}:
+                try:
+                    recordings[patient_id] = self._records.list_recordings(token, patient_id)
+                except RecordsError as exc:
+                    if exc.status == 403:
+                        return Refusal(NO_ACCESS)
+                    raise
+        rows = []
+        for s in booked:
+            local = s.start_time.astimezone(self._time_zone)
+            status = (
+                summary_status(recordings.get(s.patient_id, []), _utc_text(s.start_time))
+                if s.patient_id
+                else "none"
+            )
+            rows.append(
+                WeekAppointment(
+                    local.strftime("%Y-%m-%d"),
+                    local.strftime("%H:%M"),
+                    names.get(s.patient_id),
+                    status,
+                )
+            )
+        counts = Counter(row.summary_status for row in rows)
+        with_summary = counts["ready"] + counts["approved"]
+        return WeekAppointments(
+            range_from=start_day.isoformat(),
+            range_to=end_day.isoformat(),
+            booked_count=len(rows),
+            with_summary=with_summary,
+            approved_count=counts["approved"],
+            processing_count=counts["processing"],
+            without_summary=len(rows) - with_summary,
+            appointments=rows[: self._max_items],
+            truncated=len(rows) > self._max_items,
+        )
+
+    def _range(self, first: str, last: str) -> tuple[date, date] | None:
+        """The days asked for, or None when the range is not valid. Both empty: the working week."""
+        if not first and not last:
+            return working_week(self._clock().astimezone(self._time_zone).date())
+        if not (DATE.fullmatch(first) and DATE.fullmatch(last)):
+            return None
+        try:
+            start, end = date.fromisoformat(first), date.fromisoformat(last)
+        except ValueError:
+            return None
+        if not 1 <= (end - start).days + 1 <= self._max_days:
+            return None
+        return start, end
 
     def get_patient_brief(
         self, token: str, patient: str, report: BriefReport | None = None

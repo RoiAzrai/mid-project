@@ -128,7 +128,7 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v4`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v5`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -151,6 +151,7 @@ def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
         "todays_appointments": [],
         "get_patient_brief": ["patient"],
         "search_handbook": ["query"],
+        "week_appointments": ["from", "to"],
     }
 
 
@@ -167,7 +168,7 @@ def test_the_model_gets_the_date_the_weekday_and_the_time_from_the_clock(tmp_pat
     text = date_text(setup)
     assert "היום: יום שלישי, 2026-12-08, השעה 11:00." in text
     assert "מחר: יום רביעי, 2026-12-09." in text
-    assert "השבוע (ראשון עד שבת): 2026-12-06 עד 2026-12-12." in text
+    assert "השבוע (ראשון עד חמישי): 2026-12-06 עד 2026-12-10." in text
 
 
 def test_the_date_follows_the_app_time_zone_near_midnight(tmp_path):
@@ -183,14 +184,14 @@ def test_the_date_follows_the_app_time_zone_near_midnight(tmp_path):
 @pytest.mark.parametrize(
     ("clock", "week"),
     [
-        ("2026-12-12T10:00:00Z", "2026-12-06 עד 2026-12-12"),  # Saturday: the week ends today
-        ("2026-12-13T10:00:00Z", "2026-12-13 עד 2026-12-19"),  # Sunday: a new week
+        ("2026-12-12T10:00:00Z", "2026-12-06 עד 2026-12-10"),  # Saturday: the week is the same
+        ("2026-12-13T10:00:00Z", "2026-12-13 עד 2026-12-17"),  # Sunday: a new week
     ],
 )
-def test_the_week_runs_from_sunday_to_saturday(tmp_path, clock, week):
+def test_the_week_runs_from_sunday_to_thursday(tmp_path, clock, week):
     setup = Setup(tmp_path, says("שלום."), now=clock)
     setup.run()
-    assert f"השבוע (ראשון עד שבת): {week}." in date_text(setup)
+    assert f"השבוע (ראשון עד חמישי): {week}." in date_text(setup)
 
 
 def test_every_model_call_of_a_message_gets_the_same_date(tmp_path):
@@ -198,6 +199,33 @@ def test_every_model_call_of_a_message_gets_the_same_date(tmp_path):
     setup.run()
     assert len(setup.model.calls) == 2
     assert date_text(setup, 0) == date_text(setup, 1)
+
+
+# The week tool and the number check
+
+
+def test_a_week_count_from_the_tool_passes_the_number_check(tmp_path):
+    services = Services(
+        slots=[slot("2026-12-08T07:00:00Z", "P1"), slot("2026-12-09T07:00:00Z", "P2")]
+    )
+    setup = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "", "to": ""})),
+        says("יש 2 פגישות השבוע."),
+        services=services,
+    )
+    reply = setup.run()
+    assert reply.reply == "יש 2 פגישות השבוע."
+    assert len(setup.model.calls) == 2  # no rewrite: the 2 came from the tool
+    assert setup.results()[0]["booked_count"] == 2
+
+
+def test_the_prompt_sends_week_counts_and_summaries_to_the_tool():
+    assert "week_appointments" in SYSTEM_PROMPT
+    assert (
+        "10. כשמבקשים כמות פגישות בשבוע או מצב סיכומים, הפעל את week_appointments; "
+        "הכמויות ומצב הסיכום מגיעים מהכלי בלבד."
+    ) in SYSTEM_PROMPT
 
 
 def test_a_question_about_the_date_is_answered_without_a_tool(tmp_path):
@@ -687,6 +715,7 @@ def test_assistant_has_no_write_tools(tmp_path):
         "todays_appointments",
         "get_patient_brief",
         "search_handbook",
+        "week_appointments",
     }
 
 
