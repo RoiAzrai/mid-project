@@ -584,6 +584,10 @@ Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist r
 - **Secret.** `HANDBOOK_SERVICE_SECRET` is a second random secret, held by records-service and ai-service only. `deploy/25-app-secret.sh` creates it with `SUMMARY_SERVICE_SECRET`; rotating one rotates both.
 - **IAM.** `ClinicHandbookObjects` in `deploy/iam/instance-policy.json` lets the instance get, put and delete `clinic/*`. It is not applied until `deploy/40-iam.sh` is run.
 
+### Screen: ניהול מקורות רפואיים (part C, proposed)
+
+Route `/therapist/medical-sources` (the backend stays `/clinic/files`), in the sidebar under "אפשרויות". Therapist only. The table shows name, title, version, size, upload time, uploader and an index mark: every listed file is in the index, because a file is kept only after the index accepts it. The upload takes a `.md` or `.txt` file, a title and a version (default "1.0"), with no progress bar; the button is disabled while it runs. A delete asks first and says what stops; the last file cannot be deleted. A download opens the short S3 link in a new tab. Errors are the fixed texts of `lib/medical-sources.ts`; a 422 shows the service's message only when the browser knows it. The index's status (generation and time) is not on this screen yet: `GET /clinic/index` exists, but the screen does not call it.
+
 ## M5 and M6 contracts
 
 ### Routes

@@ -25,11 +25,20 @@ describe("NavLinks", () => {
     expect(html).not.toMatch(/href="\/patient"[^>]*aria-current|aria-current="page"[^>]*href="\/patient"[ >]/);
   });
 
-  it("marks ראשי on the home", () => {
+  it("marks מסך ראשי on the home", () => {
     path = "/therapist";
     const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-current="page"[^>]*>ראשי</);
+    expect(html).toMatch(/aria-current="page"[^>]*>מסך ראשי</);
+  });
+
+  // The two options are listed under their heading; the other items have none.
+  it("lists the options under the אפשרויות heading", () => {
+    path = "/therapist";
+    const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+    expect(html.match(/>אפשרויות</g)).toHaveLength(1);
+    expect(html.indexOf(">אפשרויות<")).toBeLessThan(html.indexOf(">עריכת זמינות<"));
+    expect(html.indexOf(">העוזר האישי<")).toBeLessThan(html.indexOf(">אפשרויות<"));
   });
 });
 

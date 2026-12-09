@@ -127,3 +127,24 @@ describe("calls to ai-service", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("callService errors", () => {
+  // Named: the fixed message of a 422 is kept for the screen; a body of any other error is not.
+  it("keeps a 422's string detail, and nothing from another error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "fixed" }, 422)));
+    const refused = await failure(callService("records", "/clinic/files", { token: "tok", method: "POST", schema: Item }));
+    expect(refused.kind).toBe("invalid-input");
+    expect(refused.detail).toBe("fixed");
+    expect(refused.message).not.toContain("fixed");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "x" }, 409)));
+    const conflict = await failure(callService("records", "/clinic/files", { token: "tok", schema: Item }));
+    expect(conflict.detail).toBeUndefined();
+  });
+
+  it("keeps no detail when a 422 has no string detail", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("<html>", { status: 422 })));
+    const refused = await failure(callService("records", "/clinic/files", { token: "tok", schema: Item }));
+    expect(refused.detail).toBeUndefined();
+  });
+});

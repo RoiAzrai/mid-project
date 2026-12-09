@@ -1,6 +1,7 @@
 import type { Role } from "./tokens";
 
-export type NavItem = { href: string; text: string };
+/** `section`: items with the same section are listed under one heading (the rest have none). */
+export type NavItem = { href: string; text: string; section?: string };
 
 /** The sidebar of each role. Every href has a page (nav.test.ts checks it). */
 export const NAV: Record<Role, NavItem[]> = {
@@ -11,11 +12,12 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: "/patient/consent", text: "הסכמה להקלטה" },
   ],
   therapist: [
-    { href: "/therapist", text: "ראשי" },
-    { href: "/therapist/schedule", text: "סיכום שבוע" },
-    { href: "/therapist/availability", text: "עריכת זמינות" },
+    { href: "/therapist", text: "מסך ראשי" },
+    { href: "/therapist/schedule", text: "סיכום שבועי" },
     { href: "/therapist/patients", text: "מטופלים וסיכומים" },
     { href: "/therapist/assistant", text: "העוזר האישי" },
+    { href: "/therapist/availability", text: "עריכת זמינות", section: "אפשרויות" },
+    { href: "/therapist/medical-sources", text: "ניהול מקורות רפואיים", section: "אפשרויות" },
   ],
 };
 

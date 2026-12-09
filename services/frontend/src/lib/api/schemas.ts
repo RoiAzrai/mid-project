@@ -56,6 +56,26 @@ export const NoteUpload = z.object({
   upload: z.object({ url: z.string(), fields: z.record(z.string(), z.string()) }),
 });
 
+/** A handbook file of the clinic (records-service clinic.py, FileOut). Only listed once it is in the index. */
+export const MedicalSource = z.object({
+  id: z.string(),
+  name: z.string(),
+  title: z.string(),
+  version: z.string(),
+  size: z.number(),
+  uploaded_at: z.string(),
+  uploaded_by: z.string(),
+});
+
+/** The form for one new file: the browser sends the file straight to S3 with it. */
+export const MedicalSourceUpload = z.object({
+  id: z.string(),
+  name: z.string(),
+  upload: z.object({ url: z.string(), fields: z.record(z.string(), z.string()) }),
+});
+
+export const MedicalSourceDownload = z.object({ url: z.string(), expires_in_seconds: z.number() });
+
 export const Transcript = z.object({
   note_id: z.string(),
   segments: z.array(z.object({ speaker: z.union([z.literal(1), z.literal(2)]), start_seconds: z.number(), text: z.string() })),
@@ -115,6 +135,7 @@ export type Note = z.infer<typeof Note>;
 export type PatientNote = z.infer<typeof PatientNote>;
 export type NoteUpload = z.infer<typeof NoteUpload>;
 export type Transcript = z.infer<typeof Transcript>;
+export type MedicalSource = z.infer<typeof MedicalSource>;
 export type Brief = z.infer<typeof Brief>;
 export type PatientSlot = z.infer<typeof PatientSlot>;
 export type Appointment = z.infer<typeof Appointment>;

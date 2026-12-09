@@ -60,6 +60,19 @@
   font-weight: 700;
 }
 
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.section {
+  margin-block: var(--s3) 0;
+  color: var(--stone);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+}
+
 .links {
   display: flex;
   flex-direction: column;

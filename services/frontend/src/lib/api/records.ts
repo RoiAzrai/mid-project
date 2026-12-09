@@ -2,7 +2,20 @@
 import { z } from "zod";
 
 import { callService } from "./client";
-import { AppointmentConsent, AudioUrl, Brief, Consents, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
+import {
+  AppointmentConsent,
+  AudioUrl,
+  Brief,
+  Consents,
+  MedicalSource,
+  MedicalSourceDownload,
+  MedicalSourceUpload,
+  Note,
+  NoteUpload,
+  Patient,
+  PatientNote,
+  Transcript,
+} from "./schemas";
 
 const patient = (patientId: string) => `/patients/${encodeURIComponent(patientId)}`;
 const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes/${encodeURIComponent(noteId)}`;
@@ -88,3 +101,22 @@ export const getTranscript = (token: string, patientId: string, noteId: string) 
 
 export const getAudioUrl = (token: string, patientId: string, noteId: string) =>
   callService("records", `${note(patientId, noteId)}/audio-url`, { token, schema: AudioUrl });
+
+// The clinic handbook: shared by the whole clinic, never patient data (records-service clinic.py).
+const source = (sourceId: string) => `/clinic/files/${encodeURIComponent(sourceId)}`;
+
+export const listMedicalSources = (token: string) =>
+  callService("records", "/clinic/files", { token, schema: z.array(MedicalSource) });
+
+export const createMedicalSource = (token: string, input: { name: string; content_type: string; title: string; version: string }) =>
+  callService("records", "/clinic/files", { token, method: "POST", body: input, schema: MedicalSourceUpload });
+
+/** Called once the file is in S3: the service checks it, indexes it and keeps it, or removes it. */
+export const finishMedicalSource = (token: string, sourceId: string) =>
+  callService("records", `${source(sourceId)}/finished`, { token, method: "POST", schema: MedicalSource });
+
+export const deleteMedicalSource = (token: string, sourceId: string) =>
+  callService("records", source(sourceId), { token, method: "DELETE", schema: z.object({ id: z.string(), deleted: z.boolean() }) });
+
+export const getMedicalSourceUrl = (token: string, sourceId: string) =>
+  callService("records", `${source(sourceId)}/download`, { token, schema: MedicalSourceDownload });
