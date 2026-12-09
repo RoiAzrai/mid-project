@@ -3,18 +3,12 @@ import uuid
 import pytest
 from conftest import PROFILE, create_patient, patient, therapist
 
-NOT_ASKED = {"granted": False, "updated_at": None}
-
 
 def test_therapist_creates_and_reads_a_patient(client):
     response = client.post("/patients", json=PROFILE, headers=therapist())
     assert response.status_code == 201
     created = response.json()
-    assert created == {
-        "patient_id": created["patient_id"],
-        **PROFILE,
-        "consent": {"patient": NOT_ASKED, "therapist": NOT_ASKED},
-    }
+    assert created == {"patient_id": created["patient_id"], **PROFILE}
     read = client.get(f"/patients/{created['patient_id']}", headers=therapist())
     assert read.status_code == 200
     assert read.json() == created

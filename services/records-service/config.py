@@ -29,6 +29,31 @@ class Settings(BaseSettings):
     upload_url_ttl_seconds: int = Field(300, gt=0)
     max_pdf_bytes: int = Field(10 * 1024 * 1024, gt=0)
     max_audio_bytes: int = Field(100 * 1024 * 1024, gt=0)
+    download_url_ttl_seconds: int = Field(300, gt=0)
+    # The recording poller. All have defaults, so a local run starts without them.
+    processing_index: str = Field("processing-index", min_length=1)
+    poll_interval_seconds: float = Field(15, gt=0)
+    transcribe_language_code: str = Field("he-IL", min_length=1)
+    # A transcript and a summary request know speakers 1 and 2 only.
+    transcribe_max_speakers: int = Field(2, ge=2, le=2)
+    # Must match the IAM resource pattern of the Transcribe jobs.
+    transcribe_job_prefix: str = Field("therabrief-", pattern=r"^[0-9A-Za-z._-]+$")
+    transcribe_timeout_minutes: int = Field(60, gt=0)
+    ai_url: str = Field("http://localhost:8003", min_length=1)
+    # Without it no summary is asked for: a transcribed recording waits.
+    summary_service_secret: SecretStr | None = None
+    summary_timeout_seconds: float = Field(60, gt=0)
+    summary_max_tries: int = Field(3, gt=0)
+    summary_lease_seconds: int = Field(240, gt=0)
+
+    @model_validator(mode="after")
+    def check_lease(self) -> "Settings":
+        if self.summary_lease_seconds <= self.summary_timeout_seconds * self.summary_max_tries:
+            raise ValueError(
+                "SUMMARY_LEASE_SECONDS must be longer than all the tries together"
+                " (SUMMARY_TIMEOUT_SECONDS x SUMMARY_MAX_TRIES)"
+            )
+        return self
 
     @model_validator(mode="after")
     def check_auth(self) -> "Settings":

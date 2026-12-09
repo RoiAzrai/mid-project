@@ -37,6 +37,18 @@ SETTING_KEYS = (
     "UPLOAD_URL_TTL_SECONDS",
     "MAX_PDF_BYTES",
     "MAX_AUDIO_BYTES",
+    "DOWNLOAD_URL_TTL_SECONDS",
+    "AI_URL",
+    "SUMMARY_SERVICE_SECRET",
+    "PROCESSING_INDEX",
+    "POLL_INTERVAL_SECONDS",
+    "TRANSCRIBE_LANGUAGE_CODE",
+    "TRANSCRIBE_MAX_SPEAKERS",
+    "TRANSCRIBE_JOB_PREFIX",
+    "TRANSCRIBE_TIMEOUT_MINUTES",
+    "SUMMARY_TIMEOUT_SECONDS",
+    "SUMMARY_MAX_TRIES",
+    "SUMMARY_LEASE_SECONDS",
 )
 
 AWS_ENV = {
@@ -117,11 +129,23 @@ def aws(monkeypatch: pytest.MonkeyPatch):
     key_before_moto = os.environ["AWS_ACCESS_KEY_ID"]
     with mock_aws():
         dynamodb = boto3.resource("dynamodb", region_name=AWS_ENV["AWS_REGION"])
-        for table, partition_key, sort_key in (
-            (AWS_ENV["PATIENTS_TABLE"], "therapist_id", "patient_id"),
-            (AWS_ENV["NOTES_TABLE"], "patient_id", "sk"),
+        # The notes table has the poller's sparse index: only items with work are in it.
+        processing_index = {
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": "processing-index",
+                    "KeySchema": [{"AttributeName": "processing", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "KEYS_ONLY"},
+                }
+            ]
+        }
+        for table, partition_key, sort_key, index in (
+            (AWS_ENV["PATIENTS_TABLE"], "therapist_id", "patient_id", {}),
+            (AWS_ENV["NOTES_TABLE"], "patient_id", "sk", processing_index),
         ):
+            indexed = [{"AttributeName": "processing", "AttributeType": "S"}] if index else []
             dynamodb.create_table(
+                **index,
                 TableName=table,
                 KeySchema=[
                     {"AttributeName": partition_key, "KeyType": "HASH"},
@@ -130,6 +154,7 @@ def aws(monkeypatch: pytest.MonkeyPatch):
                 AttributeDefinitions=[
                     {"AttributeName": partition_key, "AttributeType": "S"},
                     {"AttributeName": sort_key, "AttributeType": "S"},
+                    *indexed,
                 ],
                 BillingMode="PAY_PER_REQUEST",
             )
@@ -304,13 +329,28 @@ def create_patient(client: TestClient, therapist_id: str = "dev-t1", **overrides
     return response.json()["patient_id"]
 
 
-def set_consent(client: TestClient, patient_id: str, headers: dict, consent: bool = True):
-    return client.put(f"/patients/{patient_id}/consent", json={"consent": consent}, headers=headers)
+APPOINTMENT = "2026-12-01T07:00:00Z"
+OTHER_APPOINTMENT = "2026-12-08T07:00:00Z"
 
 
-def grant_both(client: TestClient, patient_id: str) -> None:
-    assert set_consent(client, patient_id, patient(patient_id)).status_code == 200
-    assert set_consent(client, patient_id, therapist()).status_code == 200
+def set_consent(
+    client: TestClient,
+    patient_id: str,
+    headers: dict,
+    consent: bool = True,
+    appointment_id: str = APPOINTMENT,
+):
+    return client.put(
+        f"/patients/{patient_id}/consents/{appointment_id}",
+        json={"consent": consent},
+        headers=headers,
+    )
+
+
+def grant_both(client: TestClient, patient_id: str, appointment_id: str = APPOINTMENT) -> None:
+    for headers in (patient(patient_id), therapist()):
+        response = set_consent(client, patient_id, headers, appointment_id=appointment_id)
+        assert response.status_code == 200, response.text
 
 
 def written_note(client: TestClient, patient_id: str, text: str = "synthetic note") -> str:
@@ -319,10 +359,24 @@ def written_note(client: TestClient, patient_id: str, text: str = "synthetic not
     return response.json()["note_id"]
 
 
-def upload(client: TestClient, patient_id: str, kind: str, content_type: str, headers: dict | None = None):
+def upload_body(kind: str, content_type: str, appointment_id: str = APPOINTMENT) -> dict:
+    body = {"type": kind, "content_type": content_type}
+    if kind == "audio":
+        body["appointment_id"] = appointment_id
+    return body
+
+
+def upload(
+    client: TestClient,
+    patient_id: str,
+    kind: str,
+    content_type: str,
+    headers: dict | None = None,
+    appointment_id: str = APPOINTMENT,
+):
     return client.post(
         f"/patients/{patient_id}/notes/upload",
-        json={"type": kind, "content_type": content_type},
+        json=upload_body(kind, content_type, appointment_id),
         headers=headers or therapist(),
     )
 
@@ -333,9 +387,9 @@ def pdf_note(client: TestClient, patient_id: str) -> dict:
     return response.json()["note"]
 
 
-def audio_note(client: TestClient, patient_id: str) -> dict:
-    grant_both(client, patient_id)
-    response = upload(client, patient_id, "audio", "audio/mpeg")
+def audio_note(client: TestClient, patient_id: str, appointment_id: str = APPOINTMENT) -> dict:
+    grant_both(client, patient_id, appointment_id)
+    response = upload(client, patient_id, "audio", "audio/mpeg", appointment_id=appointment_id)
     assert response.status_code == 201, response.text
     return response.json()["note"]
 

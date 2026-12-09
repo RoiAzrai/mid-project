@@ -17,14 +17,12 @@ import {
 } from "./grid";
 
 const ZONE = "Asia/Jerusalem";
-const side = { granted: false, updated_at: null };
 const patient = (patient_id: string, display_name: string): Patient => ({
   patient_id,
   display_name,
   treatment_approaches: [],
   focus_topics: [],
   index_event: null,
-  consent: { patient: side, therapist: side },
 });
 const PATIENTS = [patient("p1", "נועה דמו"), patient("p2", "איתי דמו")];
 

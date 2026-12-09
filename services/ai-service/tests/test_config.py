@@ -1,5 +1,8 @@
+from pathlib import Path
+
 import pytest
 from conftest import DEV_ENV, DEV_SECRET, clear_settings_env
+from fastapi.testclient import TestClient
 
 import config
 from main import create_app
@@ -154,3 +157,28 @@ def test_settings_error_never_contains_secret_from_env_file_typo(tmp_path, monke
     with startup_error("DEV_JWT_SECRETT: Extra inputs are not permitted") as excinfo:
         create_app()
     assert "Sup3r" not in str(excinfo.value)
+
+
+def test_summary_settings_have_the_approved_defaults():
+    settings = create_app().state.settings
+    assert settings.summary_service_secret is None
+    assert settings.bedrock_timeout_seconds == 45
+    assert settings.summary_max_tokens == 2000
+    assert settings.summary_temperature == 0.2
+    assert settings.summary_max_transcript_chars == 150_000
+    assert settings.langfuse_log_content is False
+
+
+def test_env_example_starts_the_service(tmp_path, monkeypatch):
+    # Every key in .env.example is a real setting, commented ones too.
+    clear_settings_env(monkeypatch)
+    source = Path(config.__file__).parent / ".env.example"
+    lines = source.read_text().splitlines()
+    keys = [line.lstrip("# ").split("=")[0] for line in lines if "=" in line]
+    keys = {key.lower() for key in keys if key.replace("_", "").isalpha() and key.isupper()}
+    assert keys == set(config.Settings.model_fields)
+    env_file = tmp_path / ".env"
+    env_file.write_text(source.read_text().replace("DEV_JWT_SECRET=", f"DEV_JWT_SECRET={DEV_SECRET}"))
+    monkeypatch.setattr(config, "ENV_FILE", env_file)
+    with TestClient(create_app()) as client:
+        assert client.get("/health").status_code == 200

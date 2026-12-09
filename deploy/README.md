@@ -28,7 +28,8 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 |---|---|---|---|
 | 0 | `deploy/00-preflight.sh` | Read-only: AWS CLI v2, session-manager-plugin, Docker, identity, region, default VPC | free |
 | 1 | `deploy/10-network.sh <your IP>` | Security group `therabrief-web` (port 80 from your `/32`, outbound 443 only, no port 22) and Elastic IP `therabrief-eip` | 💰 EIP |
-| 2 | `deploy/20-data.sh` | 3 DynamoDB tables, S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
+| 2 | `deploy/20-data.sh` | 3 DynamoDB tables and the notes index `processing-index` (added to an existing table if missing), S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
+| 2b | `deploy/25-app-secret.sh` | Secret `therabrief/dev/app-secrets`: the two Langfuse keys, typed at hidden prompts, and a new random service secret. Needed before a deploy. **Only after the instructor approves it** | 💰 secret |
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile. Needs the two Bedrock model IDs in `deploy.env` | free |
 | 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
 | 5 | `deploy/50-ec2.sh` | Instance `RoiAzrai-TheraBrief` (`INSTANCE_TYPE`, default `t3.large`; `VOLUME_GB`, default 30 GB encrypted gp3; IMDSv2; `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
@@ -73,6 +74,17 @@ Only after the instructor approves. Run from the repo root.
 
 The logins live on the `users` volume: they survive a deploy and a rollback, and are deleted with the instance.
 
+## Session recordings (M7) on a running setup
+
+From the repo root on your computer, each first as a dry run and then with `DRY_RUN=0`:
+
+1. `deploy/20-data.sh` adds `processing-index` to the notes table.
+2. `deploy/25-app-secret.sh` creates the app secret. Run it in your own terminal: it asks for the Langfuse public and secret key. Running it again replaces the value, including the service secret, so deploy again afterwards.
+3. `deploy/40-iam.sh` allows the index query, deleting recordings and transcripts, and reading the new secret. `BEDROCK_CHAT_MODEL_ID` in `deploy.env` must be the one in `app.env.ec2`.
+4. `deploy/ssm-deploy.sh <SHA>`. Without the secret, or with a key missing from it, the deploy stops and changes nothing.
+
+On the EC2 demo `LANGFUSE_LOG_CONTENT` is on: transcript and summary text go to Langfuse Cloud. **Synthetic data only.**
+
 ## Bedrock console step
 
 Needed before `40-iam.sh`. In the console, region **us-east-1**, with a user allowed to use Bedrock:
@@ -82,7 +94,7 @@ Needed before `40-iam.sh`. In the console, region **us-east-1**, with a user all
 3. Copy the model ID into `BEDROCK_CHAT_MODEL_ID`. If the model is only offered through cross-Region inference, copy the `us.` inference profile ID instead, and its destination regions into `BEDROCK_PROFILE_REGIONS`. `global.` profiles are not supported.
 4. Do the same for the embedding model (`BEDROCK_EMBEDDING_MODEL_ID`).
 
-The course account may block some regions, which also blocks a `us.` profile that routes there. The app does not call Bedrock or Transcribe yet (M5): these steps prepare the permissions.
+The course account may block some regions, which also blocks a `us.` profile that routes there. The chat model writes the session summaries (M7). Nothing calls the embedding model yet (M5).
 
 `<instance-id>`:
 ```bash
@@ -122,7 +134,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 ## How settings reach the instance
 
 - `/opt/therabrief/docker-compose.yml` and `/opt/therabrief/.env` (`IMAGE_TAG`, `APP_ENV_FILE`; nothing secret).
-- `/etc/therabrief/app.env` (root, mode 600): `deploy/app.env.ec2`, plus `FILES_BUCKET` (built from the instance's own account ID), plus `DEV_JWT_SECRET` (read from Secrets Manager on the instance).
+- `/etc/therabrief/app.env` (root, mode 600): `deploy/app.env.ec2`, plus `FILES_BUCKET` (built from the instance's own account ID), plus `DEV_JWT_SECRET`, `SUMMARY_SERVICE_SECRET` and the two Langfuse keys (read from the two secrets on the instance). Every container on the instance gets this file.
 - Only `instance-deploy.sh` travels base64-encoded inside the SSM command. The instance fetches everything else from the public repository at the deployed commit. SSM stores the command and its output, so neither holds a secret.
 
 ## Review day (15-12)
@@ -150,7 +162,7 @@ deploy/99-teardown.sh                                  # dry run: lists what it 
 DRY_RUN=0 deploy/99-teardown.sh --yes <account-id>     # deletes
 ```
 
-It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the bucket after emptying every object version, the 3 tables, the secret (`--force-delete-without-recovery`, so the name is free again at once) and the transcription jobs named `therabrief-*`. Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
+It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the bucket after emptying every object version, the 3 tables, the 2 secrets (`--force-delete-without-recovery`, so the names are free again at once) and the transcription jobs named `therabrief-*`. Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
 
 **Manual:** the script does not touch ECR (nothing here uses it). Check the ECR console in us-east-1 for repositories left from earlier runs.
 
@@ -163,7 +175,7 @@ It deletes, in this order: the instance (and waits), the EIP and the security gr
 | EC2 `t3.large` (~$0.083/h) | ~$16 | ~$61 | $0 |
 | EBS 30 GB gp3 | ~$0.65 | ~$2.40 | ~$2.40 |
 | Public IPv4 / EIP ($0.005/h, attached or not) | ~$1 | ~$3.65 | ~$3.65 |
-| Secrets Manager (1 secret) | ~$0.10 | $0.40 | $0.40 |
+| Secrets Manager (2 secrets) | ~$0.20 | $0.80 | $0.80 |
 | DynamoDB on-demand, S3, data transfer | < $0.50 | < $0.50 | pennies |
 | **Total** | **~$18** | **~$68** | **~$7** |
 

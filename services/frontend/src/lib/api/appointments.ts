@@ -15,7 +15,7 @@ function slotsPath(range: { from?: string; to?: string }): string {
 }
 
 /** The therapist's view: all own slots in the range. */
-export const listSlots = (token: string, range: { from: string; to: string }) =>
+export const listSlots = (token: string, range: { from?: string; to?: string } = {}) =>
   callService("appointments", slotsPath(range), { token, schema: z.array(Slot) });
 
 /** The patient's view: the therapist's published, free, future slots. */

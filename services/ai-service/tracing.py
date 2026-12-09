@@ -1,0 +1,117 @@
+"""Langfuse: one trace per summary. A tracing failure never fails the summary.
+
+Transcript and summary text are sent only with LANGFUSE_LOG_CONTENT on.
+"""
+
+import logging
+
+from langfuse import Langfuse
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter
+
+from config import Settings
+from schemas import Summary, Turn
+
+logger = logging.getLogger(__name__)
+
+
+def _warn(exc: Exception) -> None:
+    # The type only: a message could quote what was being sent.
+    logger.warning("Langfuse tracing failed: %s", type(exc).__name__)
+
+
+class SummaryTrace:
+    def __init__(self, observation, log_content: bool):
+        self._observation = observation
+        self._log_content = log_content
+
+    def finish(
+        self, usage: dict | None, summary: Summary | None = None, error_type: str | None = None
+    ) -> None:
+        if self._observation is None:
+            return
+        try:
+            fields: dict = {}
+            metadata: dict = {}
+            if usage:
+                fields["usage_details"] = {
+                    "input": usage.get("inputTokens", 0),
+                    "output": usage.get("outputTokens", 0),
+                }
+            if summary is not None:
+                metadata["output_chars"] = len(summary.summary) + sum(map(len, summary.homework))
+                metadata["homework_count"] = len(summary.homework)
+                if self._log_content:
+                    fields["output"] = summary.model_dump()
+            if error_type is not None:
+                metadata["error_type"] = error_type
+                fields["level"] = "ERROR"
+            self._observation.update(metadata=metadata, **fields)
+            self._observation.end()
+        except Exception as exc:
+            _warn(exc)
+
+
+class Tracing:
+    def __init__(self, settings: Settings, span_exporter: SpanExporter | None = None):
+        self._log_content = settings.langfuse_log_content
+        self._client = None
+        public_key = settings.langfuse_public_key
+        secret_key = settings.langfuse_secret_key
+        # All three, so that traces never go to a host the SDK picks by itself.
+        if not (
+            public_key
+            and public_key.get_secret_value()
+            and secret_key
+            and secret_key.get_secret_value()
+            and settings.langfuse_host
+        ):
+            logger.warning("Langfuse tracing is off: its keys or host are not set")
+            return
+        try:
+            self._client = Langfuse(
+                public_key=public_key.get_secret_value(),
+                secret_key=secret_key.get_secret_value(),
+                base_url=settings.langfuse_host,
+                environment=settings.app_env,
+                # Its own provider: only the spans made here are exported.
+                tracer_provider=TracerProvider(),
+                span_exporter=span_exporter,
+            )
+        except Exception as exc:
+            _warn(exc)
+
+    def start(
+        self, note_id: str, turns: list[Turn], model_id: str | None, prompt_version: str
+    ) -> SummaryTrace:
+        observation = None
+        if self._client is not None:
+            try:
+                observation = self._client.start_observation(
+                    name="session-summary",
+                    as_type="generation",
+                    model=model_id,
+                    input=[turn.model_dump() for turn in turns] if self._log_content else None,
+                    metadata={
+                        "note_id": note_id,
+                        "prompt_version": prompt_version,
+                        "input_chars": sum(len(turn.text) for turn in turns),
+                    },
+                )
+            except Exception as exc:
+                _warn(exc)
+        return SummaryTrace(observation, self._log_content)
+
+    def flush(self) -> None:
+        self._call("flush")
+
+    def shutdown(self) -> None:
+        self._call("shutdown")
+
+    def _call(self, method: str) -> None:
+        if self._client is None:
+            return
+        try:
+            getattr(self._client, method)()
+        except Exception as exc:
+            _warn(exc)

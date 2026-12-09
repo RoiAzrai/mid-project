@@ -26,6 +26,11 @@ const NOTE = {
   published: false,
   created_at: "2026-12-07T08:00:00+00:00",
   updated_at: "2026-12-07T08:00:00+00:00",
+  appointment_id: null,
+  attempt: null,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
 };
 const MESSAGES = [
   [403, "המטופל/ת לא נמצא/ה"],

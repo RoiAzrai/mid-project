@@ -1,7 +1,7 @@
 """DynamoDB access for the Patients and Notes tables."""
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import boto3
 from fastapi import HTTPException
@@ -16,12 +16,17 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
+# The only value of "processing": the attribute is there while the poller has work on a note.
+PROCESSING = "1"
+
+
 class Database:
     def __init__(self, settings: Settings):
         # The resource's client takes plain Python values and, unlike a Table, is thread-safe.
         self.client = boto3.resource("dynamodb", region_name=settings.aws_region).meta.client
         self._patients = settings.patients_table
         self._notes = settings.notes_table
+        self._processing_index = settings.processing_index
 
     # --- patients: PK therapist_id, SK patient_id ---------------------------------------
 
@@ -35,55 +40,210 @@ class Database:
     def list_patients(self, therapist_id: str) -> list[dict]:
         return self._query(self._patients, "therapist_id", therapist_id)
 
-    def set_consent(self, therapist_id: str, patient_id: str, side: str, granted: bool) -> dict:
-        """Writes one side only and returns the whole consent."""
-        response = self.client.update_item(
-            TableName=self._patients,
-            Key={"therapist_id": therapist_id, "patient_id": patient_id},
-            UpdateExpression="SET #consent.#side = :value",
-            ConditionExpression="attribute_exists(patient_id)",
-            ExpressionAttributeNames={"#consent": "consent", "#side": side},
-            ExpressionAttributeValues={":value": {"granted": granted, "updated_at": utc_now()}},
-            ReturnValues="ALL_NEW",
-        )
-        return response["Attributes"]["consent"]
+    def set_consent(
+        self, therapist_id: str, patient_id: str, slot_id: str, side: str, granted: bool
+    ) -> dict:
+        """Writes one side of one appointment and returns that appointment's consent.
+
+        409 for a withdrawal from a locked appointment: its recording is already confirmed.
+        """
+
+        def update(expression: str, condition: str, names: dict, values: dict) -> dict:
+            return self.client.update_item(
+                TableName=self._patients,
+                Key={"therapist_id": therapist_id, "patient_id": patient_id},
+                UpdateExpression=expression,
+                ConditionExpression=condition,
+                ExpressionAttributeNames={"#consents": "consents", **names},
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+
+        slot = {"#slot": slot_id}
+        blank = {"patient": False, "therapist": False, "locked": False}
+        try:
+            # A nested value needs its maps first, and one expression cannot create and fill them.
+            update(
+                "SET #consents = if_not_exists(#consents, :empty)",
+                "attribute_exists(patient_id)",
+                {},
+                {":empty": {}},
+            )
+            update(
+                "SET #consents.#slot = if_not_exists(#consents.#slot, :blank)",
+                "attribute_exists(patient_id)",
+                slot,
+                {":blank": blank},
+            )
+            condition, names, values = "attribute_exists(patient_id)", {}, {}
+            if not granted:
+                condition, names = "#consents.#slot.#locked = :no", {"#locked": "locked"}
+                values = {":no": False}
+            item = update(
+                "SET #consents.#slot.#side = :value",
+                condition,
+                {**slot, "#side": side, **names},
+                {":value": granted, **values},
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            raise HTTPException(
+                409, "The recording is already uploaded, so consent cannot be withdrawn"
+            ) from None
+        except self.client.exceptions.TransactionConflictException:
+            raise HTTPException(409, "The request collided with another change, try again") from None
+        return item["consents"][slot_id]
 
     # --- notes: PK patient_id, SK created_at#note_id (attribute "sk") --------------------
 
     def put_note(self, item: dict) -> None:
         self.client.put_item(TableName=self._notes, Item=item)
 
-    def put_audio_note(self, therapist_id: str, item: dict) -> bool:
-        """Writes the note only if both sides consent at the moment of the write."""
-        both_consented = {
-            "TableName": self._patients,
-            "Key": {"therapist_id": therapist_id, "patient_id": item["patient_id"]},
-            "ConditionExpression": "#consent.#patient.#granted = :yes"
-            " AND #consent.#therapist.#granted = :yes",
-            "ExpressionAttributeNames": {
-                "#consent": "consent",
-                "#patient": "patient",
-                "#therapist": "therapist",
-                "#granted": "granted",
-            },
-            "ExpressionAttributeValues": {":yes": True},
-        }
+    def put_audio_note(self, therapist_id: str, item: dict) -> None:
+        """Writes the note only if both sides consent to its appointment at that moment."""
+        put = {"Put": {"TableName": self._notes, "Item": item}}
+        self._write_if_consented(therapist_id, item["patient_id"], item["appointment_id"], put)
+
+    def confirm_recording(self, therapist_id: str, note: dict, changes: dict) -> bool:
+        """Moves an uploaded recording on and locks its appointment, in one transaction.
+
+        409 without both consents. False if the note is no longer `uploaded`.
+        """
+        update = {"Update": self._note_update(note, "uploaded", changes, None, ())}
         try:
-            self.client.transact_write_items(
-                TransactItems=[
-                    {"ConditionCheck": both_consented},
-                    {"Put": {"TableName": self._notes, "Item": item}},
-                ]
+            self._write_if_consented(
+                therapist_id, note["patient_id"], note["appointment_id"], update, lock=True
             )
         except self.client.exceptions.TransactionCanceledException as exc:
             codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
+            if codes != ["None", "ConditionalCheckFailed"]:
+                raise
+            return False
+        return True
+
+    def update_recording(
+        self, note: dict, changes: dict, match: dict | None = None, remove: tuple | list = ()
+    ) -> bool:
+        """Every move after the upload is confirmed, and the move to withdrawn.
+
+        False if the note is no longer in the status it was read in, or no longer has `match`.
+        """
+        update = self._note_update(note, note["status"], changes, match, remove)
+        try:
+            self.client.update_item(**update)
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def mark_for_cleanup(self, note: dict) -> bool:
+        """Withdraws an unconfirmed recording and hands its file to the poller to delete.
+
+        False if the note is no longer in the status it was read in.
+        """
+        changes = {"status": "withdrawn", "cleanup_pending": True, "processing": PROCESSING}
+        return self.update_recording(note, changes)
+
+    def claim_summary(self, note: dict, token: str, lease: timedelta) -> dict | None:
+        """Takes the note for one summarizer, unless another holds an unexpired lease.
+
+        Returns the claimed note as it is now, or None.
+        """
+        try:
+            response = self.client.update_item(
+                TableName=self._notes,
+                Key={"patient_id": note["patient_id"], "sk": note["sk"]},
+                UpdateExpression="SET lease_token = :token, lease_until = :until",
+                ConditionExpression="#status = :summarizing AND attempt = :attempt"
+                " AND (attribute_not_exists(lease_until) OR lease_until < :now)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":token": token,
+                    ":until": (datetime.now(UTC) + lease).isoformat(timespec="microseconds"),
+                    ":summarizing": "summarizing",
+                    ":attempt": note["attempt"],
+                    ":now": utc_now(),
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return None
+        return response["Attributes"]
+
+    def list_processing(self) -> list[dict]:
+        """The keys of the notes with work for the poller. Eventually consistent."""
+        query = {
+            "TableName": self._notes,
+            "IndexName": self._processing_index,
+            "KeyConditionExpression": "processing = :processing",
+            "ExpressionAttributeValues": {":processing": PROCESSING},
+        }
+        items: list[dict] = []
+        while True:
+            page = self.client.query(**query)
+            items += page["Items"]
+            if "LastEvaluatedKey" not in page:
+                return items
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def _note_update(
+        self, note: dict, status: str, changes: dict, match: dict | None, remove: tuple | list
+    ) -> dict:
+        changes = {**changes, "updated_at": utc_now()}
+        match = match or {}
+        expression = "SET " + ", ".join(f"#{name} = :{name}" for name in changes)
+        if remove:
+            expression += " REMOVE " + ", ".join(f"#{name}" for name in remove)
+        return {
+            "TableName": self._notes,
+            "Key": {"patient_id": note["patient_id"], "sk": note["sk"]},
+            "UpdateExpression": expression,
+            "ConditionExpression": " AND ".join(
+                ["#status = :from", *(f"#{name} = :match_{name}" for name in match)]
+            ),
+            "ExpressionAttributeNames": {
+                f"#{name}": name for name in ["status", *changes, *match, *remove]
+            },
+            "ExpressionAttributeValues": {
+                ":from": status,
+                **{f":{name}": value for name, value in changes.items()},
+                **{f":match_{name}": value for name, value in match.items()},
+            },
+        }
+
+    def _write_if_consented(
+        self, therapist_id: str, patient_id: str, slot_id: str, write: dict, lock: bool = False
+    ) -> None:
+        """One write in a transaction that requires both consents to the appointment.
+
+        With `lock`, the same transaction locks the appointment's consents.
+        """
+        gate = {
+            "TableName": self._patients,
+            "Key": {"therapist_id": therapist_id, "patient_id": patient_id},
+            "ConditionExpression": "#consents.#slot.#patient = :yes"
+            " AND #consents.#slot.#therapist = :yes",
+            "ExpressionAttributeNames": {
+                "#consents": "consents",
+                "#slot": slot_id,
+                "#patient": "patient",
+                "#therapist": "therapist",
+            },
+            "ExpressionAttributeValues": {":yes": True},
+        }
+        kind = "ConditionCheck"
+        if lock:
+            kind = "Update"
+            gate["UpdateExpression"] = "SET #consents.#slot.#locked = :yes"
+            gate["ExpressionAttributeNames"]["#locked"] = "locked"
+        try:
+            self.client.transact_write_items(TransactItems=[{kind: gate}, write])
+        except self.client.exceptions.TransactionCanceledException as exc:
+            codes = [reason["Code"] for reason in exc.response["CancellationReasons"]]
             if codes[0] == "ConditionalCheckFailed":
-                return False
+                raise HTTPException(409, "Recording consent is required from both sides") from None
             # Only conflicts (and "None" for the untouched item): the caller can simply retry.
             if set(codes) - {"None"} == {"TransactionConflict"}:
-                raise HTTPException(409, "The upload collided with another change, try again") from None
+                raise HTTPException(409, "The request collided with another change, try again") from None
             raise
-        return True
 
     def get_note(self, patient_id: str, sk: str) -> dict | None:
         return self._get(self._notes, {"patient_id": patient_id, "sk": sk})

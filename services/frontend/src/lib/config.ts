@@ -17,6 +17,8 @@ const schema = z
     SERVICE_TIMEOUT_SECONDS: z.coerce.number().positive().default(10),
     COOKIE_SECURE: z.enum(["true", "false"]).transform((value) => value === "true"),
     APP_TIME_ZONE: z.string().min(1).default("Asia/Jerusalem"),
+    // How often the patient page reloads while a recording is processing.
+    RECORDINGS_REFRESH_SECONDS: z.coerce.number().positive().default(10),
     // The dev login's users (scrypt hashes). M8 replaces it with Cognito.
     DEV_USERS_FILE: z.string().min(1).optional(),
     // Last login times (see lib/last-login.ts). Default: next to DEV_USERS_FILE.

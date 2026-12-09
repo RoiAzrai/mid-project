@@ -21,6 +21,27 @@ class Settings(BaseSettings):
     dev_token_ttl_minutes: int = Field(60, gt=0)
     auth_leeway_seconds: int = Field(30, ge=0)
     auth_jwks_timeout_seconds: float = Field(5, gt=0)
+    # Summaries. Nothing here is needed to start: without the secret every summary request is
+    # refused, and without the region and model ID it fails.
+    summary_service_secret: SecretStr | None = None
+    # AWS credentials are never settings: they come from the environment or the EC2 role.
+    aws_region: str | None = None
+    bedrock_chat_model_id: str | None = None
+    bedrock_timeout_seconds: float = Field(45, gt=0)
+    summary_max_tokens: int = Field(2000, gt=0)
+    summary_temperature: float = Field(0.2, ge=0, le=1)
+    summary_max_transcript_chars: int = Field(150_000, gt=0)
+    # Tracing is on only with all three. Content (transcript and summary text) is masked.
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str | None = None
+    langfuse_log_content: bool = False
+
+    @model_validator(mode="after")
+    def check_tracing(self) -> "Settings":
+        if self.app_env == "production" and self.langfuse_log_content:
+            raise ValueError("APP_ENV=production does not allow LANGFUSE_LOG_CONTENT")
+        return self
 
     @model_validator(mode="after")
     def check_auth(self) -> "Settings":

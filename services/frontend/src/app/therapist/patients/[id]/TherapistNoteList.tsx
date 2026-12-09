@@ -39,7 +39,7 @@ export function PatientNotes({ patientId, notes }: { patientId: string; notes: N
   );
 }
 
-/** Collapsed until asked for. Sharing asks first; unsharing does not. Only a written note has either (FR9). */
+/** Collapsed until asked for. Sharing asks first; unsharing does not. A PDF has neither (FR9). */
 function NoteRow({ patientId, note, onSuccess }: { patientId: string; note: NoteView; onSuccess: (text: string) => void }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -94,29 +94,52 @@ function NoteRow({ patientId, note, onSuccess }: { patientId: string; note: Note
         )}
         {error && <Alert tone="danger">{error}</Alert>}
         {note.written && (
-          <div className={styles.share}>
-            {note.published ? (
-              <Button variant="quiet" onClick={() => publish(false)} disabled={pending} aria-busy={pending} aria-label={`ביטול השיתוף: ${note.title}`}>
-                ביטול השיתוף
-              </Button>
-            ) : asking ? (
-              <div role="group" aria-label={`אישור שיתוף: ${note.title}`} className={styles.confirm}>
-                <p>לשתף עם המטופל/ת?</p>
-                <Button onClick={() => publish(true)} disabled={pending} aria-busy={pending}>
-                  אישור
-                </Button>
-                <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>
-                  ביטול
-                </Button>
-              </div>
-            ) : (
-              <Button variant="secondary" onClick={() => setAsking(true)} aria-label={`שיתוף עם המטופל/ת: ${note.title}`}>
-                שיתוף עם המטופל/ת
-              </Button>
-            )}
-          </div>
+          <ShareControl
+            title={note.title}
+            published={note.published}
+            pending={pending}
+            asking={asking}
+            setAsking={setAsking}
+            publish={publish}
+          />
         )}
       </div>
     </li>
+  );
+}
+
+type ShareProps = {
+  title: string;
+  published: boolean;
+  pending: boolean;
+  asking: boolean;
+  setAsking: (asking: boolean) => void;
+  publish: (published: boolean) => void;
+};
+
+/** Share with the patient (asks first) or stop sharing. Also used for an approved recording summary. */
+export function ShareControl({ title, published, pending, asking, setAsking, publish }: ShareProps) {
+  return (
+    <div className={styles.share}>
+      {published ? (
+        <Button variant="quiet" onClick={() => publish(false)} disabled={pending} aria-busy={pending} aria-label={`ביטול השיתוף: ${title}`}>
+          ביטול השיתוף
+        </Button>
+      ) : asking ? (
+        <div role="group" aria-label={`אישור שיתוף: ${title}`} className={styles.confirm}>
+          <p>לשתף עם המטופל/ת?</p>
+          <Button onClick={() => publish(true)} disabled={pending} aria-busy={pending}>
+            אישור
+          </Button>
+          <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>
+            ביטול
+          </Button>
+        </div>
+      ) : (
+        <Button variant="secondary" onClick={() => setAsking(true)} aria-label={`שיתוף עם המטופל/ת: ${title}`}>
+          שיתוף עם המטופל/ת
+        </Button>
+      )}
+    </div>
   );
 }

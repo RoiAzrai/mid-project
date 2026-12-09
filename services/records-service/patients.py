@@ -1,16 +1,19 @@
-"""Patient profile and recording consent."""
+"""Patient profile and recording consent, one consent per appointment."""
 
 import uuid
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
 from access import THERAPIST_ONLY, require_patient
 from auth import Principal, require_role
+from notes import check_slot_id
+from recordings import withdraw_recordings
 
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
 Topics = Annotated[list[ShortText], Field(max_length=50)]
+SlotId = Annotated[str, AfterValidator(check_slot_id)]
 
 
 class PatientIn(BaseModel):
@@ -29,14 +32,10 @@ class ConsentIn(BaseModel):
     consent: StrictBool
 
 
-class ConsentSide(BaseModel):
-    granted: bool = False
-    updated_at: str | None = None
-
-
-class Consent(BaseModel):
-    patient: ConsentSide = ConsentSide()
-    therapist: ConsentSide = ConsentSide()
+class AppointmentConsent(BaseModel):
+    patient: bool = False
+    therapist: bool = False
+    locked: bool = False  # set when the upload is confirmed: no withdrawal after that
 
 
 class Patient(BaseModel):
@@ -45,7 +44,6 @@ class Patient(BaseModel):
     treatment_approaches: list[str]
     focus_topics: list[str]
     index_event: str | None
-    consent: Consent
 
 
 def register(app: FastAPI) -> None:
@@ -55,7 +53,7 @@ def register(app: FastAPI) -> None:
         request: Request,
         principal: Principal = Depends(require_role("therapist")),
     ) -> Patient:
-        patient = Patient(patient_id=str(uuid.uuid4()), consent=Consent(), **body.model_dump())
+        patient = Patient(patient_id=str(uuid.uuid4()), **body.model_dump())
         request.app.state.db.put_patient(
             {"therapist_id": principal.therapist_id, **patient.model_dump()}
         )
@@ -71,17 +69,24 @@ def register(app: FastAPI) -> None:
     def read_patient(patient: dict = Depends(require_patient)) -> Patient:
         return patient
 
-    @app.get("/patients/{patient_id}/consent")
-    def read_consent(patient: dict = Depends(require_patient)) -> Consent:
-        return patient["consent"]
+    @app.get("/patients/{patient_id}/consents")
+    def read_consents(patient: dict = Depends(require_patient)) -> dict[str, AppointmentConsent]:
+        """Keyed by slot id. An appointment that is not here has no consent from either side."""
+        return patient.get("consents", {})
 
-    @app.put("/patients/{patient_id}/consent")
+    @app.put("/patients/{patient_id}/consents/{slot_id}")
     def set_consent(
+        slot_id: SlotId,
         body: ConsentIn,
         request: Request,
         patient: dict = Depends(require_patient),
         principal: Principal = Depends(require_role("therapist", "patient")),
-    ) -> Consent:
-        return request.app.state.db.set_consent(
-            patient["therapist_id"], patient["patient_id"], principal.role, body.consent
+    ) -> AppointmentConsent:
+        db = request.app.state.db
+        # The flag first: from here on no upload for this appointment can be issued or confirmed.
+        consent = db.set_consent(
+            patient["therapist_id"], patient["patient_id"], slot_id, principal.role, body.consent
         )
+        if not body.consent:
+            withdraw_recordings(db, patient["patient_id"], slot_id)
+        return consent

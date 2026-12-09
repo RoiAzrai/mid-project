@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "TheraBrief ai-service."
 requires-python = ">=3.12"
 dependencies = [
+    "boto3~=1.44",
     "fastapi~=0.115",
+    "langfuse~=5.3",
     "pydantic-settings~=2.6",
     "pyjwt[crypto]~=2.10",
     "uvicorn~=0.32",
@@ -26,7 +28,11 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 # The stack uses httpx for the TestClient (as in AgroPilot); Starlette now suggests httpx2.
-filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient`",
+    # FastAPI still imports the module that opentelemetry 1.46 (from langfuse) renamed.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
 
 [tool.coverage.run]
 branch = true

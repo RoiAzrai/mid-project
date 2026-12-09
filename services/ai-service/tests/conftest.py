@@ -27,6 +27,17 @@ SETTING_KEYS = (
     "DEV_TOKEN_TTL_MINUTES",
     "AUTH_LEEWAY_SECONDS",
     "AUTH_JWKS_TIMEOUT_SECONDS",
+    "SUMMARY_SERVICE_SECRET",
+    "AWS_REGION",
+    "BEDROCK_CHAT_MODEL_ID",
+    "BEDROCK_TIMEOUT_SECONDS",
+    "SUMMARY_MAX_TOKENS",
+    "SUMMARY_TEMPERATURE",
+    "SUMMARY_MAX_TRANSCRIPT_CHARS",
+    "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY",
+    "LANGFUSE_HOST",
+    "LANGFUSE_LOG_CONTENT",
 )
 
 DEV_SECRET = "test-only-dev-secret-0123456789abcdef"
@@ -53,6 +64,18 @@ AWS_ENDPOINT_OVERRIDES = (
     "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
 )
 
+# The Langfuse SDK reads these itself, past config.py.
+LANGFUSE_SDK_ENV = ("LANGFUSE_BASE_URL", "LANGFUSE_TRACING_ENABLED", "LANGFUSE_DEBUG", "LANGFUSE_SAMPLE_RATE")
+# No test reads a developer's AWS files or reaches the instance metadata service.
+FAKE_AWS_ENV = {
+    "AWS_ACCESS_KEY_ID": "testing",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "AWS_SESSION_TOKEN": "testing",
+    "AWS_SHARED_CREDENTIALS_FILE": "/nonexistent",
+    "AWS_CONFIG_FILE": "/nonexistent",
+    "AWS_EC2_METADATA_DISABLED": "true",
+}
+
 # main.py builds its app at import time, and test modules import main. Give that
 # import a valid dev config and no .env file. The autouse fixture below clears
 # these again for every test.
@@ -74,8 +97,10 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clear_settings_env(monkeypatch)
     for key, value in DEV_ENV.items():
         monkeypatch.setenv(key, value)
-    for name in AWS_ENDPOINT_OVERRIDES:
+    for name in (*AWS_ENDPOINT_OVERRIDES, *LANGFUSE_SDK_ENV, "AWS_PROFILE"):
         monkeypatch.delenv(name, raising=False)
+    for name, value in FAKE_AWS_ENV.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "no-such.env")
 
 

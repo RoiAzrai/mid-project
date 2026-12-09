@@ -21,6 +21,7 @@ from conftest import (
     stored_notes,
     therapist,
     upload,
+    upload_body,
     written_note,
 )
 
@@ -67,6 +68,11 @@ def test_written_note_is_created_approved(client, aws):
         "homework": "synthetic homework",
         "s3_key": None,
         "published": False,
+        "appointment_id": None,
+        "attempt": None,
+        "failed_stage": None,
+        "error_code": None,
+        "files_deleted_at": None,
         "created_at": note["created_at"],
         "updated_at": note["created_at"],
     }
@@ -178,16 +184,6 @@ def test_pdf_note_cannot_be_published(client, aws):
     assert patient_view(client, patient_id) == []
 
 
-def test_audio_note_cannot_be_published(client, aws):
-    patient_id = create_patient(client)
-    note = audio_note(client, patient_id)
-    put_file(aws, note["s3_key"])
-    assert approve(client, patient_id, note["note_id"]).status_code == 409
-    assert publish(client, patient_id, note["note_id"]).status_code == 409
-    assert get_note(client, patient_id, note["note_id"]).json()["status"] == "uploaded"
-    assert patient_view(client, patient_id) == []
-
-
 @pytest.mark.parametrize("value", ["true", 1, None])
 def test_published_must_be_a_real_boolean(client, value):
     patient_id = create_patient(client)
@@ -236,9 +232,12 @@ def test_approve_pdf_with_file_makes_it_approved(client, aws):
     assert (again.status_code, again.json()) == (200, response.json())
 
 
-def test_approve_written_note_returns_409(client):
+def test_approve_written_note_returns_it_unchanged(client):
     patient_id = create_patient(client)
-    assert approve(client, patient_id, written_note(client, patient_id)).status_code == 409
+    note_id = written_note(client, patient_id)
+    before = get_note(client, patient_id, note_id).json()
+    response = approve(client, patient_id, note_id)
+    assert (response.status_code, response.json()) == (200, before)
 
 
 def test_s3_error_other_than_missing_file_is_not_reported_as_missing(client, monkeypatch):
@@ -265,6 +264,8 @@ def test_s3_error_other_than_missing_file_is_not_reported_as_missing(client, mon
         ("audio", "audio/wav", "wav"),
         ("audio", "audio/webm", "webm"),
         ("audio", "audio/ogg", "ogg"),
+        ("audio", "audio/x-m4a", "m4a"),
+        ("audio", "audio/amr", "amr"),
     ],
 )
 def test_upload_key_is_server_generated(client, kind, content_type, extension):
@@ -283,7 +284,7 @@ def test_upload_key_is_server_generated(client, kind, content_type, extension):
     for extra in ({"filename": "../../etc.pdf"}, {"s3_key": "pdf/other/x.pdf"}):
         response = client.post(
             f"/patients/{patient_id}/notes/upload",
-            json={"type": kind, "content_type": content_type, **extra},
+            json={**upload_body(kind, content_type), **extra},
             headers=therapist(),
         )
         assert response.status_code == 422

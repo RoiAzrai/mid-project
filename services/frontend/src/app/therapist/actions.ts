@@ -1,23 +1,27 @@
 "use server";
 
 // Writing and sharing notes. Note text is clinical: never logged, never in a URL or an error.
-import { ApiError } from "../../lib/api/client";
-import { createNote, publishNote } from "../../lib/api/records";
+import { ApiError, type ApiErrorKind } from "../../lib/api/client";
+import { createNote, publishNote, setConsent } from "../../lib/api/records";
+import { CONSENT_NOT_SAVED, consentErrorMessage } from "../../lib/recordings";
 import { withSession } from "../../lib/session";
-import { isNoteId, isPatientId, THERAPIST_MESSAGES, therapistErrorMessage } from "../../lib/therapist-text";
+import { isNoteId, isPatientId, isSlotId, THERAPIST_MESSAGES, therapistErrorMessage } from "../../lib/therapist-text";
 
 export type NoteResult = { ok: true } | { ok: false; message: string };
 
 const refused = (message: string): NoteResult => ({ ok: false, message });
 
 /** A 401 sends the user to /login; every other failure is a fixed Hebrew message. */
-function asTherapist(work: (token: string) => Promise<unknown>): Promise<NoteResult> {
+function asTherapist(
+  work: (token: string) => Promise<unknown>,
+  message: (kind: ApiErrorKind) => string = therapistErrorMessage,
+): Promise<NoteResult> {
   return withSession("therapist", async (session): Promise<NoteResult> => {
     try {
       await work(session.token);
       return { ok: true };
     } catch (error) {
-      if (error instanceof ApiError && error.kind !== "unauthorized") return refused(therapistErrorMessage(error.kind));
+      if (error instanceof ApiError && error.kind !== "unauthorized") return refused(message(error.kind));
       throw error;
     }
   });
@@ -37,4 +41,11 @@ export async function publishNoteAction(patientId: string, noteId: string, publi
   if (!isNoteId(noteId)) return refused(THERAPIST_MESSAGES.noteMissing);
   if (typeof published !== "boolean") return refused(THERAPIST_MESSAGES.generic);
   return asTherapist((token) => publishNote(token, patientId, noteId, published));
+}
+
+/** The therapist's own side only: the service picks the side by the token's role. */
+export async function setTherapistConsentAction(patientId: string, slotId: string, consent: boolean): Promise<NoteResult> {
+  if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
+  if (!isSlotId(slotId) || typeof consent !== "boolean") return refused(CONSENT_NOT_SAVED);
+  return asTherapist((token) => setConsent(token, patientId, slotId, consent), consentErrorMessage);
 }

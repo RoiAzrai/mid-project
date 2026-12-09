@@ -10,7 +10,7 @@
 set -euo pipefail
 umask 077
 
-: "${DEPLOY_SHA:?}" "${DEPLOY_REGION:?}" "${SECRET_ID:?}" "${BUCKET_PREFIX:?}"
+: "${DEPLOY_SHA:?}" "${DEPLOY_REGION:?}" "${SECRET_ID:?}" "${APP_SECRET_ID:?}" "${BUCKET_PREFIX:?}"
 : "${WAIT_SECONDS:?}" "${CHECK_TIMEOUT_SECONDS:?}"
 : "${REPO_URL:?}" "${DEPLOY_BRANCH:?}" "${MIN_FREE_DISK_GB:?}" "${BUILD_CACHE_KEEP_GB:?}"
 
@@ -62,6 +62,33 @@ chmod -R a+rX "$checkout"
 account=$(aws sts get-caller-identity --query Account --output text)
 previous=$(cat "$app_dir/last-good-sha" 2>/dev/null || true)
 
+# The app secret (25-app-secret.sh) is read before the release, so a missing one changes nothing.
+# AWS error messages hold the account ID and this output is kept (and public in CD): not passed on.
+app_secret=$(aws secretsmanager get-secret-value --secret-id "$APP_SECRET_ID" --query SecretString --output text 2>/dev/null) ||
+  refuse "cannot read the secret $APP_SECRET_ID: create it (deploy/25-app-secret.sh) and allow it (deploy/40-iam.sh)"
+# Turns the secret's JSON into env file lines. Names a bad key, never its value. The value goes in
+# on stdin, never as an argument.
+parse_py=$(cat <<'PY'
+import json, re, sys
+name = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+    assert isinstance(data, dict)
+except (ValueError, AssertionError):
+    sys.exit(f"the secret {name} is not a JSON object")
+for key in ("SUMMARY_SERVICE_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+    value = data.get(key)
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        sys.exit(f"the secret {name}: {key} is missing or has characters that are not allowed")
+    if key == "SUMMARY_SERVICE_SECRET" and len(value) < 32:
+        sys.exit(f"the secret {name}: {key} is shorter than 32 characters")
+    print(f"{key}={value}")
+PY
+)
+app_secret_lines=$(printf '%s' "$app_secret" | python3 -c "$parse_py" "$APP_SECRET_ID") ||
+  refuse "fix the secret with deploy/25-app-secret.sh"
+unset app_secret
+
 # True when the 4 images of this commit are already on the disk (an earlier deploy built them).
 images_present() {
   local service
@@ -86,6 +113,7 @@ new_release() {
     cat "$checkout/deploy/app.env.ec2"
     printf '\nFILES_BUCKET=%s\n' "$BUCKET_PREFIX-$account-$DEPLOY_REGION"
     printf 'DEV_JWT_SECRET=%s\n' "$secret"
+    printf '%s\n' "$app_secret_lines"
   } >"$tmp"
   unset secret
   chmod 600 "$tmp"

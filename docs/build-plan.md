@@ -15,9 +15,9 @@ The spec itself is updated in a separate PR.
 | 4 | Therapist alerts (distress or forwarded messages): new `Alerts` table owned by records-service, shown on the therapist screen. |
 | 5 | If distress classification or saving an alert fails: still show the emergency lines and send no AI reply. |
 | 6 | Agent conversation state: in memory (single worker). Turn cap: exactly 6. |
-| 7 | Service-to-service auth: separate secrets for Lambda → ai-service and ai-service → records-service, each valid only for the endpoint it needs. Missing or wrong secret = 401. Secrets go to AWS Secrets Manager. The Lambda calls EC2 over HTTPS only. |
+| 7 | **Replaced by M7 decision 3.** Service-to-service auth: separate secrets for Lambda → ai-service and ai-service → records-service, each valid only for the endpoint it needs. Missing or wrong secret = 401. Secrets go to AWS Secrets Manager. The Lambda calls EC2 over HTTPS only. |
 | 8 | PDF text is extracted in ai-service, using a short-lived presigned download URL from records-service. Only records-service manages S3 files. |
-| 9 | Recording consent withdrawn: block new uploads, stop in-progress processing, delete audio files. Approved summaries stay. |
+| 9 | **Replaced by M7 decision 16.** Recording consent is per appointment and can be withdrawn only until the upload is confirmed. (Details: "M7 contracts", Consent.) |
 | 10 | Test coverage gate: 85%, plus a named test for every safety and permission rule. |
 | 11 | UI: Hebrew, right-to-left. |
 | 12 | CI must run on every pull request. No path filter that can leave a PR unchecked. |
@@ -30,11 +30,11 @@ The spec itself is updated in a separate PR.
 - Full Cognito verification (RS256, JWKS) is built and tested in M1, with a local key and no network.
 - The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.
 - M8 requirements: the app client must not have write access to `custom:patient_id` or `custom:therapist_id`; self sign-up is disabled; all claim names are checked on a real token.
-- M8 requirements added in M4: Cognito login in the frontend (replaces the dev login and the dev-token deploy check); HTTPS and a domain, needed for the Cognito login, and for the Lambda if M7 returns.
+- M8 requirements added in M4: Cognito login in the frontend (replaces the dev login and the dev-token deploy check); HTTPS and a domain, needed for the Cognito login (M7 has no Lambda).
 - Open, not yet decided:
   - (f) M8: an unknown kid no longer triggers a JWKS refetch, so a newly rotated Cognito key may get 401 for up to 300 s (the JWKS cache lifespan). Revisit with real Cognito.
 - Closed:
-  - (a) Decided in M2: ai-service forwards the user's token for user-started calls. The ai → records secret is used only for `/internal` writes with no user (M7).
+  - (a) Decided in M2: ai-service forwards the user's token for user-started calls. The ai → records secret is used only for `/internal` writes with no user (M7). M7 decision 3 removes that secret.
   - (b) Closed: the note statuses are in the spec (PR #5).
   - (c) Decided in M3: the M6 agent forwards the patient's `Authorization` header unchanged to appointments-service (same issuer and audience, no service secret).
   - (d) Decided in M2: accepted as a known limit (see M2).
@@ -140,11 +140,11 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 ## M4 approved decisions
 
 1. M4 is two PRs: M4a (deploy and CD) and M4b (UI). This overrides "one PR per milestone" for M4 only.
-2. The app is served over plain HTTP on port 80, allowed only from the owner's IP (`/32`). HTTPS and a domain are needed in M8: the Cognito login needs HTTPS, and so does the Lambda if M7 returns.
+2. The app is served over plain HTTP on port 80, allowed only from the owner's IP (`/32`). HTTPS and a domain are needed in M8: the Cognito login needs HTTPS.
 3. The dev login is signed by the Next server with `DEV_JWT_SECRET`. The frontend refuses to start in production, with a named test (NFR8).
 4. Frontend quality rule: tests for the server-side logic (including the production guard), and `npm audit` fails on critical only. No 85% coverage gate for the frontend.
 5. The DynamoDB tables, the S3 bucket (encryption, CORS) and the Secrets Manager secret move from M8 to M4. M8 only verifies them.
-6. The plan assumes M7 (recordings) is cut; it returns only if time remains. M6 is done only if time permits. M5 must include Langfuse.
+6. Changed on 08-12-2026: M7 (recordings) is back and is the priority. The M5 RAG brief is deferred (only if time remains). Langfuse tracing is required and is delivered in M7. M6 is done only if time permits.
 
 **M4b decisions** (plan: `docs/m4.5-plan.md`).
 
@@ -324,10 +324,220 @@ Checklist items, from the M2 and M3 "M4 checklist":
 
 R5 covers rejection of: too large, empty, wrong content type, changed key, expired form. A2 includes checking that `Scan` and `DeleteItem` are denied.
 
+## M7 approved decisions
+
+Approved on 08-12-2026. Reasons, schedule and risks: `docs/m7-plan.md`.
+
+**Scope.** In: recording upload per appointment, Transcribe, summary and homework, statuses with retry, transcript and audio playback for the therapist, approve, publish, consent screens, consent withdrawal effects, Langfuse tracing, deploy changes, CD. Out: editing a draft before approval, in-app recording, deleting a note, pagination, notifications.
+
+1. No Lambda and no EventBridge. records-service polls the Transcribe job itself. `services/transcribe-lambda` is removed.
+2. Amazon Transcribe `he-IL` with 2 speakers. Bedrock `amazon.nova-pro-v1:0`.
+3. One service secret, records-service → ai-service (`POST /internal/summaries` only). This replaces decision 7 and the spec's Lambda → ai and ai → records secrets.
+4. records-service owns upload, the Transcribe jobs, polling, transcripts, statuses and consent. ai-service only summarizes, and stays the only service that calls the LLM.
+5. A draft is approved as it is (no editing). An approved audio summary can be published; the recording and the transcript never are.
+6. One recording per appointment. records-service does not check the appointment against appointments-service.
+7. Homework is one string, one task per line.
+8. Langfuse content is behind a switch and masked by default. Content is shown only for synthetic demo data.
+9. **Replaced by decision 16.** Consent withdrawal also deletes the transcripts of approved notes. Approved summaries stay.
+10. One new Secrets Manager secret. Approved by the owner; **not created until the owner confirms the instructor's approval**.
+11. New dependencies: `httpx` at runtime in records-service; `boto3` and `langfuse` in ai-service.
+12. Test recordings use fictional content and names only.
+13. CD on merge to `main` is a course requirement. It is the last M7 step and is not enabled before it.
+14. Deadline Fri 11-12-2026. Presentation work Sat 12-12; presentation 13-12.
+15. AI parameters and timings are approved: values in `docs/m7-plan.md`.
+16. Recording consent is per appointment, not per patient. Each side can withdraw until the upload is confirmed; the confirmation locks the appointment. After that nothing is deleted, hidden or cancelled through the app: a deletion request goes to the therapist.
+
+## M7 contracts
+
+### records-service routes
+
+`{p}` = `/patients/{patient_id}`, `{n}` = `{p}/notes/{note_id}`. "Owner" is the therapist who owns the patient. Every route also returns 401, and 503 (JWKS), as in M1. Access is as in M2: a patient, or another therapist, on an owner route gets 403; another patient's note id gets 404.
+
+| Route | Who | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST {p}/notes/upload` (changed) | owner | `{type, content_type, appointment_id}`. `appointment_id` is required for `audio` and rejected for `pdf` | 201 `{note, upload: {url, fields}}` | 403; 409 (consent to this appointment missing on a side, the appointment already has a recording, or a transaction conflict); 422 |
+| `POST {n}/uploaded` (new) | owner | none | 200 `Note`, status `transcribing` (a repeat while `transcribing` returns the note unchanged). Confirms the upload and locks the appointment's consent in one transaction | 403; 404; 409 (not audio, another status, no file in S3, consent to this appointment missing) |
+| `GET {n}/transcript` (new) | owner | none | 200 `{note_id, segments: [{speaker: 1 or 2, start_seconds, text}]}` | 403; 404; 409 (not audio, no transcript yet, or deleted) |
+| `GET {n}/audio-url` (new) | owner | none | 200 `{url, expires_in_seconds}` (presigned GET) | 403; 404; 409 (not audio, no file, or deleted) |
+| `POST {n}/retry` (new) | owner | none | 200 `Note` | 403; 404; 409 (not `failed`, no attempts left, or the appointment has another recording) |
+| `POST {n}/approve` (changed) | owner | none | 200 `Note` (a repeat returns it unchanged) | 403; 404; 409 (PDF: no file; audio: not `draft`; written: never) |
+| `PUT {n}/publish` (changed) | owner | `{published: bool}` | 200 `Note` | 403; 404; 409 (publishing anything but an approved written note or an approved audio summary); 422 |
+| `GET {p}/consents` (replaces `GET {p}/consent`) | owner or that patient | none | 200 `{slot_id: {patient, therapist, locked}}`; an appointment that is not there has no consent | 403 |
+| `PUT {p}/consents/{slot_id}` (replaces `PUT {p}/consent`) | the patient writes only `patient`, the owner only `therapist`; a side or `locked` field in the body is rejected | `{consent: bool}` | 200 `{patient, therapist, locked}`; `false` also runs the withdrawal effects | 403; 409 (`false` on a locked appointment, or a transaction conflict); 422 (not a slot id, bad body) |
+| `GET {p}/notes`, `GET {n}` | as in M2 | none | `Note` has the new fields; `PatientNote` is unchanged (for audio, `text` is the summary) | as in M2 |
+
+- `appointment_id` is the appointments-service `slot_id` (`YYYY-MM-DDTHH:MM:SSZ`).
+- "Already has a recording": an audio note of this patient with the same `appointment_id` that is not `failed` or `withdrawn`. Approved: a note still `uploaded` counts only while its file exists or its upload form is still valid, so an upload that never happened does not block the appointment.
+- Audio content types: `audio/mpeg` (mp3), `audio/mp4` and `audio/x-m4a` (m4a), `audio/wav` (wav), `audio/webm` (webm), `audio/ogg` (ogg), `audio/amr` (amr). Size limit `MAX_AUDIO_BYTES`.
+
+### ai-service route
+
+| Route | Who | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /internal/summaries` | records-service only, header `X-Service-Secret` | summary request (below) | 200 summary response (below) | 401 (missing or wrong secret; a user token is not accepted); 422 (bad input or transcript too long); 502, approved (Bedrock failed or returned output that does not match the schema) |
+
+### Summary JSON between records-service and ai-service
+
+Both sides reject unknown fields.
+
+Request:
+
+| Field | Type | Rule |
+|---|---|---|
+| `note_id` | string | for the trace; the only identifier sent |
+| `transcript` | array, at least 1 | `{speaker: 1 or 2, text: non-empty string}`; total length at most `SUMMARY_MAX_TRANSCRIPT_CHARS` |
+
+Response:
+
+| Field | Type | Rule |
+|---|---|---|
+| `summary` | string | 1 to 20,000 characters |
+| `homework` | array of strings | 0 to 20 items, each 1 to 500 characters, no line breaks; empty when there is none |
+
+records-service stores `summary` as `text`, and `homework` joined with line breaks (absent when empty). A 422 response from this route does not echo the input. Neither side logs a request or response body.
+
+### Note data, statuses and transitions
+
+New attributes on `Notes` items (audio only):
+
+| Attribute | Meaning | In the therapist's `Note` |
+|---|---|---|
+| `appointment_id` | the slot | yes |
+| `attempt` | starts at 1, +1 on each retry | yes |
+| `failed_stage` | `transcription` or `summary` | yes |
+| `error_code` | `transcribe_failed`, `transcribe_timeout`, `no_speech`, `summary_failed`, `summary_invalid` | yes (the UI shows a fixed Hebrew message) |
+| `files_deleted_at` | when the recording and transcript were deleted | yes |
+| `transcript_key` | `transcripts/{patient_id}/{note_id}/{attempt}.json` | no |
+| `stage_started_at`, `summary_tries`, `lease_token`, `lease_until` | poller state | no |
+| `processing` | `"1"` while the poller has work on the item; absent otherwise | no |
+| `cleanup_pending` | files still to be deleted | no |
+
+The transcript itself is only in S3 (a DynamoDB item is at most 400 KB).
+
+On the `Patients` item: `consents`, a map keyed by slot id, each value `{patient, therapist, locked}` (booleans). It replaces `consent` {patient, therapist}; an old `consent` attribute is ignored. No new table or index.
+
+Statuses: `uploaded`, `transcribing`, `summarizing`, `draft` (shown as ready), `approved`, `failed`, `withdrawn`. PDF and written notes keep their M2 statuses.
+
+| From | To | When | Needs both consents to the appointment |
+|---|---|---|---|
+| (new) | `uploaded` | upload form issued | yes |
+| `uploaded` | `transcribing` | `POST {n}/uploaded`: the confirmation, which also sets `locked` | yes |
+| `transcribing` | `summarizing` | the job completed; `transcript_key` saved | |
+| `transcribing` | `failed` | the job failed, could not be started (4xx), timed out, or found no speech | |
+| `summarizing` | `draft` | the summary saved, with matching `attempt` and `lease_token` | |
+| `summarizing` | `failed` | ai-service answered 4xx, or `summary_tries` reached `SUMMARY_MAX_TRIES` | |
+| `failed` | `transcribing` or `summarizing` | retry, from the stage that failed, below `MAX_PROCESSING_ATTEMPTS` | |
+| `draft` | `approved` | therapist approves | |
+| `uploaded` | `withdrawn` | consent to that appointment withdrawn | |
+
+No other transition exists. Every transition is a conditional write on the current status; where consent is needed, it is a transaction that also checks (upload form) or locks (confirmation) the appointment's consent on the patient item.
+
+**Index `processing-index`** on `Notes`: partition key `processing` (string), no sort key, projection keys only. Sparse: only items with work. It is eventually consistent, so the poller re-reads each item with `ConsistentRead`.
+
+**Poller** (records-service, one background task, single worker), every `POLL_INTERVAL_SECONDS`:
+
+- `transcribing`: start the job `{TRANSCRIBE_JOB_PREFIX}{note_id}-{attempt}` if it does not exist (`ConflictException` means it was already started); its output goes to `transcript_key`. Then read its state.
+- `summarizing`: claim the item with a lease (conditional write), call ai-service, save the draft. A 5xx or timeout is retried within the same claim; a 4xx fails the item at once. `summary_tries` goes up before each call and never passes `SUMMARY_MAX_TRIES`, so after a restart the next claim (once the lease expires) has only the tries that are left.
+- The poller never reads consent: it only works on confirmed recordings and on cleanups.
+- `cleanup_pending`: see below.
+
+### Consent
+
+Per appointment (decision 16). Either side setting `false`, in this order:
+
+1. The flag is written, on the condition that the appointment is not locked (409 if it is). From here on no upload for it can be issued or confirmed. A confirmation and a withdrawal write the same item, so only one of them wins.
+2. The appointment's unconfirmed (`uploaded`) recording becomes `withdrawn` and gets `cleanup_pending` and `processing`. Other appointments and processed recordings are not touched.
+3. The poller deletes the audio object. Cleanup is finished (`files_deleted_at` set, keys and `processing` removed) only once the upload form has expired, so a late upload with an old form is deleted too.
+
+After the confirmation nothing is deleted, hidden or cancelled, and approve and publish do not depend on consent. The patient never sees the recording or the transcript. Granting again brings nothing back. Known limit: if records-service stops between steps 1 and 2, the file stays until the withdrawal is sent again (the upload cannot be confirmed while a flag is off).
+
+The poller still deletes the jobs and transcripts of items marked under the earlier per-patient rule.
+
+### Config keys
+
+Names only. Every key goes into `config.py` and the service's `.env.example`; settings with secrets are `SecretStr`.
+
+| Service | Key | Purpose |
+|---|---|---|
+| records | `AI_URL` | ai-service base URL |
+| records, ai | `SUMMARY_SERVICE_SECRET` | the service secret |
+| records | `PROCESSING_INDEX` | index name |
+| records | `DOWNLOAD_URL_TTL_SECONDS` | audio playback URL lifetime |
+| records | `POLL_INTERVAL_SECONDS` | time between poller passes |
+| records | `TRANSCRIBE_LANGUAGE_CODE`, `TRANSCRIBE_MAX_SPEAKERS` | job settings |
+| records | `TRANSCRIBE_JOB_PREFIX` | must match the IAM resource pattern |
+| records | `TRANSCRIBE_TIMEOUT_MINUTES` | a longer job is `failed` |
+| records | `SUMMARY_TIMEOUT_SECONDS`, `SUMMARY_MAX_TRIES`, `SUMMARY_LEASE_SECONDS` | the call to ai-service (the lease is longer than all the tries together; startup checks it) |
+| records | `MAX_PROCESSING_ATTEMPTS` | first run plus retries |
+| ai | `AWS_REGION`, `BEDROCK_CHAT_MODEL_ID`, `BEDROCK_TIMEOUT_SECONDS` | Bedrock |
+| ai | `SUMMARY_MAX_TOKENS`, `SUMMARY_TEMPERATURE`, `SUMMARY_MAX_TRANSCRIPT_CHARS` | model call limits |
+| ai | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | tracing |
+| ai | `LANGFUSE_LOG_CONTENT` | the content switch; unset means masked |
+
+records-service also uses the existing `AWS_REGION`, `FILES_BUCKET`, `UPLOAD_URL_TTL_SECONDS` and `MAX_AUDIO_BYTES`.
+
+**Secret.** `therabrief/dev/app-secrets` holds `SUMMARY_SERVICE_SECRET`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. `instance-deploy.sh` reads it into the root-only env file, as with `DEV_JWT_SECRET`.
+
+**Instance role, additions:** `s3:DeleteObject` on `audio/*` and `transcripts/*`; `dynamodb:Query` on the `processing-index` ARN; `secretsmanager:GetSecretValue` on the new secret.
+
+### Tracing
+
+One trace per summary: `note_id`, prompt version, model ID, input and output length, homework count, tokens, cost, latency, error type. Transcript and summary text are sent only when `LANGFUSE_LOG_CONTENT` is on. Approved: ai-service refuses to start with it on when `APP_ENV=production` (the EC2 demo runs `APP_ENV=dev`, so the switch works there). A tracing failure never fails the summary. No names, ever, beyond the fictional ones inside synthetic content.
+
+### Screens
+
+| Screen | Who | Adds |
+|---|---|---|
+| `/therapist/patients/[id]` | therapist | the patient's booked appointments, past and upcoming (from A `GET /slots`, filtered by `patient_id`; no appointments-service change), each with the therapist's consent control and a locked state; an upload once it has started and both consented (approved: only started ones get an upload); status; recording, transcript, summary and homework; approve, publish, retry |
+| `/patient/consent` | patient | every booked appointment, past and upcoming (A `GET {p}/appointments`), each with the patient's consent control and a locked state |
+| `/patient/notes` | patient | published audio summaries appear as notes |
+
+The browser posts the file straight to S3 and plays it from a presigned URL; it gets no token and no service URL.
+
+Both consent screens show, before anyone consents: "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת."
+
+### Named tests
+
+Consent, permission and safety rules. Each route also has a test for every status it returns.
+
+| Test | Expected |
+|---|---|
+| `test_audio_upload_without_consent_is_rejected` and the two one-side tests | 409 |
+| `test_consent_for_one_appointment_does_not_cover_another` | 409 |
+| `test_therapist_cannot_set_patient_consent`, `test_patient_cannot_set_therapist_consent` | only the caller's flag changes |
+| `test_upload_complete_after_withdrawal_is_rejected` | 409 |
+| `test_withdrawing_a_locked_appointment_is_rejected` | 409 |
+| `test_lock_and_withdrawal_cannot_both_win_*` (both orders) | one 409 |
+| `test_approve_and_publish_do_not_depend_on_consent` | 200 |
+| `test_patient_cannot_upload_complete_or_retry_a_recording` | 403 |
+| `test_patient_cannot_approve_a_recording_summary` | 403 |
+| `test_patient_cannot_read_transcript` | 403 |
+| `test_patient_cannot_get_audio_url` | 403 |
+| `test_other_therapist_cannot_reach_a_recording` | 403 |
+| `test_patient_sees_audio_summary_only_when_approved_and_published` | hidden before both |
+| `test_patient_note_has_no_transcript_or_file_key` | no such fields |
+| `test_unapproved_audio_cannot_be_published` | 409 |
+| `test_withdrawal_marks_the_unconfirmed_upload_withdrawn` | by either side |
+| `test_withdrawal_leaves_other_appointments_notes_and_patients` | unchanged |
+| `test_withdrawal_deletes_only_that_appointments_file` | that object only (moto) |
+| `test_late_upload_after_withdrawal_is_deleted` | object gone |
+| `test_confirmed_recording_stays_served_after_a_refused_withdrawal` | 409, then 200 |
+| `test_confirmed_recording_is_summarized_after_a_refused_withdrawal` | draft saved |
+| `test_retry_only_from_failed` | 409 |
+| `test_retry_is_capped` | 409 |
+| `test_second_recording_for_an_appointment_is_rejected` | 409 |
+| `test_restarted_poller_does_not_start_a_second_job` | one job |
+| `test_two_summarizers_save_one_draft` | one draft |
+| `test_summaries_reject_missing_or_wrong_secret` | 401 |
+| `test_summaries_reject_a_user_token` | 401 |
+| `test_trace_content_is_masked_by_default` | no transcript or summary text |
+| `test_trace_content_switch_refused_in_production` | start fails |
+| `test_logs_have_no_transcript_or_summary_text` | none |
+
 ## Stack
 
 - `appointments-service`, `records-service`, `ai-service`: Python 3.12, uv (one uv project per service), FastAPI, pydantic-settings `config.py`, pytest, pytest-cov, pytest-xdist, pytest-randomly, httpx. boto3 and moto are added when a milestone needs them. AI libraries are added at M5/M6.
-- `transcribe-lambda`: plain Python 3.12 handler.
+- `transcribe-lambda`: removed in M7 (M7 decision 1).
 - `frontend` (M4): Next.js, React, CSS Modules (M4b decision 7), zod; vitest and Playwright. Versions match AgroPilot.
 - Services never import each other's code; they talk over HTTP only. A small `auth.py` is copied into each service that needs it. All settings come from `config.py` / `.env`. `.env` is never committed.
 - Local ports: appointments 8001, records 8002, ai 8003.
@@ -342,22 +552,25 @@ One PR per milestone (M4 has two, see its decisions), tests first. API contracts
 | M1 | Auth with a local dev key, swappable to Cognito by setting. | 401 with no token; 403 for another patient's data and for a patient on a therapist route. | Done (PR #4, merge 6e70a12) |
 | M2 | records-service: patients, notes, consent, publish, S3 upload URL. | Consent gate; patient sees only published notes; therapist isolation 403. | Done (PR #6, merge 80d35ee) |
 | M3 | appointments-service: publish slots, list, book (conditional write), cancel. | Double booking 409; unpublished slot refused; cancel frees the slot. | Done (PR #7, merge 110d46b) |
-| M4 | Two PRs. M4a: minimal EC2 deploy with CD (health checks, rollback), DynamoDB tables, S3 bucket, secret. M4b: frontend skeleton (login, schedule, profile, notes, booking form). | Playwright smoke test; frontend production guard. | Not started |
-| M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, Langfuse tracing (required), plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Not started |
+| M4 | Two PRs. M4a: minimal EC2 deploy with CD (health checks, rollback), DynamoDB tables, S3 bucket, secret. M4b: frontend skeleton (login, schedule, profile, notes, booking form). | Playwright smoke test; frontend production guard. | Done (PR #9, merge 8e3c547; PR #10, merge f7fde02). Playwright smoke test and M4.7 verification not done |
+| M5 | ai-service brief with fake LLM/embedder and ephemeral Chroma, Langfuse tracing (required), plus the brief UI. Early manual Hebrew check on 3 synthetic sessions. | Every sentence has a retrieved source ID; no cross-patient chunks; "not enough information" below threshold. | Deferred: only if time remains (M4 decision 6). Langfuse moves to M7 |
 | M6 | Only if time permits. LangGraph scheduling agent, plus patient chat UI and therapist alerts UI. | Distress = no tool call, no AI reply, alert; other = forwarded; unpublished slot refused; no booking without confirmation; handover after 6 turns; `patient_id` only from the token; failure fallback (decision 5). | Not started |
-| M7 | Local recording pipeline (Lambda handler, fake transcript, callback, draft, approve, publish), plus recording and summary UI. | Handler with moto; callback auth; status changes; consent withdrawal. | Cut; returns only if time remains |
-| M8 | AWS wiring (Cognito, Cognito login in the frontend (replaces the dev login and the dev-token deploy check), HTTPS and a domain (needed for the Cognito login, and for the Lambda if M7 returns), Bedrock model ID from env, CloudWatch; Lambda, Transcribe and EventBridge only if M7 returns). Verifies the DynamoDB tables, S3 bucket (encryption, CORS) and Secrets Manager secret created in M4. Verified in us-east-1 with a manual checklist. CI never calls AWS. | Manual checklist. | Not started |
+| M7 | Session recordings (no Lambda): upload per appointment, records-service polling Transcribe, summary and homework from ai-service, approve, publish, consent withdrawal, Langfuse, UI, deploy. **Order:** first one end-to-end flow on EC2, then consent withdrawal effects, retry and CD. **Last step, CD:** after a manual deploy passes and the PR is merged, `deploy/README.md` G1 to G6, then prove that a merge to `main` deploys. CD stays off until then. | "M7 contracts", Named tests. | In progress. Priority; due Fri 11-12 |
+| M8 | AWS wiring (Cognito, Cognito login in the frontend (replaces the dev login and the dev-token deploy check), HTTPS and a domain (needed for the Cognito login), Bedrock model ID from env, CloudWatch). Verifies the DynamoDB tables, S3 bucket (encryption, CORS) and Secrets Manager secret created in M4. Verified in us-east-1 with a manual checklist. CI never calls AWS. | Manual checklist. | Not started |
 | M9 | End-to-end on staging, manual Hebrew evaluation, README, demo script. | E2E flow on staging; manual Hebrew evaluation. | Not started |
 | Bonus | Only after M9: MCP server, then SNS/SQS/Scheduler. | | Not started |
 
-## Deviations from docs/spec.md if M7 and M6 are cut
+## Deviations from docs/spec.md
 
-`docs/spec.md` will be updated once, after M5, when the cut is final.
+`docs/spec.md` will be updated once, in its own PR, after M7, when the cuts are final.
 
 | Cut | Spec section | FR / decision | Not delivered | Spec §8 test not delivered |
 |---|---|---|---|---|
-| M7 | §2, §3 | FR3 (recording), FR5 | The recording pipeline: transcript, draft summary, edit and approve, and its UI | none listed in §8 |
-| M7 | §5 | FR4 effects, decision 9 | On consent withdrawal, nothing stops processing or deletes audio files and drafts. The consent gate on upload stays: the API still accepts audio with both consents | Consent withdrawn: FR4 effects; approved summaries kept |
+| M7 (changed) | §2, §3, §5 | FR5 | Editing a draft before approval | none |
+| M7 (changed) | §3, §5, §6, §8 | FR4, decision 9 | Consent is per appointment and can be withdrawn only until the upload is confirmed; nothing is deleted after that (M7 decision 16) | "Consent withdrawn: approved summaries kept" is replaced by the lock tests |
+| M7 (changed) | §4, §7 | decision 7 | Lambda, EventBridge and their secret: records-service polls, and calls ai-service with its own secret | none |
+| M7 (changed) | §4, NFR6 | | Prompt and response are not in traces unless the content switch is on | none |
+| M5 deferred | §2, §3, §4, §5 | FR6, NFR2, NFR4, decision 3 | The pre-session brief (RAG) and its UI | Brief output; search for patient A; unapproved draft or deleted note; no relevant chunk |
 | M6 | §2, §3 | FR8 (agent), decisions 4–6 | The scheduling agent, its safety rules and the 6-turn cap. Booking by form stays | Distress message to the agent; classification or alert save fails; agent asked to book an unpublished slot |
 | M6 | §3, §6 | FR10, decision 4 | Therapist alerts and the `Alerts` table | covered by the distress test above |
 | Frontend (M4, not a cut) | §8 | decision 10 | The 85% coverage gate does not apply to the frontend (M4 decision 4). It still applies to the Python projects | The named tests for safety and permission rules stay |

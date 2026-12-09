@@ -88,6 +88,7 @@ describe("settings", () => {
       DEV_TOKEN_TTL_MINUTES: 60,
       SERVICE_TIMEOUT_SECONDS: 10,
       APP_TIME_ZONE: "Asia/Jerusalem",
+      RECORDINGS_REFRESH_SECONDS: 10,
       LOGIN_MAX_FAILURES: 5,
       LOGIN_LOCK_MINUTES: 15,
       LOGIN_FAILURE_DELAY_MS: 400,
@@ -111,5 +112,12 @@ describe("settings", () => {
     ["LOGIN_FAILURE_DELAY_MS", "-5"],
   ])("refuses an invalid %s", (key, value) => {
     expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
+  });
+});
+
+describe("recording status refresh", () => {
+  it("has a default and refuses a value that is not positive", () => {
+    expect(loadConfig(DEV).RECORDINGS_REFRESH_SECONDS).toBe(10);
+    expect(() => loadConfig({ ...DEV, RECORDINGS_REFRESH_SECONDS: "0" })).toThrow(/RECORDINGS_REFRESH_SECONDS/);
   });
 });

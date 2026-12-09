@@ -93,6 +93,10 @@ describe("cancelling from the booking grid", () => {
     const view = screen();
     await cancelFrom(view);
     expect(live(view)).toContain("התור בוטל: יום חמישי, 10 בדצמבר, 09:00–09:50.");
+    // The range is its own left-to-right run, so the RTL line does not read "09:50–09:00".
+    const run = view.nodes().find((n) => n.type === "bdi" && textOf(n).includes("–"));
+    expect(run?.props.dir).toBe("ltr");
+    expect(textOf(run!)).toBe("09:00–09:50");
     expect(live(view)).not.toContain("Google");
     expect(panelOpen(view)).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);

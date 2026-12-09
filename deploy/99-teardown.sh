@@ -147,14 +147,16 @@ for table in "${TABLES[@]}"; do
   fi
 done
 
-# 6. Secret, without the recovery window, so a fresh setup can reuse the name at once.
-if exists ResourceNotFoundException aws secretsmanager describe-secret --secret-id "$SECRET_NAME"; then
-  info "found secret $SECRET_NAME"
-  run aws secretsmanager delete-secret --secret-id "$SECRET_NAME" --force-delete-without-recovery \
-    --query Name --output text
-else
-  info "no secret"
-fi
+# 6. Secrets, without the recovery window, so a fresh setup can reuse the names at once.
+for secret in "$SECRET_NAME" "$APP_SECRET_NAME"; do
+  if exists ResourceNotFoundException aws secretsmanager describe-secret --secret-id "$secret"; then
+    info "found secret $secret"
+    run aws secretsmanager delete-secret --secret-id "$secret" --force-delete-without-recovery \
+      --query Name --output text
+  else
+    info "no secret $secret"
+  fi
+done
 
 # 7. Transcription jobs named therabrief-*. They cost nothing to keep, so they come after everything that
 # does: a missing Transcribe permission then leaves nothing billable behind.

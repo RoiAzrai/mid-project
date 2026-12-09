@@ -8,6 +8,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: "/patient", text: "ראשי" },
     { href: "/patient/booking", text: "קביעת תור" },
     { href: "/patient/notes", text: "הסיכומים שלי" },
+    { href: "/patient/consent", text: "הסכמה להקלטה" },
   ],
   therapist: [
     { href: "/therapist", text: "ראשי" },

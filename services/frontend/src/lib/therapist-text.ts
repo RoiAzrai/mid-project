@@ -73,7 +73,8 @@ export const isNoteId = (value: unknown): value is string => typeof value === "s
 export const MAX_NOTE_LENGTH = 20_000;
 
 const TYPE_TEXT: Record<Note["type"], string> = { written: "כתוב", pdf: "PDF", audio: "הקלטה" };
-const STATUS_TEXT: Record<Note["status"], string> = { uploaded: "הועלה", transcribing: "בתמלול", draft: "טיוטה", approved: "מאושר" };
+// Written notes and PDFs only: a recording has its own section and words (lib/recordings.ts).
+const STATUS_TEXT: Partial<Record<Note["status"], string>> = { uploaded: "הועלה", draft: "טיוטה", approved: "מאושר" };
 
 /** What the browser gets of a note: no file key. */
 export type NoteView = {
@@ -89,12 +90,12 @@ export type NoteView = {
   homework: string | null;
 };
 
-/** This patient's notes, newest first. A note has no title and no session date: only created_at. */
+/** This patient's written notes and PDFs, newest first. A note has no title and no session date: only created_at. */
 export function noteViews(notes: Note[], patientId: string, timeZone: string): NoteView[] {
   const date = new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" });
   const time = new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return notes
-    .filter((note) => note.patient_id === patientId)
+    .filter((note) => note.patient_id === patientId && note.type !== "audio")
     // The note id starts with the creation time, so it orders two notes of the same instant.
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.note_id.localeCompare(a.note_id))
     .map((note) => {

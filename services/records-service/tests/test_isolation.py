@@ -2,6 +2,7 @@ import re
 
 import pytest
 from conftest import (
+    APPOINTMENT,
     approve,
     create_patient,
     patient,
@@ -29,25 +30,28 @@ def app_routes() -> set[tuple[str, str]]:
 # A valid body per route, so only the permission check can refuse the call.
 BODIES = {
     ("GET", "/patients/{patient_id}"): None,
-    ("GET", "/patients/{patient_id}/consent"): None,
-    ("PUT", "/patients/{patient_id}/consent"): {"consent": True},
+    ("GET", "/patients/{patient_id}/consents"): None,
+    ("PUT", "/patients/{patient_id}/consents/{slot_id}"): {"consent": True},
     ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic"},
     ("POST", "/patients/{patient_id}/notes/upload"): {"type": "pdf", "content_type": "application/pdf"},
     ("GET", "/patients/{patient_id}/notes"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}"): None,
     ("POST", "/patients/{patient_id}/notes/{note_id}/approve"): None,
     ("PUT", "/patients/{patient_id}/notes/{note_id}/publish"): {"published": True},
+    ("POST", "/patients/{patient_id}/notes/{note_id}/uploaded"): None,
+    ("GET", "/patients/{patient_id}/notes/{note_id}/transcript"): None,
+    ("GET", "/patients/{patient_id}/notes/{note_id}/audio-url"): None,
 }
 PATIENT_ALLOWED = {
-    ("GET", "/patients/{patient_id}/consent"),
-    ("PUT", "/patients/{patient_id}/consent"),
+    ("GET", "/patients/{patient_id}/consents"),
+    ("PUT", "/patients/{patient_id}/consents/{slot_id}"),
     ("GET", "/patients/{patient_id}/notes"),
 }
 
 
 def call(client, route, patient_id: str, note_id: str, headers=None, body="default"):
     method, template = route
-    path = template.format(patient_id=patient_id, note_id=note_id)
+    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT)
     json = BODIES.get(route) if body == "default" else body
     return client.request(method, path, json=json, headers=headers or {})
 
@@ -72,7 +76,7 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    assert len(routes - PUBLIC) == 12  # /me, the two /patients routes and the nine above
+    assert len(routes - PUBLIC) == 15  # /me, the two /patients routes and the twelve above
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)
@@ -127,6 +131,9 @@ def test_note_of_another_patient_returns_404(client, aws, owned):
     assert client.get(f"/patients/{sibling}/notes/{note_id}", headers=therapist()).status_code == 404
     assert approve(client, sibling, note_id).status_code == 404
     assert publish(client, sibling, note_id, published=False).status_code == 404
+    for action, method in (("uploaded", "POST"), ("transcript", "GET"), ("audio-url", "GET")):
+        path = f"/patients/{sibling}/notes/{note_id}/{action}"
+        assert client.request(method, path, headers=therapist()).status_code == 404, action
     assert len(aws.notes.scan()["Items"]) == 1
 
 
@@ -165,7 +172,7 @@ def test_patient_cannot_write_notes(client, aws, owned):
     patient_id, note_id = owned
     before = snapshot(aws)
     writes = [route for route in BODIES if re.search("notes", route[1]) and route[0] != "GET"]
-    assert len(writes) == 4
+    assert len(writes) == 5
     for route in writes:
         response = call(client, route, patient_id, note_id, headers=patient(patient_id))
         assert response.status_code == 403, route

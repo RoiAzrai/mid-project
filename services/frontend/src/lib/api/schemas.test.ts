@@ -4,26 +4,25 @@ import { describe, expect, it } from "vitest";
 
 import {
   Appointment,
-  Consent,
+  AppointmentConsent,
+  AudioUrl,
+  Consents,
   Note,
   NoteUpload,
   Patient,
   PatientNote,
   PatientSlot,
   Slot,
+  Transcript,
 } from "./schemas";
 
-const CONSENT = {
-  patient: { granted: true, updated_at: "2026-12-01T08:00:00.000000+00:00" },
-  therapist: { granted: false, updated_at: null },
-};
+const CONSENT = { patient: true, therapist: false, locked: false };
 const PATIENT = {
   patient_id: "1f0c7a52-4c1e-4a7b-9d5e-2b9f0a3c4d5e",
   display_name: "מטופלת בדויה",
   treatment_approaches: ["CBT"],
   focus_topics: ["שינה"],
   index_event: null,
-  consent: CONSENT,
 };
 const NOTE = {
   note_id: "20261201T080000123456Z-0123456789abcdef",
@@ -36,6 +35,11 @@ const NOTE = {
   published: false,
   created_at: "2026-12-01T08:00:00.123456+00:00",
   updated_at: "2026-12-01T08:00:00.123456+00:00",
+  appointment_id: null,
+  attempt: null,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
 };
 const SLOT = {
   slot_id: "2026-12-10T07:00:00Z",
@@ -49,12 +53,27 @@ const SLOT = {
 describe("response schemas", () => {
   it("parse the records-service shapes", () => {
     expect(Patient.parse(PATIENT)).toEqual(PATIENT);
-    expect(Consent.parse(CONSENT)).toEqual(CONSENT);
+    expect(AppointmentConsent.parse(CONSENT)).toEqual(CONSENT);
+    const consents = { "2026-12-10T07:00:00Z": CONSENT };
+    expect(Consents.parse(consents)).toEqual(consents);
     expect(Note.parse(NOTE)).toEqual(NOTE);
     const patientNote = { note_id: NOTE.note_id, patient_id: NOTE.patient_id, type: "written", text: "t", homework: null, created_at: NOTE.created_at };
     expect(PatientNote.parse(patientNote)).toEqual(patientNote);
     const upload = { note: { ...NOTE, type: "pdf", status: "uploaded", text: null, s3_key: "pdf/p/n.pdf" }, upload: { url: "http://s3", fields: { key: "pdf/p/n.pdf" } } };
     expect(NoteUpload.parse(upload)).toEqual(upload);
+  });
+
+  // Named: no status of a recording makes the notes screen refuse the whole list.
+  it.each(["uploaded", "transcribing", "summarizing", "draft", "approved", "failed", "withdrawn"])("parse a recording that is %s", (status) => {
+    const recording = { ...NOTE, type: "audio", status, appointment_id: "2026-12-01T07:00:00Z", attempt: 1, failed_stage: "summary", error_code: "summary_invalid" };
+    expect(Note.parse(recording)).toEqual(recording);
+  });
+
+  it("parse a transcript and a playback URL", () => {
+    const transcript = { note_id: NOTE.note_id, segments: [{ speaker: 2, start_seconds: 1.5, text: "t" }] };
+    expect(Transcript.parse(transcript)).toEqual(transcript);
+    const audio = { url: "https://s3", expires_in_seconds: 300 };
+    expect(AudioUrl.parse(audio)).toEqual(audio);
   });
 
   it("parse the appointments-service shapes", () => {

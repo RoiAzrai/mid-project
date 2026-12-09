@@ -17,11 +17,13 @@ import { WeekGrid } from "./WeekGrid";
 type Props = { week: Week; caption: string; timeZone: string; therapistName: string | null };
 type Picked = { day: Day; cell: Cell };
 type Message =
-  | { tone: "success"; text: string; event?: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
+  | { tone: "success"; text: string; range?: string; event?: { slotId: string; startIso: string; endIso: string; therapistName: string | null } }
   | { tone: "danger"; text: string };
 
 /** The day and time of a picked cell, as the home page writes them. */
-const cellWhen = ({ day, cell }: Picked) => `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText}–${cell.endText}`;
+const cellDay = ({ day }: Picked) => `${weekdayName(day.date)}, ${dayMonth(day.date)}`;
+const cellRange = ({ cell }: Picked) => `${cell.startText}–${cell.endText}`;
+const cellWhen = (picked: Picked) => `${cellDay(picked)}, ${cellRange(picked)}`;
 
 /** Pick a free cell, confirm, book; or pick my own and cancel. Nothing changes before a confirm button. */
 export function BookingScreen({ week, caption, timeZone, therapistName }: Props) {
@@ -45,7 +47,8 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
         const when = appointmentWhen(result.startTime, result.endTime, timeZone);
         setMessage({
           tone: "success",
-          text: `התור נקבע: ${when.day}, ${when.range}.`,
+          text: `התור נקבע: ${when.day},`,
+          range: when.range,
           event: { slotId: result.slotId, startIso: result.startTime, endIso: result.endTime, therapistName },
         });
       } else {
@@ -55,9 +58,11 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
     });
   }
 
-  function cancelled(result: CancelResult, when: string) {
+  function cancelled(result: CancelResult, when: { day: string; range: string }) {
     setPicked(null);
-    setMessage(result.ok ? { tone: "success", text: `התור בוטל: ${when}.` } : { tone: "danger", text: result.message });
+    setMessage(
+      result.ok ? { tone: "success", text: `התור בוטל: ${when.day},`, range: when.range } : { tone: "danger", text: result.message },
+    );
   }
 
   return (
@@ -66,7 +71,15 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
       <div aria-live="polite" className={styles.live}>
         {message?.tone === "success" && (
           <Alert tone="success">
-            {message.text} {message.event && <CalendarLinks event={message.event} />}
+            {message.text}
+            {/* LTR on its own: in the RTL line "10:00–10:50" would otherwise read "10:50–10:00". */}
+            {message.range && (
+              <>
+                {" "}
+                <bdi dir="ltr">{message.range}</bdi>.
+              </>
+            )}{" "}
+            {message.event && <CalendarLinks event={message.event} />}
           </Alert>
         )}
         {message?.tone === "danger" && <Alert tone="danger">{message.text}</Alert>}
@@ -82,7 +95,7 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
                 key={picked.cell.slotId}
                 slotId={picked.cell.slotId}
                 when={cellWhen(picked)}
-                onDone={(result) => cancelled(result, cellWhen(picked))}
+                onDone={(result) => cancelled(result, { day: cellDay(picked), range: cellRange(picked) })}
               />
               <Button variant="secondary" onClick={() => setPicked(null)}>
                 חזרה

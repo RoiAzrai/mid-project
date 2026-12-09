@@ -23,14 +23,12 @@ const render = async (id = "patient-1") => renderToStaticMarkup(await Page({ par
 const MISSING = "המטופל/ת לא נמצא/ה";
 const GENERIC = "אירעה שגיאה. נסו שוב.";
 const EMPTY = "אין סיכומים עדיין";
-const side = { granted: false, updated_at: null };
 const PATIENT = {
   patient_id: "patient-1",
   display_name: "נועה דמו",
   treatment_approaches: [],
   focus_topics: [],
   index_event: "SECRET-EVENT",
-  consent: { patient: side, therapist: side },
 };
 const note = (over: object = {}) => ({
   note_id: "20261207T080000000000Z-0123456789abcdef",
@@ -43,13 +41,20 @@ const note = (over: object = {}) => ({
   published: false,
   created_at: "2026-12-07T08:00:00+00:00",
   updated_at: "2026-12-07T08:00:00+00:00",
+  appointment_id: null,
+  attempt: null,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
   ...over,
 });
 const file = (type: "pdf" | "audio") => note({ type, status: "uploaded", text: null, homework: null, s3_key: `${type}/SECRET-KEY` });
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (notes: unknown, patient: unknown = PATIENT) =>
-  fetchMock.mockImplementation(async (url: string) => jsonResponse(url.endsWith("/notes") ? notes : patient));
+  fetchMock.mockImplementation(async (url: string) =>
+    jsonResponse(url.includes("/slots") ? [] : url.endsWith("/consents") ? {} : url.endsWith("/notes") ? notes : patient),
+  );
 
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
@@ -62,11 +67,14 @@ afterEach(() => {
 });
 
 describe("the patient page", () => {
-  it("reads that patient and their notes with the therapist's token, on every request", async () => {
+  it("reads that patient, their consents and notes and the therapist's slots, on every request", async () => {
     serve([]);
     await render();
-    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
+    const urls = fetchMock.mock.calls.map(([url]) => url as string).sort();
+    expect(urls[0]).toBe("http://appointments.test:8001/slots"); // upcoming ones too
+    expect(urls.slice(1)).toEqual([
       "http://records.test:8002/patients/patient-1",
+      "http://records.test:8002/patients/patient-1/consents",
       "http://records.test:8002/patients/patient-1/notes",
     ]);
     for (const [, init] of fetchMock.mock.calls) expect(init.headers.Authorization).toBe(`Bearer ${token}`);
@@ -74,12 +82,12 @@ describe("the patient page", () => {
     expect(Object.keys(pageModule).sort()).toEqual(["default", "dynamic"]); // no note text in metadata
   });
 
-  it("shows the name, a way back, and one card of notes with a create button and no form", async () => {
+  it("shows the name, a way back, and the recordings and notes cards with no form", async () => {
     serve([note()]);
     const html = await render();
     expect(html).toMatch(/<h1[^>]*><bdi>נועה דמו<\/bdi><\/h1>/);
     expect(html).toMatch(/<a[^>]*href="\/therapist\/patients"[^>]*>חזרה לרשימת המטופלים<\/a>/);
-    expect(html.match(/<section/g)).toHaveLength(1);
+    expect(html.match(/<section/g)).toHaveLength(2); // recordings, notes
     expect(html).toMatch(/<h2[^>]*>סיכומים<\/h2><a[^>]*href="\/therapist\/patients\/patient-1\/new"[^>]*>צור סיכום<\/a>/);
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<textarea");
@@ -113,8 +121,8 @@ describe("the patient page", () => {
     expect(html).toContain(">צור סיכום</a>");
   });
 
-  // Named: a PDF or audio note never shows a share button.
-  it.each(["pdf", "audio"] as const)("a %s note never shows a share button", async (type) => {
+  // Named: a PDF or an unapproved recording never shows a share button.
+  it.each(["pdf", "audio"] as const)("a %s upload never shows a share button", async (type) => {
     serve([file(type), { ...file(type), note_id: "20261208T080000000000Z-0123456789abcdef", published: true }]);
     const html = await render();
     expect(html).not.toContain("שיתוף");
@@ -134,11 +142,83 @@ describe("the patient page", () => {
     expect(shared).not.toContain(">שיתוף עם המטופל/ת</button>");
   });
 
-  it("offers no file upload", async () => {
+  it("offers no file upload when no appointment is booked", async () => {
     serve([note()]);
     const html = await render();
-    expect(html).not.toContain("העלאה");
-    expect(html).not.toContain("קובץ");
+    expect(html).not.toContain('type="file"');
+    expect(html).toContain("אין פגישות להצגה");
+  });
+
+  const STARTED = {
+    slot_id: "2026-12-01T08:00:00Z",
+    start_time: "2026-12-01T08:00:00Z",
+    end_time: "2026-12-01T08:50:00Z",
+    status: "booked",
+    published: true,
+    patient_id: "patient-1",
+  };
+  const both = { patient: true, therapist: true, locked: false };
+  const serveSlots = (slots: unknown, notes: unknown, consents: unknown = { [STARTED.slot_id]: both }) =>
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(url.includes("/slots") ? slots : url.endsWith("/consents") ? consents : url.endsWith("/notes") ? notes : PATIENT),
+    );
+
+  it("offers an upload for a booked appointment, only for the audio types", async () => {
+    serveSlots([STARTED], []);
+    const html = await render();
+    expect(html).toContain('type="file"');
+    expect(html).toContain('accept=".mp3,.m4a,.wav,.webm,.ogg,.amr"');
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+  });
+
+  it.each(["patient", "therapist"])("blocks the upload while the %s has not consented", async (side) => {
+    serveSlots([STARTED], [], { [STARTED.slot_id]: { ...both, [side]: false } });
+    const html = await render();
+    expect(html).toContain("נדרשת הסכמה להקלטה משני הצדדים");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+  });
+
+  it("gives an upcoming appointment a consent control and a disabled upload", async () => {
+    const start = "2099-01-05T08:00:00Z";
+    serveSlots([{ ...STARTED, slot_id: start, start_time: start, end_time: "2099-01-05T08:50:00Z" }], [], {});
+    const html = await render();
+    expect(html).toContain(">אני מסכים/ה להקלטה</button>");
+    expect(html).toContain("נדרשת הסכמה להקלטה משני הצדדים");
+    expect(html).toMatch(/<input type="file"[^>]*disabled=""/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+  });
+
+  // Named: no status of a recording breaks the page, and a written note stays readable beside it.
+  it.each([
+    ["uploaded", "ההעלאה לא הושלמה"],
+    ["transcribing", "בתמלול"],
+    ["summarizing", "בסיכום"],
+    ["draft", "מוכן לעיון"],
+    ["approved", "מאושר"],
+    ["failed", "העיבוד נכשל"],
+    ["withdrawn", "בוטל"],
+  ])("shows a recording that is %s beside the written notes", async (status, words) => {
+    const recording = { ...file("audio"), note_id: "20261201T090000000000Z-0123456789abcdef", status, appointment_id: STARTED.slot_id, attempt: 1 };
+    serveSlots([STARTED], [note(), recording]);
+    const html = await render();
+    expect(html).toContain(words);
+    expect(html).toContain("כתוב · מאושר");
+    expect(html).not.toContain("SECRET-KEY");
+    expect(html).not.toContain("<audio"); // asked for on demand
+  });
+
+  it("keeps the notes and the recordings when the appointments cannot be loaded", async () => {
+    const recording = { ...file("audio"), status: "draft", appointment_id: STARTED.slot_id };
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("/slots")
+        ? jsonResponse({ detail: "RAW-BODY" }, 500)
+        : jsonResponse(url.endsWith("/consents") ? {} : url.endsWith("/notes") ? [note(), recording] : PATIENT),
+    );
+    const html = await render();
+    expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    expect(html).toContain("מוכן לעיון");
+    expect(html).toContain("תוכן לדוגמה");
+    expect(html).not.toContain("RAW-BODY");
   });
 
   it("shows the fixed text for an unknown or another therapist's patient (403)", async () => {
@@ -183,7 +263,7 @@ describe("the patient page", () => {
   it("keeps line breaks and wraps long text, and never injects HTML or logs", () => {
     const css = readFileSync(new URL("./patient.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.text \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/);
-    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx"]) {
+    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx", "./Recordings.tsx", "./recording-actions.ts"]) {
       const source = readFileSync(new URL(name, import.meta.url), "utf8");
       expect(source).not.toContain("dangerouslySetInnerHTML");
       expect(source).not.toContain("console.");
