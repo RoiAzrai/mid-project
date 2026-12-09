@@ -1,0 +1,31 @@
+.dialog {
+  inline-size: min(28rem, 90vw);
+  padding: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: start;
+}
+
+.dialog::backdrop {
+  background: rgb(28 43 51 / 45%);
+}
+
+.title {
+  margin-block-end: var(--s3);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.body {
+  display: grid;
+  gap: var(--s3);
+  margin-block-end: var(--s4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
