@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from appointments_client import AppointmentsClient
-from assistant_model import working_week
+from assistant_model import day_label, working_week
 from brief_graph import BriefGraph, BriefReport
 from config import Settings
 from handbook_loader import HandbookChunk
@@ -23,8 +23,14 @@ from schemas import Brief
 # The two refusals the assistant prompt names.
 NOT_FOUND = "לא נמצא"
 NO_ACCESS = "אין הרשאה"
-# A range that is not YYYY-MM-DD dates, reversed, or longer than ASSISTANT_WEEK_MAX_DAYS.
-INVALID_RANGE = "טווח התאריכים לא תקין"
+
+
+def invalid_range(max_days: int) -> str:
+    """A range that is not YYYY-MM-DD dates, reversed, or longer than ASSISTANT_WEEK_MAX_DAYS."""
+    return (
+        f"טווח התאריכים לא תקין: התאריכים בפורמט YYYY-MM-DD, מהתחלה לסוף, ועד {max_days} ימים. "
+        "בלי תאריכים: שבוע העבודה."
+    )
 # A note's status as the therapist sees a summary. failed and withdrawn are handled apart.
 SUMMARY_OF_STATUS = {
     "uploaded": "processing",
@@ -44,13 +50,14 @@ class Appointment:
 
 @dataclass(frozen=True)
 class TodaysAppointments:
+    day: str  # day_label of today, in APP_TIME_ZONE
     count: int
     appointments: list[Appointment]
 
 
 @dataclass(frozen=True)
 class WeekAppointment:
-    date: str  # YYYY-MM-DD in APP_TIME_ZONE
+    day: str  # day_label in APP_TIME_ZONE
     time: str  # HH:MM in APP_TIME_ZONE
     patient_name: str | None = field(repr=False)
     summary_status: str  # none, processing, ready, approved or failed
@@ -60,6 +67,7 @@ class WeekAppointment:
 class WeekAppointments:
     range_from: str  # the range asked for, or the working week: always named
     range_to: str
+    period: str  # the range in words, as day_label: "יום ראשון, 13.12 עד יום חמישי, 17.12"
     booked_count: int  # every booked slot in the range, whatever the list shows
     with_summary: int  # ready or approved; processing is not counted here
     approved_count: int
@@ -134,6 +142,7 @@ class AssistantTools:
         self._clock = clock
         self._max_days = settings.assistant_week_max_days
         self._max_items = settings.assistant_week_max_items
+        self._invalid_range = invalid_range(self._max_days)
 
     def todays_appointments(self, token: str) -> TodaysAppointments:
         today = self._clock().astimezone(self._time_zone).date()
@@ -155,13 +164,13 @@ class AssistantTools:
             )
             for s in booked
         ]
-        return TodaysAppointments(len(appointments), appointments)
+        return TodaysAppointments(day_label(today), len(appointments), appointments)
 
     def week_appointments(self, token: str, first: str, last: str) -> WeekAppointments | Refusal:
         """Booked slots from `first` to `last` (YYYY-MM-DD, both included). Both empty: the working week."""
         days = self._range(first, last)
         if days is None:
-            return Refusal(INVALID_RANGE)
+            return Refusal(self._invalid_range)
         start_day, end_day = days
         start = datetime.combine(start_day, time(), self._time_zone)
         end = datetime.combine(end_day + timedelta(days=1), time(), self._time_zone)
@@ -190,7 +199,7 @@ class AssistantTools:
             )
             rows.append(
                 WeekAppointment(
-                    local.strftime("%Y-%m-%d"),
+                    day_label(local.date()),
                     local.strftime("%H:%M"),
                     names.get(s.patient_id),
                     status,
@@ -198,9 +207,13 @@ class AssistantTools:
             )
         counts = Counter(row.summary_status for row in rows)
         with_summary = counts["ready"] + counts["approved"]
+        period = day_label(start_day)
+        if end_day != start_day:
+            period = f"{period} עד {day_label(end_day)}"
         return WeekAppointments(
             range_from=start_day.isoformat(),
             range_to=end_day.isoformat(),
+            period=period,
             booked_count=len(rows),
             with_summary=with_summary,
             approved_count=counts["approved"],

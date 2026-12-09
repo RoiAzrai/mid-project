@@ -128,7 +128,7 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v5`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v6`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -220,6 +220,63 @@ def test_a_week_count_from_the_tool_passes_the_number_check(tmp_path):
     assert setup.results()[0]["booked_count"] == 2
 
 
+def test_a_future_date_is_asked_with_the_week_tool_and_its_day_is_quoted(tmp_path):
+    # 13.12 is next week, so only week_appointments with from = to can give it. Its results
+    # carry the day in words and the local time; 09:00 is 07:00 UTC.
+    services = Services(
+        slots=[
+            slot("2026-12-13T07:00:00Z", "P1"),
+            slot("2026-12-13T08:00:00Z", "P2"),
+            slot("2026-12-13T10:00:00Z", "P3"),
+        ]
+    )
+    answer = "יום ראשון, 13.12: 3 פגישות:\n• 09:00 " + DANA_LEVI + "\n• 10:00 " + DANA_COHEN
+    answer += "\n• 12:00 " + YOAV
+    setup = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "2026-12-13", "to": "2026-12-13"})),
+        says(answer),
+        services=services,
+        now="2026-12-09T10:00:00Z",
+    )
+    reply = setup.run("מה הפגישות שלי ביום ראשון 13.12?")
+    assert reply.reply == answer
+    assert len(setup.model.calls) == 2  # every digit came from the tool
+    [week] = setup.results()
+    assert week["period"] == "יום ראשון, 13.12"
+    assert [(a["day"], a["time"]) for a in week["appointments"]] == [
+        ("יום ראשון, 13.12", "09:00"),
+        ("יום ראשון, 13.12", "10:00"),
+        ("יום ראשון, 13.12", "12:00"),
+    ]
+
+
+def test_a_future_date_asked_with_today_is_refused_until_the_week_tool_is_called(tmp_path):
+    # todays_appointments has no date: its result says nothing about 13.12, so the first reply is
+    # refused. The rewrite asks for a tool, and the week tool gives the day.
+    services = Services(slots=[slot("2026-12-13T07:00:00Z", "P1")])
+    answer = "יום ראשון, 13.12 יש פגישה בשעה 09:00."
+    setup = Setup(
+        tmp_path,
+        calls(("todays_appointments", {})),
+        says(answer),
+        calls(("week_appointments", {"from": "2026-12-13", "to": "2026-12-13"})),
+        says(answer),
+        services=services,
+        now="2026-12-09T10:00:00Z",
+    )
+    assert setup.run("מה הפגישות שלי ביום ראשון 13.12?").reply == answer
+    assert len(setup.model.calls) == 4
+
+
+def test_the_todays_tool_says_today_only_and_points_to_the_week_tool():
+    specs = [t["toolSpec"] for t in TOOL_CONFIG["tools"]]
+    description = {spec["name"]: spec["description"] for spec in specs}
+    assert "היום בלבד" in description["todays_appointments"]
+    assert "week_appointments" in description["todays_appointments"]
+    assert "תאריך בודד" in description["week_appointments"]
+
+
 def test_the_prompt_sends_week_counts_and_summaries_to_the_tool():
     assert "week_appointments" in SYSTEM_PROMPT
     assert (
@@ -304,7 +361,11 @@ def test_todays_appointments_path(tmp_path):
     assert reply.reply == answer
     assert (reply.patient_id, reply.brief, reply.handbook_sources) == (None, None, [])
     assert setup.results() == [
-        {"count": 1, "appointments": [{"time": "09:00", "patient_name": DANA_LEVI}]}
+        {
+            "day": "יום שלישי, 08.12",
+            "count": 1,
+            "appointments": [{"time": "09:00", "patient_name": DANA_LEVI}],
+        }
     ]
     sent = setup.model.calls[1]["messages"]
     assert [m["role"] for m in sent] == ["user", "assistant", "user"]
@@ -404,7 +465,7 @@ def test_a_patient_that_is_not_found(tmp_path, patient):
 
 
 def test_handbook_path_gives_its_sources(tmp_path):
-    answer = f"הצעה מתוך נוהלי המרפאה: נוהל לדוגמה, {SLEEP}, גרסה 2.1."
+    answer = f"לפי נוהלי המרפאה: נוהל לדוגמה, {SLEEP}, גרסה 2.1."
     setup = Setup(tmp_path, calls(handbook()), calls(handbook()), says(answer))
     reply = setup.run()
     assert reply.reply == answer
@@ -548,7 +609,11 @@ def test_an_old_answers_number_is_fetched_again_after_the_rewrite_request(tmp_pa
     reply = setup.run("מתי הפגישה עם דנה?", "הפגישה בשעה 10:30.", "ושוב?")
     assert reply.reply == answer
     assert setup.results() == [
-        {"count": 1, "appointments": [{"time": "10:30", "patient_name": DANA_LEVI}]}
+        {
+            "day": "יום שלישי, 08.12",
+            "count": 1,
+            "appointments": [{"time": "10:30", "patient_name": DANA_LEVI}],
+        }
     ]
 
 
@@ -582,6 +647,17 @@ def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
     assert setup.results() == [{"chunks": []}]
     assert "רק אם הם מופיעים בתוצאת search_handbook" in SYSTEM_PROMPT
     assert "זה לא מופיע בנוהלי המרפאה" not in date_text(setup)
+
+
+def test_handbook_answers_are_introduced_naturally_and_a_fee_is_reported_as_missing():
+    assert "לפי נוהלי המרפאה:" in SYSTEM_PROMPT
+    assert "הצעה מתוך" not in SYSTEM_PROMPT
+    assert "כמו תעריף, אמור שזה לא מופיע בנוהלי המרפאה" in SYSTEM_PROMPT
+
+
+def test_the_format_rule_names_the_day_fields_and_not_the_iso_format():
+    assert "day או period" in FORMAT_TEXT
+    assert "YYYY-MM-DD" in FORMAT_TEXT
 
 
 def test_the_format_rule_is_its_own_block_apart_from_the_date(tmp_path):

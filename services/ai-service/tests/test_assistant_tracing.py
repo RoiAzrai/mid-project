@@ -110,7 +110,7 @@ def test_trace_has_the_contract_fields(monkeypatch):
 
     assert span.name == "assistant-message"
     assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert metadata(span, "prompt_version") == "assistant-v5"
+    assert metadata(span, "prompt_version") == "assistant-v6"
     assert metadata(span, "tools") == [
         "todays_appointments",
         "search_handbook",

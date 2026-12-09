@@ -563,6 +563,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 19. **Demo data wipe and reseed; gender on new patients (owner-approved, 09-12-2026).** The dev instance's demo data is wiped and seeded again from scratch, with no backup. The three app tables are deleted and created again with the definitions of `20-data.sh` (same names, keys, indexes and billing), and the S3 objects under `audio/`, `transcripts/` and `pdf/` are deleted. `clinic/` is never touched. `deploy/wipe-demo-data.sh` may delete only those three prefixes (exact matches; `clinic/` is refused by name), is a dry run by default, and a real run needs `DRY_RUN=0` and `CONFIRM_WIPE=delete-demo-data`. It runs from the local AWS profile, because the instance role cannot delete tables or items. The demo therapist's display name becomes "רונית ארבלי" (her username and `therapist_id` stay); `scripts/prune-demo-users.mjs` renames her in the dev users file and removes every patient login, then `seed-demo` creates new ones. The seed makes five demo patients, two weeks of 50-minute slots from `--start-date` (a Sunday; default 2026-12-13), bookings made with each patient's own token, and one slot withdrawn a week. It seeds no notes, recordings or summaries, and it refuses any slot in the past. A new patient must send `gender` (`female` or `male`), and anything else is a 422. A patient stored before the field has `gender` null.
 
+20. **Assistant prompt `assistant-v6` and tool results (owner-approved, 09-12-2026).** `todays_appointments` is today only and says so in its description, and points to `week_appointments` for any other date. Both tools' results carry the day in words (`day`, and `period` for a range), such as "יום ראשון, 13.12", which the answer quotes; the prompt's format rule says to use them, not YYYY-MM-DD. A range longer than `ASSISTANT_WEEK_MAX_DAYS` is refused with that limit in the text. Rule 3 says "לפי נוהלי המרפאה:" and gives a fee or price as not in the procedures when `search_handbook` does not state it.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -724,7 +726,7 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v5`:
+Assistant, `assistant-v6`:
 
 ```text
 אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
@@ -732,7 +734,7 @@ Assistant, `assistant-v5`:
 כללים:
 1. ענה בעברית, בקצרה.
 2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע. מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך; כדי לתת אותם שוב, הפעל שוב את הכלי.
-3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים הוא "הצעה מתוך נוהלי המרפאה", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא. מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אפשר לתת רק אם הם מופיעים בתוצאת search_handbook בהודעה הזו; אם לא, אמור שזה לא מופיע בנוהלי המרפאה.
+3. אל תיתן אבחנה, עצה טיפולית או המלצה קלינית. מידע מהנוהלים נאמר כ"לפי נוהלי המרפאה:", עם שם המסמך, הסעיף והגרסה. אם הכלי לא החזיר דבר, אמור שלא נמצא. מדיניות, תשלום, כלל או מספר מנוהלי המרפאה אפשר לתת רק אם הם מופיעים בתוצאת search_handbook בהודעה הזו; אם השאלה על דבר שאינו מופיע שם, כמו תעריף, אמור שזה לא מופיע בנוהלי המרפאה.
 4. אל תנסח מחדש תקציר. כתוב משפט אחד שהתקציר מוצג; המערכת מציגה אותו עם המקורות.
 5. אינך יכול לשנות דבר: לא לקבוע, לבטל או להזיז פגישות ולא לכתוב רשומות. אם מבקשים, הסבר שזה נעשה במסכי האפליקציה.
 6. מטופל/ת מזוהה רק דרך הכלי. אם הכלי מחזיר "אין הרשאה" או "לא נמצא", אמור זאת ואל תנחש. אם יש כמה התאמות, שאל למי הכוונה.

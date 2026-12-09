@@ -79,7 +79,8 @@
   background: none;
   color: var(--stone);
   font: inherit;
-  font-size: var(--text-sm, 0.875rem);
+  font-size: inherit; /* the same size and line height as the links under it */
+  line-height: inherit;
   font-weight: 600;
   text-align: start;
   cursor: pointer;

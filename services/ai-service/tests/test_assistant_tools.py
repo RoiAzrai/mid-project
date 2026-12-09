@@ -26,7 +26,7 @@ from rag_fakes import SLEEP, WORK, FakeEmbedder
 from appointments_client import AppointmentsClient, AppointmentsError
 from assistant_model import TOOL_CONFIG
 from assistant_tools import (
-    INVALID_RANGE,
+    invalid_range,
     NO_ACCESS,
     NOT_FOUND,
     AssistantTools,
@@ -340,9 +340,9 @@ def test_week_counts_only_booked_slots(tmp_path):
     result = week(Setup(tmp_path, services))
     assert isinstance(result, WeekAppointments)
     assert result.booked_count == 2
-    assert [(a.date, a.time, a.patient_name) for a in result.appointments] == [
-        ("2026-12-08", "09:00", DANA_LEVI),
-        ("2026-12-10", "14:00", YOAV),
+    assert [(a.day, a.time, a.patient_name) for a in result.appointments] == [
+        ("יום שלישי, 08.12", "09:00", DANA_LEVI),
+        ("יום חמישי, 10.12", "14:00", YOAV),
     ]
 
 
@@ -350,8 +350,51 @@ def test_week_range_is_capped_at_the_setting(tmp_path):
     setup = Setup(tmp_path)
     # 14 days is the default cap (ASSISTANT_WEEK_MAX_DAYS).
     assert isinstance(week(setup, "2026-12-01", "2026-12-14"), WeekAppointments)
-    assert week(setup, "2026-12-01", "2026-12-15") == Refusal(INVALID_RANGE)
+    refusal = week(setup, "2026-12-01", "2026-12-15")
+    assert refusal == Refusal(invalid_range(get_settings().assistant_week_max_days))
     assert setup.services.requests[0].url.params["to"].startswith("2026-12-14")
+
+
+def test_a_too_long_range_is_refused_with_the_real_limit(tmp_path):
+    # The refusal gives the limit in days, not the current week.
+    message = week(Setup(tmp_path), "2026-12-01", "2026-12-15").message
+    assert f"ועד {get_settings().assistant_week_max_days} ימים" in message
+    assert "השבוע הנוכחי" not in message
+
+
+def test_the_whole_working_week_is_counted_through_thursday(tmp_path):
+    # Sunday 6 to Thursday 10 December: 2 + 2 + 2 + 2 + 3 booked, the last one late on Thursday.
+    slots = [
+        slot("2026-12-06T07:00:00Z", "P1"),
+        slot("2026-12-06T12:00:00Z", "P2"),
+        slot("2026-12-07T07:00:00Z", "P1"),
+        slot("2026-12-07T12:00:00Z", "P2"),
+        slot("2026-12-08T07:00:00Z", "P1"),
+        slot("2026-12-08T12:00:00Z", "P2"),
+        slot("2026-12-09T07:00:00Z", "P1"),
+        slot("2026-12-09T12:00:00Z", "P2"),
+        slot("2026-12-10T07:00:00Z", "P1"),
+        slot("2026-12-10T12:00:00Z", "P2"),
+        slot("2026-12-10T20:30:00Z", "P3"),  # 22:30 in Jerusalem on Thursday
+    ]
+    result = week(Setup(tmp_path, Services(slots=slots)))
+    assert result.booked_count == 11
+    assert result.appointments[-1].day == "יום חמישי, 10.12"
+    assert result.appointments[-1].time == "22:30"
+    assert result.period == "יום ראשון, 06.12 עד יום חמישי, 10.12"
+
+
+def test_a_slot_just_after_midnight_belongs_to_the_next_day_locally(tmp_path):
+    # 22:30 UTC on Saturday 12 December is 00:30 on Sunday 13 December in Jerusalem.
+    services = Services(slots=[slot("2026-12-12T22:30:00Z", "P1")])
+    result = week(Setup(tmp_path, services), "2026-12-13", "2026-12-13")
+    assert [(a.day, a.time) for a in result.appointments] == [("יום ראשון, 13.12", "00:30")]
+    assert result.period == "יום ראשון, 13.12"
+
+
+def test_todays_result_names_its_day_in_words(tmp_path):
+    result = Setup(tmp_path).tools.todays_appointments(TOKEN)
+    assert result.day == "יום שלישי, 08.12"
 
 
 @pytest.mark.parametrize(
@@ -368,7 +411,8 @@ def test_week_range_is_capped_at_the_setting(tmp_path):
 )
 def test_week_bad_range_is_refused(tmp_path, first, last):
     setup = Setup(tmp_path)
-    assert week(setup, first, last) == Refusal(INVALID_RANGE)
+    limit = get_settings().assistant_week_max_days
+    assert week(setup, first, last) == Refusal(invalid_range(limit))
     assert setup.services.requests == []  # nothing is read for a refused range
 
 
