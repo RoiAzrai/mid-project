@@ -21,7 +21,9 @@ type Message =
   | { tone: "danger"; text: string };
 
 /** The day and time of a picked cell, as the home page writes them. */
-const cellWhen = ({ day, cell }: Picked) => `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText}–${cell.endText}`;
+const cellDay = ({ day }: Picked) => `${weekdayName(day.date)}, ${dayMonth(day.date)}`;
+const cellRange = ({ cell }: Picked) => `${cell.startText}–${cell.endText}`;
+const cellWhen = (picked: Picked) => `${cellDay(picked)}, ${cellRange(picked)}`;
 
 /** Pick a free cell, confirm, book; or pick my own and cancel. Nothing changes before a confirm button. */
 export function BookingScreen({ week, caption, timeZone, therapistName }: Props) {
@@ -56,9 +58,11 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
     });
   }
 
-  function cancelled(result: CancelResult, when: string) {
+  function cancelled(result: CancelResult, when: { day: string; range: string }) {
     setPicked(null);
-    setMessage(result.ok ? { tone: "success", text: `התור בוטל: ${when}.` } : { tone: "danger", text: result.message });
+    setMessage(
+      result.ok ? { tone: "success", text: `התור בוטל: ${when.day},`, range: when.range } : { tone: "danger", text: result.message },
+    );
   }
 
   return (
@@ -91,7 +95,7 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
                 key={picked.cell.slotId}
                 slotId={picked.cell.slotId}
                 when={cellWhen(picked)}
-                onDone={(result) => cancelled(result, cellWhen(picked))}
+                onDone={(result) => cancelled(result, { day: cellDay(picked), range: cellRange(picked) })}
               />
               <Button variant="secondary" onClick={() => setPicked(null)}>
                 חזרה
