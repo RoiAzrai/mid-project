@@ -22,7 +22,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { APP_TIME_ZONE: timeZone, RECORDINGS_REFRESH_SECONDS: refreshSeconds } = getConfig();
 
   const loaded = await loadPatient(id, async (token) => {
-    const now = new Date();
     const [patient, consents, notes, slots] = await Promise.all([
       getPatient(token, id),
       getConsents(token, id),
@@ -36,7 +35,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     return {
       name: patient.display_name,
       notes: noteViews(notes, id, timeZone),
-      sessions: sessionViews({ slots: slots ?? [], notes, consents, patientId: id, timeZone, now }),
+      sessions: sessionViews({ slots: slots ?? [], notes, consents, patientId: id, timeZone }),
       slotsFailed: slots === null,
     };
   });

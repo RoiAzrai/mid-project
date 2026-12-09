@@ -150,14 +150,13 @@ function recordingView(note: Note): RecordingView {
   };
 }
 
-type Input = { slots: Slot[]; notes: Note[]; consents: Consents; patientId: string; timeZone: string; now: Date };
+type Input = { slots: Slot[]; notes: Note[]; consents: Consents; patientId: string; timeZone: string };
 
 /**
  * One row per booked appointment of this patient, past and upcoming, plus one for any recording whose
  * appointment is not among them (so it stays reachable when appointments are unavailable). Newest first.
- * Only an appointment that has started takes an upload.
  */
-export function sessionViews({ slots, notes, consents, patientId, timeZone, now }: Input): SessionView[] {
+export function sessionViews({ slots, notes, consents, patientId, timeZone }: Input): SessionView[] {
   const date = new Intl.DateTimeFormat("he-IL", { timeZone, day: "numeric", month: "long", year: "numeric" });
   const clock = new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
@@ -168,7 +167,6 @@ export function sessionViews({ slots, notes, consents, patientId, timeZone, now 
 
   const own = slots.filter((slot) => slot.patient_id === patientId && slot.status === "booked");
   const booked = new Set(own.map((slot) => slot.slot_id));
-  const started = new Set(own.filter((slot) => Date.parse(slot.start_time) <= now.getTime()).map((slot) => slot.slot_id));
 
   const byKey = new Map<string, Note[]>();
   for (const id of booked) byKey.set(id, []);
@@ -188,7 +186,7 @@ export function sessionViews({ slots, notes, consents, patientId, timeZone, now 
         day: `פגישה מתאריך ${date.format(start)}`,
         time: clock.format(start),
         recording: note ? recordingView(note) : null,
-        canUpload: started.has(key) && (!note || REPLACEABLE.includes(note.status)),
+        canUpload: booked.has(key) && (!note || REPLACEABLE.includes(note.status)),
         consent: (appointmentId && consents[appointmentId]) || NO_CONSENT,
         start: start.getTime(),
       };

@@ -1,7 +1,7 @@
 // The recording screens, click by click. The real actions run; only fetch is fake (services and S3).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RecordingView, SessionView } from "../../../../lib/recordings";
+import { RECORDING_MESSAGES, type RecordingView, type SessionView } from "../../../../lib/recordings";
 import { signToken } from "../../../../lib/tokens";
 import { jsonResponse, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../../test/env";
 import { mount, settle, textOf } from "../../../../test/mini-react";
@@ -266,14 +266,23 @@ describe("a failed or withdrawn recording", () => {
 });
 
 describe("the consent of each appointment", () => {
-  const upcoming = (consent = NONE) => session({ canUpload: false, consent });
+  const upcoming = (consent = NONE) => session({ canUpload: true, consent });
 
-  it("shows the notice and the control before the appointment starts, with no upload", () => {
+  it("shows the notice and the control with no consent, and an upload that is disabled", () => {
     const screen = open([upcoming()]);
     expect(screen.text()).toContain(CONSENT_NOTICE);
+    expect(screen.text()).toContain(RECORDING_MESSAGES.needsConsent);
     expect(screen.find(GRANT)).toBeDefined();
-    expect(screen.find(UPLOAD)).toBeUndefined();
-    expect(screen.nodes().filter((n) => n.type === "input")).toEqual([]);
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
+    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(true);
+  });
+
+  // Named: the appointment's time plays no part, only the booking and both consents.
+  it("enables the upload of a booked appointment once both sides consented", () => {
+    const screen = open([upcoming(BOTH)]);
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(false);
+    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(false);
+    expect(screen.text()).not.toContain(RECORDING_MESSAGES.needsConsent);
   });
 
   // Named: the therapist changes only their own consent, of that appointment.
