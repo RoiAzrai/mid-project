@@ -12,6 +12,7 @@ const setNow = (iso: string) => {
 };
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
   redirect: (url: string) => {
     throw new Redirect(url);
   },
@@ -48,10 +49,14 @@ const PATIENTS = [patient("patient-1", "נועה דמו"), patient("patient-2", 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (slots: unknown) =>
   fetchMock.mockImplementation(async (url: string) => jsonResponse(url.includes("/slots") ? slots : PATIENTS));
-/** The assistant card: a title, a link to the assistant and nothing else. */
-const expectAssistantCard = (html: string) => {
-  const card = html.slice(html.indexOf('aria-labelledby="assistant-title"'));
-  expect(card).toMatch(/^[^>]*><h2 id="assistant-title">העוזר האישי<\/h2><p><a href="\/therapist\/assistant">לשיחה עם העוזר<\/a><\/p><\/section>/);
+/** The assistant box is the first thing on the page, and the old card with its link is gone. */
+const expectAssistantBox = (html: string) => {
+  expect(html).toContain('for="ask-assistant"');
+  expect(html).toContain("שאל את העוזר האישי");
+  expect(html.indexOf("ask-assistant")).toBeLessThan(html.indexOf("שלום דנה דמו"));
+  expect(html.match(/href="\/therapist\/assistant"/g)).toBeNull();
+  expect(html).not.toContain("assistant-title");
+  expect(html).not.toContain("לשיחה עם העוזר");
 };
 
 beforeEach(() => {
@@ -79,6 +84,13 @@ describe("the therapist home", () => {
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
+  it("makes no request for the assistant: the page only reads today's slots and the patients", async () => {
+    serve([]);
+    await render();
+    const calls = fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${new URL(url).pathname}`);
+    expect(calls.sort()).toEqual(["GET /patients", "GET /slots"]);
+  });
+
   it("shows a day with appointments: greeting, bounds, one column, the patients in time order, the card", async () => {
     serve([slot("2026-12-07T13:00:00Z", { patient_id: "patient-2" }), slot("2026-12-07T09:00:00Z"), open("2026-12-07T11:00:00Z")]);
     const html = await render();
@@ -86,7 +98,7 @@ describe("the therapist home", () => {
     expect(html).toMatch(/מתחיל ב-<bdi dir="ltr">11:00<\/bdi>, מסיים ב-<bdi dir="ltr">15:50<\/bdi>/);
     expect(html).toContain("--days:1");
     expect(html).toContain('data-state="open"');
-    const list = html.slice(html.indexOf(LIST_TITLE), html.indexOf("assistant-title"));
+    const list = html.slice(html.indexOf(LIST_TITLE));
     expect(list.indexOf("נועה דמו")).toBeLessThan(list.indexOf("איתי דמו"));
     expect(list).toContain('href="/therapist/patients/patient-1"');
     expect(list).toContain('href="/therapist/patients/patient-2"');
@@ -95,7 +107,7 @@ describe("the therapist home", () => {
     expect(html).not.toContain(NONE_PLANNED);
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(OFF_GRID);
-    expectAssistantCard(html);
+    expectAssistantBox(html);
   });
 
   it("shows an empty working day: the whole grid with its open slots and the line instead of bounds", async () => {
@@ -108,7 +120,7 @@ describe("the therapist home", () => {
     expect(html).toMatch(/>17:00<\/bdi>/);
     expect(html).toContain('data-state="open"');
     expect(html).not.toContain(LIST_TITLE);
-    expectAssistantCard(html);
+    expectAssistantBox(html);
   });
 
   it("counts an off-grid appointment: in the note, the bounds and the list", async () => {
@@ -138,7 +150,7 @@ describe("the therapist home", () => {
     expect(html).toContain('<a href="/therapist/schedule">לסיכום השבוע</a>');
     expect(html).not.toContain("--days");
     expect(html).not.toContain(NONE_PLANNED);
-    expectAssistantCard(html);
+    expectAssistantBox(html);
   });
 
   it("does not say there are no appointments on a Friday that has one", async () => {
@@ -163,7 +175,7 @@ describe("the therapist home", () => {
     expect(html).not.toContain("RAW-BODY");
     expect(html).not.toContain(NONE_PLANNED);
     expect(html).not.toContain("--days");
-    expectAssistantCard(html);
+    expectAssistantBox(html);
   });
 
   // Named: patient names are never logged.

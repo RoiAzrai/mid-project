@@ -4,7 +4,6 @@ import { Fragment } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Greeting } from "../../components/Greeting";
-import { Panel } from "../../components/Panel";
 import { OffGridNote, ScheduleGrid } from "../../components/ScheduleGrid";
 import { listSlots } from "../../lib/api/appointments";
 import { ApiError } from "../../lib/api/client";
@@ -20,6 +19,7 @@ import {
 } from "../../lib/grid";
 import { withSession } from "../../lib/session";
 import { addDays, weekRange, zonedParts } from "../../lib/week";
+import { AskAssistant } from "./AskAssistant";
 import styles from "./home.module.css";
 
 export const dynamic = "force-dynamic";
@@ -61,6 +61,7 @@ export default async function TherapistHome() {
 
   return (
     <>
+      <AskAssistant />
       <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone} />
 
       {day === null ? (
@@ -110,13 +111,6 @@ export default async function TherapistHome() {
           )}
         </>
       )}
-
-      <Panel className={styles.assistant} aria-labelledby="assistant-title">
-        <h2 id="assistant-title">העוזר האישי</h2>
-        <p>
-          <Link href="/therapist/assistant">לשיחה עם העוזר</Link>
-        </p>
-      </Panel>
     </>
   );
 }

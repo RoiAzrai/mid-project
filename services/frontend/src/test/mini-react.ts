@@ -1,6 +1,6 @@
 // A very small renderer for click tests, because the project has no DOM test library. A test mocks
 // "react" with `hooks`, then renders a client component, calls the onClick of a button and renders
-// again. State is kept per place in the tree and key, as React does. Effects do not run.
+// again. State is kept per place in the tree and key, as React does. Effects run on flushEffects().
 // Types only from "react": a runtime import here would be a cycle with the mock that uses `hooks`.
 import type { ReactElement, ReactNode } from "react";
 
@@ -15,6 +15,7 @@ let store = new Map<string, unknown[]>();
 let slots: unknown[] = [];
 let index = 0;
 let running: Promise<unknown>[] = [];
+let effects: (() => void)[] = [];
 
 function useState<T>(initial: T) {
   const own = slots;
@@ -31,7 +32,13 @@ export const hooks = {
   useRef<T>(initial: T) {
     return useState({ current: initial })[0];
   },
-  useEffect() {},
+  // Runs on flushEffects(), once per place in the tree (the dependencies are not read).
+  useEffect(effect: () => void) {
+    const [ran, setRan] = useState(false);
+    if (ran) return;
+    setRan(true);
+    effects.push(effect);
+  },
   useTransition() {
     const [pending, setPending] = useState(false);
     const start = (work: () => Promise<void>) => {
@@ -41,6 +48,13 @@ export const hooks = {
     return [pending, start] as const;
   },
 };
+
+/** Run the effects the last render left, as the browser does after a mount. */
+export function flushEffects() {
+  const pending = effects;
+  effects = [];
+  for (const effect of pending) effect();
+}
 
 /** Wait for every transition a click started. */
 export async function settle() {
@@ -69,6 +83,7 @@ export const textOf = (node: Node | string): string => (typeof node === "string"
 export function mount(element: ReactNode) {
   store = new Map();
   running = [];
+  effects = [];
   const nodes = () => all(expand(element, "root"));
   const buttons = () => nodes().filter((n) => n.type === "button");
   /** The button with this accessible name: its aria-label, else its text. */

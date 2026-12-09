@@ -1,7 +1,7 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { startTransition, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
@@ -15,6 +15,7 @@ import {
   type AssistantAnswer,
   type ChatMessage,
 } from "../../../lib/assistant";
+import { takeHandoff } from "../../../lib/assistant-handoff";
 import { SUGGESTION_LABEL } from "../../../lib/brief";
 import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
@@ -33,8 +34,19 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   // Set at once, unlike the state: a second click before the next render does nothing.
   const running = useRef(false);
 
+  // A message from the home page is the first one of this conversation. Taking it clears it, so
+  // a second mount (React strict mode), a reload or the back button finds nothing to send.
+  useEffect(() => {
+    const first = takeHandoff();
+    if (first) submit(first.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function send() {
-    const content = draft.trim();
+    submit(draft.trim());
+  }
+
+  function submit(content: string) {
     if (!content || running.current) return;
     running.current = true;
     const asked: Turn[] = [...turns, { role: "user", content }];

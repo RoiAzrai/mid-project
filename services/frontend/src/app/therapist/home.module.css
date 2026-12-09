@@ -11,13 +11,11 @@
   background: var(--surface);
 }
 
-.patients,
-.assistant {
+.patients {
   margin-block-start: var(--s6);
 }
 
-.patients h2,
-.assistant h2 {
+.patients h2 {
   font-size: var(--text-lg);
 }
 
@@ -46,4 +44,34 @@
   .card {
     padding: var(--s4);
   }
+}
+
+.ask {
+  display: grid;
+  gap: var(--s2);
+  margin-block-end: var(--s5);
+}
+
+.askLabel {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.askArea {
+  inline-size: 100%;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  text-align: start;
+  resize: vertical;
+}
+
+.askActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
 }

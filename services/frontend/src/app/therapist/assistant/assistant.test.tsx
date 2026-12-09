@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
-import { mount, textOf } from "../../../test/mini-react";
+import { flushEffects, mount, textOf } from "../../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const patient = signToken(
@@ -269,6 +269,81 @@ describe("Enter sends the message", () => {
     expect(textOf(hint)).toBe("Enter לשליחה, Shift+Enter לשורה חדשה");
     expect(screen.nodes().filter((n) => n.type === "code").map(textOf)).toEqual(["Enter", "Shift+Enter"]);
     expect(input(screen).props["aria-describedby"]).toBe("assistant-hint");
+  });
+});
+
+describe("a first message handed over from the home page", () => {
+  const KEY = "tb_assistant_first_message";
+  let store: Map<string, string>;
+  beforeEach(() => {
+    store = new Map();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+  });
+  /** Render, then run the mount effects as the browser does. */
+  const arrive = (screen: Screen) => {
+    screen.text();
+    flushEffects();
+  };
+
+  it("sends it once as the first message, shows the thinking indicator and clears it", async () => {
+    answer(reply());
+    store.set(KEY, "  מה יש לי היום?  ");
+    const screen = open();
+    arrive(screen);
+    expect(store.has(KEY)).toBe(false);
+    expect(statusText(screen)).toContain("העוזר חושב");
+    await done(screen);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual({ messages: [{ role: "user", content: "מה יש לי היום?" }] });
+    expect(messages(screen).map((m) => m.props["data-role"])).toEqual(["user", "assistant"]);
+    // The conversation goes on from there.
+    await send(screen, "ועוד שאלה");
+    expect(sent().messages.map((m) => m.content)).toEqual(["מה יש לי היום?", "REPLY-ONE", "ועוד שאלה"]);
+  });
+
+  it("sends nothing when there is no handed-off message", () => {
+    arrive(open());
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a blank handed-off message, and clears it", () => {
+    store.set(KEY, "   ");
+    arrive(open());
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  // A reload and the back button mount the screen again: nothing is left to send.
+  it("does not send it again for a reload or the back button", async () => {
+    answer(reply());
+    store.set(KEY, "שאלה");
+    const first = open();
+    arrive(first);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await done(first);
+    const reloaded = open();
+    arrive(reloaded);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(messages(reloaded)).toEqual([]);
+  });
+
+  // React strict mode runs the effect twice on one screen: the second run must find nothing.
+  it("is taken once: a second read, as in strict mode, gets nothing", async () => {
+    const { takeHandoff } = await import("../../../lib/assistant-handoff");
+    store.set(KEY, "שאלה");
+    expect(takeHandoff()).toBe("שאלה");
+    expect(takeHandoff()).toBeNull();
+  });
+
+  it("keeps the message out of the URL and out of the page source", () => {
+    for (const name of ["./AssistantChat.tsx", "./page.tsx", "../AskAssistant.tsx"]) {
+      const source = readFileSync(new URL(name, import.meta.url), "utf8");
+      expect(source).not.toMatch(/searchParams|useSearchParams|\?q=|localStorage|document\.cookie/);
+    }
   });
 });
 
