@@ -1,16 +1,16 @@
 // The one login screen (M4.1 "Dev login"). It calls no service: the container health check requests it.
-import { DevBand } from "../../components/DevBand";
+import { TestTag } from "../../components/TestTag";
 import { Panel } from "../../components/Panel";
 import { LoginForm } from "./LoginForm";
 import styles from "./login.module.css";
 
-// Rendered per request, never at build time: the build has no settings (the dev band reads them).
+// Rendered per request, never at build time: the build has no settings (the test tag reads them).
 export const dynamic = "force-dynamic";
 
 export default function LoginPage() {
   return (
     <div className={styles.page}>
-      <DevBand />
+      <TestTag />
       <main className={styles.main}>
         <div className={styles.intro}>
           <h1 className={styles.wordmark}>TheraBrief</h1>

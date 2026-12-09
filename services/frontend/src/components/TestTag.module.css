@@ -1,0 +1,19 @@
+/* At the bottom, on the inline-end side: a page's text starts at the opposite edge, so
+   this corner is the one that covers least. Dialogs are in the top layer and stay above it. */
+.tag {
+  position: fixed;
+  inset-block-end: var(--s2);
+  inset-inline-end: var(--s2);
+  z-index: 1;
+  margin: 0;
+  padding-block: var(--s1);
+  padding-inline: var(--s2);
+  border: 1px solid var(--ochre);
+  border-radius: var(--radius-control);
+  background: var(--ochre-bg);
+  color: var(--ochre);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: help;
+}

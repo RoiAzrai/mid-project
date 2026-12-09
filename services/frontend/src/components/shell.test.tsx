@@ -34,7 +34,7 @@ describe("NavLinks", () => {
 });
 
 describe("AppShell", () => {
-  // The dev band reads the settings.
+  // The test tag reads the settings.
   beforeAll(() => {
     for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   });
