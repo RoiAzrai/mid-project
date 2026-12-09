@@ -1,7 +1,7 @@
 // The recording screens, click by click. The real actions run; only fetch is fake (services and S3).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RecordingView, SessionView } from "../../../../lib/recordings";
+import { RECORDING_MESSAGES, type RecordingView, type SessionView } from "../../../../lib/recordings";
 import { signToken } from "../../../../lib/tokens";
 import { jsonResponse, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../../test/env";
 import { mount, settle, textOf } from "../../../../test/mini-react";
@@ -266,14 +266,23 @@ describe("a failed or withdrawn recording", () => {
 });
 
 describe("the consent of each appointment", () => {
-  const upcoming = (consent = NONE) => session({ canUpload: false, consent });
+  const upcoming = (consent = NONE) => session({ canUpload: true, consent });
 
-  it("shows the notice and the control before the appointment starts, with no upload", () => {
+  it("shows the notice and the control with no consent, and an upload that is disabled", () => {
     const screen = open([upcoming()]);
     expect(screen.text()).toContain(CONSENT_NOTICE);
+    expect(screen.text()).toContain(RECORDING_MESSAGES.needsConsent);
     expect(screen.find(GRANT)).toBeDefined();
-    expect(screen.find(UPLOAD)).toBeUndefined();
-    expect(screen.nodes().filter((n) => n.type === "input")).toEqual([]);
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
+    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(true);
+  });
+
+  // Named: the appointment's time plays no part, only the booking and both consents.
+  it("enables the upload of a booked appointment once both sides consented", () => {
+    const screen = open([upcoming(BOTH)]);
+    expect(screen.find(UPLOAD)!.props.disabled).toBe(false);
+    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(false);
+    expect(screen.text()).not.toContain(RECORDING_MESSAGES.needsConsent);
   });
 
   // Named: the therapist changes only their own consent, of that appointment.
@@ -281,7 +290,7 @@ describe("the consent of each appointment", () => {
     services(() => jsonResponse(NONE));
     const screen = open([upcoming({ ...NONE, therapist: !give })]);
     screen.click(give ? GRANT : WITHDRAW);
-    if (!give) screen.click("כן, לבטל את ההסכמה");
+    screen.click(give ? "אישור ההסכמה" : "ביטול ההסכמה");
     await settle();
     expect(calls()).toEqual([["PUT", CONSENT_URL]]);
     expect(bodyOf(0)).toEqual({ consent: give });
@@ -289,12 +298,42 @@ describe("the consent of each appointment", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [true, "ההסכמה להקלטה נשמרה"],
+    [false, "ההסכמה להקלטה בוטלה"],
+  ])("confirms a saved consent in a status message (%s)", async (give, message) => {
+    services(() => jsonResponse(NONE));
+    const screen = open([upcoming({ ...NONE, therapist: !give })]);
+    screen.click(give ? GRANT : WITHDRAW);
+    screen.click(give ? "אישור ההסכמה" : "ביטול ההסכמה");
+    await settle();
+    const statuses = screen.nodes().filter((n) => n.props.role === "status").map(textOf);
+    expect(statuses).toContain(message);
+    expect(alertText(screen)).toBe("");
+  });
+
   it("says what a withdrawal does before sending it", () => {
     const screen = open([upcoming(BOTH)]);
     screen.click(WITHDRAW);
     expect(screen.text()).toContain(
-      "לבטל את ההסכמה להקלטת הפגישה הזו? לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק. פגישות אחרות לא ישתנו.",
+      "לא ניתן יהיה להעלות הקלטה שלה, וקובץ שההעלאה שלו לא הושלמה יימחק. פגישות אחרות לא ישתנו.",
     );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("asks in a modal dialog first, and sends nothing on back or Escape (give: %s)", async (give) => {
+    const screen = open([upcoming({ ...NONE, therapist: !give })]);
+    const opened = () => screen.nodes().find((n) => n.type === "dialog");
+    expect(opened()).toBeUndefined();
+    screen.click(give ? GRANT : WITHDRAW);
+    expect(opened()!.props).toMatchObject({ role: "dialog", "aria-modal": "true" });
+    expect(textOf(opened()!)).toContain(give ? "אישור הסכמה להקלטה" : "ביטול ההסכמה להקלטה");
+    screen.click("חזרה");
+    expect(opened()).toBeUndefined();
+    screen.click(give ? GRANT : WITHDRAW);
+    (opened()!.props.onCancel as (e: object) => void)({ preventDefault() {} });
+    await settle();
+    expect(opened()).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -309,7 +348,7 @@ describe("the consent of each appointment", () => {
     services(() => jsonResponse({ detail: "RAW-BODY" }, 409));
     const screen = open([upcoming(BOTH)]);
     screen.click(WITHDRAW);
-    await click(screen, "כן, לבטל את ההסכמה");
+    await click(screen, "ביטול ההסכמה");
     expect(alertText(screen)).toBe("ההסכמה לא שונתה: ההקלטה כבר הועלתה, או שהמצב השתנה.");
     expect(screen.text()).not.toContain("RAW-BODY");
     expect(refresh).toHaveBeenCalled();

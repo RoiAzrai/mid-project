@@ -57,7 +57,7 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
   return (
     <>
       {sessions.length === 0 ? (
-        <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לאחר שפגישה שנקבעה התחילה.</EmptyState>
+        <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לפגישה שנקבעה, לאחר שהמטופל/ת והמטפל/ת הסכימו להקלטה.</EmptyState>
       ) : (
         <>
           <p className={styles.note}>{CONSENT_NOTICE}</p>
