@@ -15,6 +15,8 @@ from brief_writer import BriefWriter
 from briefs import add_brief_routes
 from config import get_settings
 from embedder import Embedder
+from handbook_routes import add_handbook_routes
+from handbook_source import RecordsHandbookSource
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient
 from summaries import add_summary_routes
@@ -47,7 +49,10 @@ def create_app(
     embedder = Embedder(settings, bedrock_client)
     app.state.brief_model_id = writer.model_id
     records = RecordsClient(settings, records_transport)
-    handbook = HandbookIndex(settings, embedder)
+    handbook = HandbookIndex(
+        settings, embedder, source=RecordsHandbookSource(settings, records_transport)
+    )
+    app.state.handbook_index = handbook
     # One graph for the life of the process: it holds the in-memory index (one worker).
     app.state.brief_graph = BriefGraph(
         settings, records, PatientRecordsIndex(settings, embedder), handbook, writer
@@ -74,6 +79,7 @@ def create_app(
     add_summary_routes(app)
     add_brief_routes(app)
     add_assistant_routes(app)
+    add_handbook_routes(app)
     return app
 
 

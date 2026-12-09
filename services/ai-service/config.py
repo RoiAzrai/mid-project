@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     # week_appointments: the longest range asked for, and the appointments listed (counts are not capped).
     assistant_week_max_days: int = Field(14, gt=0)
     assistant_week_max_items: int = Field(50, gt=0)
+    # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
+    handbook_service_secret: SecretStr | None = None
+    handbook_fetch_timeout_seconds: float = Field(5, gt=0)
+    handbook_max_file_bytes: int = Field(200 * 1024, gt=0)
+    handbook_max_files: int = Field(20, gt=0)
+    handbook_max_chunks: int = Field(400, gt=0)
+    handbook_max_section_chars: int = Field(4000, gt=0)
 
     @field_validator("app_time_zone")
     @classmethod

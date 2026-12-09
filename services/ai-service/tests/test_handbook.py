@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from handbook_loader import HANDBOOK_DIR, load_handbook
+from handbook_loader import (
+    DUPLICATE_DOC_ID,
+    HANDBOOK_DIR,
+    NO_DOCUMENTS,
+    HandbookError,
+    load_handbook,
+)
 
 HEADER = "---\ndoc_id: sample\ntitle: נוהל לדוגמה\nversion: 2.1\n---\n"
 
@@ -50,13 +56,15 @@ def test_malformed_document_is_rejected(tmp_path, text):
 def test_two_documents_with_the_same_doc_id_are_rejected(tmp_path):
     write(tmp_path, f"{HEADER}## סעיף\nתוכן\n", "a.md")
     write(tmp_path, f"{HEADER}## סעיף\nתוכן\n", "b.md")
-    with pytest.raises(ValueError, match="sample"):
+    with pytest.raises(HandbookError) as error:
         load_handbook(tmp_path)
+    assert str(error.value) == DUPLICATE_DOC_ID
 
 
 def test_empty_handbook_is_rejected(tmp_path):
-    with pytest.raises(ValueError, match="no documents"):
+    with pytest.raises(HandbookError) as error:
         load_handbook(tmp_path)
+    assert str(error.value) == NO_DOCUMENTS
 
 
 def test_shipped_handbook_has_the_five_topics():
