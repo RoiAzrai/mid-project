@@ -45,6 +45,7 @@ const view = (over: Partial<NoteView> = {}): NoteView => ({
   kind: "כתוב · מאושר",
   written: true,
   published: false,
+  printable: false,
   text: "x",
   homework: null,
   ...over,
@@ -212,6 +213,14 @@ describe("a note row", () => {
   it("shows the time left to right", () => {
     const time = list().nodes().find((n) => n.type === "bdi")!;
     expect([textOf(time), time.props.dir]).toEqual(["10:00", "ltr"]);
+  });
+
+  it("offers the PDF of an approved written note only", () => {
+    const pdfLink = (screen: Screen) =>
+      screen.nodes().find((n) => n.type === "a" && n.props.href === `/therapist/patients/patient-1/summary/${NOTE_ID}`);
+    const approved = pdfLink(list(view({ printable: true })));
+    expect(textOf(approved!)).toBe("שמירה כ-PDF");
+    expect(pdfLink(list(view({ printable: false })))).toBeUndefined();
   });
 });
 

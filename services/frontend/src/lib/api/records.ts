@@ -56,6 +56,10 @@ export const getBrief = (token: string, patientId: string) =>
 export const listNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(Note) });
 
+/** One note of the therapist's patient (records-service GET {p}/notes/{id}). */
+export const getNote = (token: string, patientId: string, noteId: string) =>
+  callService("records", note(patientId, noteId), { token, schema: Note });
+
 /** The patient's view: published notes only (the service filters them). */
 export const listPublishedNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(PatientNote) });

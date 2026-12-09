@@ -86,6 +86,8 @@ export type NoteView = {
   kind: string;
   written: boolean;
   published: boolean;
+  /** An approved written note: the summary can be saved as a PDF. */
+  printable: boolean;
   text: string | null;
   homework: string | null;
 };
@@ -110,6 +112,7 @@ export function noteViews(notes: Note[], patientId: string, timeZone: string): N
         kind: `${TYPE_TEXT[note.type]} · ${STATUS_TEXT[note.status]}`,
         written: note.type === "written",
         published: note.published,
+        printable: note.type === "written" && note.status === "approved",
         text: note.text,
         homework: note.homework?.trim() ? note.homework : null,
       };

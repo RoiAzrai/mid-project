@@ -16,6 +16,7 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }), redirect: () => {} }));
+vi.mock("next/link", () => ({ default: (props: object) => <a {...props} /> }));
 
 const { Recordings } = await import("./Recordings");
 const { CONSENT_NOTICE } = await import("../../../../lib/recordings");
@@ -413,6 +414,17 @@ describe("the result view", () => {
     expect(calls().at(-1)).toEqual(["POST", `${RECORDS}/${NOTE_ID}/approve`]);
     expect(textOf(dialogOf(screen)!)).toContain("הסיכום אושר");
     expect(refresh).toHaveBeenCalled();
+  });
+
+  it("offers the PDF of an approved summary only, to the print page of this patient", async () => {
+    const pdfLink = (screen: Screen) =>
+      screen.nodes().find((n) => n.type === "a" && n.props.href === `/therapist/patients/patient-1/summary/${NOTE_ID}`);
+    const approved = open([ready({ status: "approved" })]);
+    await openRow(approved);
+    expect(textOf(pdfLink(approved)!)).toBe("שמירה כ-PDF");
+    const draft = open([ready()]);
+    await openRow(draft);
+    expect(pdfLink(draft)).toBeUndefined();
   });
 
   it("approves a confirmed recording whatever the consent says", async () => {

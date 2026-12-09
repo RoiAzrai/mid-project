@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
+import buttonStyles from "../../../../components/Button.module.css";
 import { Button } from "../../../../components/Button";
 import { EmptyState } from "../../../../components/EmptyState";
 import { THERAPIST_SUCCESS, type NoteView } from "../../../../lib/therapist-text";
@@ -91,6 +93,11 @@ function NoteRow({ patientId, note, onSuccess }: { patientId: string; note: Note
               {note.homework}
             </p>
           </div>
+        )}
+        {note.printable && (
+          <Link href={`/therapist/patients/${patientId}/summary/${note.noteId}`} className={`${buttonStyles.button} ${buttonStyles.secondary}`}>
+            שמירה כ-PDF
+          </Link>
         )}
         {error && <Alert tone="danger">{error}</Alert>}
         {note.written && (

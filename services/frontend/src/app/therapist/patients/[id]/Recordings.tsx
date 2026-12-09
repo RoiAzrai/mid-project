@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState, useTransition } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
+import buttonStyles from "../../../../components/Button.module.css";
 import { Button } from "../../../../components/Button";
 import { ConsentControl } from "../../../../components/ConsentControl";
 import { EmptyState } from "../../../../components/EmptyState";
@@ -360,6 +362,11 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
       )}
       {status === "approved" && (
         <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} />
+      )}
+      {status === "approved" && (
+        <Link href={`/therapist/patients/${patientId}/summary/${noteId}`} className={`${buttonStyles.button} ${buttonStyles.secondary}`}>
+          שמירה כ-PDF
+        </Link>
       )}
     </>
   );
