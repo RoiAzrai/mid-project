@@ -4,10 +4,18 @@ import type { ApiErrorKind } from "./api/client";
 import { messageFor } from "./messages.he";
 
 /** What the file picker offers. The service checks the same extensions again. */
-export const SOURCE_ACCEPT = ".md,.txt";
+export const SOURCE_ACCEPT = ".md,.txt,.pdf";
 
-/** The service's limit per file (HANDBOOK_MAX_FILE_BYTES, 200 KB). A bigger file is refused by S3 and by the service. */
+/** The service's limit per .md or .txt file (HANDBOOK_MAX_FILE_BYTES, 200 KB). A bigger file is refused by S3 and by the service. */
 export const SOURCE_MAX_BYTES = 200 * 1024;
+
+/** The service's limit per .pdf file (CLINIC_PDF_MAX_BYTES, 5 MB). */
+export const SOURCE_PDF_MAX_BYTES = 5 * 1024 * 1024;
+
+const isPdfName = (name: string): boolean => name.toLowerCase().endsWith(".pdf");
+
+/** The size limit for a file, by its type. */
+export const sourceMaxBytes = (name: string): number => (isPdfName(name) ? SOURCE_PDF_MAX_BYTES : SOURCE_MAX_BYTES);
 
 const NAME_MAX = 96;
 const TITLE_MAX = 200;
@@ -19,10 +27,10 @@ export const SOURCE_TEXT = {
   heading: "ניהול מקורות רפואיים",
   helper: "אלה המקורות שהעוזר האישי וההכנה לפגישה נשענים עליהם: עקרונות הטיפול וספרי מקצוע.",
   warning: "אין להעלות מידע על מטופלים",
-  empty: "עדיין אין מקורות במאגר. העלו קובץ .md או .txt כדי שהעוזר יוכל להשתמש בו.",
+  empty: "עדיין אין מקורות במאגר. העלו קובץ .md, .txt או .pdf כדי שהעוזר יוכל להשתמש בו.",
   upload: "העלאה למאגר",
   uploading: "מעלה ומעדכן את מאגר המקורות…",
-  file: "קובץ (.md או .txt)",
+  file: "קובץ (.md, .txt או .pdf)",
   title: "כותרת",
   version: "גרסה",
   saved: "המסמך נוסף למאגר. העוזר וההכנה לפגישה ישתמשו בו מעכשיו.",
@@ -35,10 +43,11 @@ export const SOURCE_TEXT = {
 
 export const SOURCE_MESSAGES = {
   noFile: "יש לבחור קובץ.",
-  badType: "אפשר להעלות קבצי .md או .txt בלבד.",
-  badName: "שם הקובץ חייב להסתיים ב-.md או ב-.txt, בלי / או \\ בשם, ועד 96 תווים.",
+  badType: "אפשר להעלות קבצי .md, .txt או .pdf בלבד.",
+  badName: "שם הקובץ חייב להסתיים ב-.md, ב-.txt או ב-.pdf, בלי / או \\ בשם, ועד 96 תווים.",
   emptyFile: "הקובץ ריק.",
   tooLarge: "הקובץ גדול מדי. המקסימום 200 KB.",
+  tooLargePdf: "הקובץ גדול מדי. המקסימום 5 MB.",
   noTitle: "יש להזין כותרת למסמך.",
   longTitle: "הכותרת ארוכה מדי (עד 200 תווים).",
   badVersion: "יש להזין גרסה (עד 20 תווים).",
@@ -83,15 +92,28 @@ const SERVER_REFUSALS: readonly string[] = [
   "יש כבר מספר המסמכים המרבי. מחקו מסמך לפני שמעלים מסמך חדש.",
   "הקובץ אינו טקסט בקידוד UTF-8.",
   "לא נמצא מסמך כזה.",
+  "הקובץ אינו PDF תקין.",
+  "לא ניתן לקרוא טקסט מהקובץ. ייתכן שהוא סריקה (תמונה). יש להעלות PDF עם טקסט שאפשר לסמן.",
 ];
 
-export type ContentType = "text/markdown" | "text/plain";
+/** The two server messages whose number depends on the settings: the PDF size, and the page count. */
+const SERVER_PATTERNS: readonly RegExp[] = [
+  /^הקובץ גדול מדי\. המקסימום \d+(\.\d+)? MB\.$/,
+  /^המסמך ארוך מדי: מותר עד \d+ עמודים\.$/,
+];
 
-/** The content type for a file name, or null when the extension is not one of the two. */
+/** The size-limit message for a file, by its type. */
+export const sourceTooLarge = (name: string): string =>
+  isPdfName(name) ? SOURCE_MESSAGES.tooLargePdf : SOURCE_MESSAGES.tooLarge;
+
+export type ContentType = "text/markdown" | "text/plain" | "application/pdf";
+
+/** The content type for a file name, or null when the extension is not one of the three. */
 export function contentTypeFor(name: string): ContentType | null {
   const lower = name.toLowerCase();
   if (lower.endsWith(".md")) return "text/markdown";
   if (lower.endsWith(".txt")) return "text/plain";
+  if (lower.endsWith(".pdf")) return "application/pdf";
   return null;
 }
 
@@ -101,7 +123,7 @@ export function newSourceProblem(input: { name: string; title: string; version: 
   if (contentTypeFor(input.name) === null) return SOURCE_MESSAGES.badType;
   if (input.name.length > NAME_MAX || NAME_FORBIDDEN.test(input.name)) return SOURCE_MESSAGES.badName;
   if (input.size === 0) return SOURCE_MESSAGES.emptyFile;
-  if (input.size > SOURCE_MAX_BYTES) return SOURCE_MESSAGES.tooLarge;
+  if (input.size > sourceMaxBytes(input.name)) return sourceTooLarge(input.name);
   const title = input.title.trim();
   if (title === "") return SOURCE_MESSAGES.noTitle;
   if (title.length > TITLE_MAX) return SOURCE_MESSAGES.longTitle;
@@ -119,7 +141,8 @@ export type SourceStep = "create" | "finish" | "delete" | "download";
 /** The service's own 422 message when the browser knows it, else the generic refusal. */
 export function serverRefusal(detail: string | undefined): string {
   if (detail === SERVER_NO_SECTION) return SOURCE_MESSAGES.noSection;
-  return detail !== undefined && SERVER_REFUSALS.includes(detail) ? detail : SOURCE_MESSAGES.refused;
+  const known = detail !== undefined && (SERVER_REFUSALS.includes(detail) || SERVER_PATTERNS.some((p) => p.test(detail)));
+  return known ? detail : SOURCE_MESSAGES.refused;
 }
 
 /** The message for a failed call, by what failed and which step. Never a body. */

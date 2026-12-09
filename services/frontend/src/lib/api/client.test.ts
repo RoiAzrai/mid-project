@@ -58,6 +58,7 @@ describe("callService", () => {
     [403, "forbidden"],
     [404, "not-found"],
     [409, "conflict"],
+    [413, "invalid-input"],
     [422, "invalid-input"],
     [500, "failed"],
     [503, "failed"],
@@ -140,6 +141,15 @@ describe("callService errors", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "x" }, 409)));
     const conflict = await failure(callService("records", "/clinic/files", { token: "tok", schema: Item }));
     expect(conflict.detail).toBeUndefined();
+  });
+
+  // Named: a 413 (a PDF over its size limit) keeps its fixed message the same way a 422 does.
+  it("keeps a 413's string detail for the screen", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "הקובץ גדול מדי. המקסימום 5 MB." }, 413)));
+    const tooLarge = await failure(callService("records", "/clinic/files/a.pdf/finished", { token: "tok", method: "POST", schema: Item }));
+    expect(tooLarge.kind).toBe("invalid-input");
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.detail).toBe("הקובץ גדול מדי. המקסימום 5 MB.");
   });
 
   it("keeps no detail when a 422 has no string detail", async () => {

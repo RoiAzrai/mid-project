@@ -23,6 +23,7 @@ const KIND_BY_STATUS: Record<number, ApiErrorKind> = {
   403: "forbidden",
   404: "not-found",
   409: "conflict",
+  413: "invalid-input",
   422: "invalid-input",
 };
 
@@ -78,7 +79,7 @@ export async function callService<S extends z.ZodType>(
 
   if (!response.ok) {
     const kind = KIND_BY_STATUS[response.status] ?? "failed";
-    const detail = response.status === 422 ? await fixedDetail(response) : undefined;
+    const detail = response.status === 413 || response.status === 422 ? await fixedDetail(response) : undefined;
     throw new ApiError(kind, `${what}: HTTP ${response.status}`, response.status, detail);
   }
 

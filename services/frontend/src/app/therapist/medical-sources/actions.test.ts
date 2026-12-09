@@ -36,7 +36,7 @@ afterEach(() => {
 
 describe("creating a file", () => {
   it("refuses a bad file before any service is called", async () => {
-    const result = await createMedicalSourceAction({ ...NEW, name: "scan.pdf" });
+    const result = await createMedicalSourceAction({ ...NEW, name: "scan.docx" });
     expect(result).toEqual({ ok: false, message: SOURCE_MESSAGES.badType });
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     handbook_timeout_seconds: float = Field(60, gt=0)
     handbook_max_file_bytes: int = Field(200 * 1024, gt=0)
     handbook_max_files: int = Field(20, gt=0)
+    # A clinic PDF is kept as the original and read here for its text: its own limits, not the md/txt ones.
+    clinic_pdf_max_bytes: int = Field(5 * 1024 * 1024, gt=0)
+    clinic_pdf_max_pages: int = Field(30, gt=0)
 
     @model_validator(mode="after")
     def check_lease(self) -> "Settings":

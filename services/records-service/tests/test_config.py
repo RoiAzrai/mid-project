@@ -164,6 +164,8 @@ def test_records_settings_defaults():
     assert settings.max_pdf_bytes == 10 * 1024 * 1024
     assert settings.max_audio_bytes == 100 * 1024 * 1024
     assert settings.download_url_ttl_seconds == 300
+    assert settings.clinic_pdf_max_bytes == 5 * 1024 * 1024
+    assert settings.clinic_pdf_max_pages == 30
 
 
 def test_poller_settings_defaults():

@@ -13,15 +13,25 @@ from urllib.parse import quote, unquote
 from storage import Storage
 
 PREFIX = "clinic/handbook/"
-# The same name rule as ai-service: a file name ending in .md or .txt, 96 characters at most before it.
-NAME = re.compile(r"[^/\\\x00-\x1f]{1,96}\.(md|txt)")
+# The text of a PDF, extracted when it is uploaded. Not under PREFIX, so it is never listed as a file.
+TEXT_PREFIX = "clinic/handbook-text/"
+# A name ends in .md, .txt or .pdf, and is 96 characters at most before it.
+NAME = re.compile(r"[^/\\\x00-\x1f]{1,96}\.(md|txt|pdf)")
 PLAIN_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
 # The content type of each extension, as the browser sends it in the upload form.
-CONTENT_TYPES = {".md": "text/markdown", ".txt": "text/plain"}
+PDF_CONTENT_TYPE = "application/pdf"
+CONTENT_TYPES = {".md": "text/markdown", ".txt": "text/plain", ".pdf": PDF_CONTENT_TYPE}
+
+
+def is_pdf(name: str) -> bool:
+    return name.endswith(".pdf")
 
 
 def stored_content_type(content_type: str) -> str:
-    """The content type S3 keeps for a new file: the UTF-8 text type, so a browser shows the Hebrew right."""
+    """The content type S3 keeps for a new file: the UTF-8 text type, so a browser shows the Hebrew right.
+    A PDF keeps its own type: it is binary, not text."""
+    if content_type == PDF_CONTENT_TYPE:
+        return content_type
     return f"{content_type}; charset=utf-8"
 
 
@@ -55,6 +65,11 @@ def file_id(name: str) -> str:
 
 def key_for(name_or_id: str) -> str:
     return PREFIX + name_or_id
+
+
+def text_key_for(file_id_: str) -> str:
+    """Where the markdown text of a PDF is kept, beside the PDF's own key."""
+    return TEXT_PREFIX + file_id_ + ".md"
 
 
 def encode(value: str) -> str:
@@ -112,10 +127,18 @@ def document_set(storage: Storage, files: list[ClinicFile], skip: str | None = N
     for item in files:
         if item.id == skip:
             continue
-        text = read_text(storage, item.id)
-        if text is None:
-            continue
-        documents.append({"name": item.name, "text": text, "title": item.title, "version": item.version})
+        if is_pdf(item.name):
+            # ai-service takes only .md and .txt names; the header inside the text carries the doc_id.
+            data = storage.read(text_key_for(item.id))
+            if data is None:
+                continue
+            name, text = item.name.rsplit(".", 1)[0] + ".md", data.decode("utf-8")
+        else:
+            text = read_text(storage, item.id)
+            if text is None:
+                continue
+            name = item.name
+        documents.append({"name": name, "text": text, "title": item.title, "version": item.version})
     return documents
 
 

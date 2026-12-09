@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { Field } from "../../../components/Field";
-import { newSourceProblem, SOURCE_ACCEPT, SOURCE_HINT, SOURCE_MESSAGES, SOURCE_TEXT } from "../../../lib/medical-sources";
+import { newSourceProblem, SOURCE_ACCEPT, SOURCE_HINT, SOURCE_MESSAGES, SOURCE_TEXT, sourceTooLarge } from "../../../lib/medical-sources";
 import { createMedicalSourceAction, finishMedicalSourceAction } from "./actions";
 import styles from "./medical-sources.module.css";
 
@@ -42,7 +42,7 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
       }
       if (!response.ok) {
         const tooLarge = (await response.text().catch(() => "")).includes("<Code>EntityTooLarge</Code>");
-        return setError(tooLarge ? SOURCE_MESSAGES.tooLarge : SOURCE_MESSAGES.uploadFailed);
+        return setError(tooLarge ? sourceTooLarge(file.name) : SOURCE_MESSAGES.uploadFailed);
       }
 
       const finished = await finishMedicalSourceAction(created.id);

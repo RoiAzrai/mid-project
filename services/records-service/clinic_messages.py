@@ -42,6 +42,13 @@ BAD_NAME = "שם הקובץ חייב להסתיים ב-.md או ב-.txt, בלי 
 TYPE_MISMATCH = "סוג הקובץ לא מתאים לסיומת שלו."
 NOT_TEXT = "הקובץ אינו טקסט בקידוד UTF-8."
 FILE_TOO_LARGE_HERE = "המסמך גדול מדי."
+NOT_PDF = "הקובץ אינו PDF תקין."
+PDF_TOO_LARGE_PREFIX = "הקובץ גדול מדי. המקסימום "
 LAST_FILE = "אי אפשר למחוק את המסמך האחרון: צריך להשאיר מסמך אחד לפחות."
 INDEX_UNAVAILABLE = "לא הצלחנו לעדכן את מאגר הנוהלים כרגע. נסו שוב מאוחר יותר."
 INDEX_STATUS_UNAVAILABLE = "לא הצלחנו לקרוא את מצב מאגר הנוהלים כרגע."
+
+
+def pdf_too_large(limit_bytes: int) -> str:
+    """The 413 text for a PDF over the limit, with the limit in MB (5 for 5 MB, 1.5 for 1.5 MB)."""
+    return f"{PDF_TOO_LARGE_PREFIX}{round(limit_bytes / (1024 * 1024), 2):g} MB."

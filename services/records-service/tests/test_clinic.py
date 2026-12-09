@@ -466,3 +466,199 @@ def test_internal_documents_refuses_everything_when_no_secret_is_configured(s3, 
     put(s3, "a.md")
     with open_client(FakeAi()) as bare:
         assert bare.get("/internal/handbook/documents", headers={"X-Service-Secret": ""}).status_code == 401
+
+
+# --- PDF sources ---------------------------------------------------------------------------------
+
+
+def blank_pdf(pages: int = 1) -> bytes:
+    """A PDF of blank pages, with no text: a valid file that a scan would look like."""
+    kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(pages))
+    objects = [
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+        f"2 0 obj << /Type /Pages /Kids [{kids}] /Count {pages} >> endobj",
+    ]
+    for i in range(pages):
+        number = 3 + 2 * i
+        objects.append(
+            f"{number} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]"
+            f" /Contents {number + 1} 0 R /Resources << >> >> endobj"
+        )
+        objects.append(f"{number + 1} 0 obj << /Length 0 >> stream\n\nendstream endobj")
+    return ("%PDF-1.4\n" + "\n".join(objects) + "\ntrailer << /Root 1 0 R >>\n%%EOF\n").encode()
+
+
+PDF_MARKDOWN = "---\ndoc_id: pdf-doc\ntitle: מסמך מ-PDF\nversion: 1\n---\n\n## סעיף\n\nטקסט מהקובץ.\n"
+
+
+def put_pdf(s3, name: str, body: bytes, title: str = "מסמך מ-PDF", version: str = "1") -> None:
+    """A PDF object as a finished browser upload leaves it in S3."""
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=key_for(file_id(name)),
+        Body=body,
+        ContentType="application/pdf",
+        Metadata=metadata_for(name, title, version, "dev-t1"),
+    )
+
+
+def pdf_text_exists(s3, name: str) -> bool:
+    from clinic_files import text_key_for
+
+    try:
+        s3.head_object(Bucket=BUCKET, Key=text_key_for(file_id(name)))
+        return True
+    except ClientError:
+        return False
+
+
+def test_create_returns_a_pdf_form_with_the_pdf_type_and_an_attachment_disposition(client):
+    body = {"name": "guide.pdf", "content_type": "application/pdf", "title": "מדריך", "version": "1"}
+    response = client.post("/clinic/files", headers=therapist(), json=body)
+    assert response.status_code == 201
+    fields = response.json()["upload"]["fields"]
+    assert fields["Content-Type"] == "application/pdf"
+    assert fields["Content-Disposition"].startswith("attachment; filename=")
+
+
+def test_create_accepts_the_generic_binary_type_for_a_pdf(client):
+    body = {"name": "guide.pdf", "content_type": "application/octet-stream", "title": "מדריך", "version": "1"}
+    assert client.post("/clinic/files", headers=therapist(), json=body).status_code == 201
+
+
+def test_create_refuses_a_pdf_name_with_a_markdown_type(client):
+    body = {"name": "guide.pdf", "content_type": "text/markdown", "title": "מדריך", "version": "1"}
+    assert client.post("/clinic/files", headers=therapist(), json=body).status_code == 422
+
+
+def test_create_refuses_a_pdf_with_the_same_stem_as_an_md_file(client, s3):
+    put(s3, "guide.md")
+    body = {"name": "guide.pdf", "content_type": "application/pdf", "title": "מדריך", "version": "1"}
+    response = client.post("/clinic/files", headers=therapist(), json=body)
+    assert response.status_code == 409
+    assert response.json()["detail"] == messages.NAME_TAKEN
+
+
+def test_finished_keeps_a_pdf_original_and_sends_its_text_to_the_ai_as_md(client, s3, ai, monkeypatch):
+    import clinic
+
+    seen = {}
+
+    def fake_extract(data, doc_id, title, version, max_pages):
+        seen.update(doc_id=doc_id, title=title, version=version, max_pages=max_pages, size=len(data))
+        return PDF_MARKDOWN
+
+    monkeypatch.setattr(clinic, "extract_clinic_pdf", fake_extract)
+    put_pdf(s3, "pdf-doc.pdf", blank_pdf())
+    response = client.post("/clinic/files/pdf-doc.pdf/finished", headers=therapist())
+    assert response.status_code == 200
+    assert response.json()["name"] == "pdf-doc.pdf"
+    assert seen == {"doc_id": "pdf-doc", "title": "מסמך מ-PDF", "version": "1", "max_pages": 30, "size": len(blank_pdf())}
+    assert ai.last_names == ["pdf-doc.md"]
+    assert ai.received[-1][0]["text"] == PDF_MARKDOWN
+    assert object_exists(s3, "pdf-doc.pdf")
+    assert pdf_text_exists(s3, "pdf-doc.pdf")
+    original = s3.head_object(Bucket=BUCKET, Key=key_for(file_id("pdf-doc.pdf")))
+    assert original["ContentType"] == "application/pdf"
+
+
+def test_finished_refuses_a_fake_pdf_and_removes_it(client, s3, ai):
+    put_pdf(s3, "fake.pdf", b"this is plain text, not a PDF")
+    response = client.post("/clinic/files/fake.pdf/finished", headers=therapist())
+    assert response.status_code == 422
+    assert response.json()["detail"] == messages.NOT_PDF
+    assert not object_exists(s3, "fake.pdf")
+    assert ai.received == []
+
+
+def test_finished_refuses_a_pdf_over_the_size_limit_with_413(ai, s3, monkeypatch):
+    monkeypatch.setenv("HANDBOOK_SERVICE_SECRET", SECRET)
+    monkeypatch.setenv("CLINIC_PDF_MAX_BYTES", str(1024 * 1024))
+    put_pdf(s3, "big.pdf", blank_pdf() + b" " * (1024 * 1024))  # a valid PDF with trailing padding, 1 MB over
+    with open_client(ai) as small:
+        response = small.post("/clinic/files/big.pdf/finished", headers=therapist())
+    assert response.status_code == 413
+    assert response.json()["detail"] == "הקובץ גדול מדי. המקסימום 1 MB."
+    assert not object_exists(s3, "big.pdf")
+    assert ai.received == []
+
+
+def test_finished_refuses_a_pdf_over_the_page_limit_with_422(ai, s3, monkeypatch):
+    monkeypatch.setenv("HANDBOOK_SERVICE_SECRET", SECRET)
+    monkeypatch.setenv("CLINIC_PDF_MAX_PAGES", "1")
+    put_pdf(s3, "long.pdf", blank_pdf(pages=2))
+    with open_client(ai) as small:
+        response = small.post("/clinic/files/long.pdf/finished", headers=therapist())
+    assert response.status_code == 422
+    assert response.json()["detail"] == "המסמך ארוך מדי: מותר עד 1 עמודים."
+    assert not object_exists(s3, "long.pdf")
+    assert ai.received == []
+
+
+def test_finished_refuses_a_scanned_pdf_with_the_fixed_message(client, s3, ai):
+    from clinic_pdf_text import SCANNED_MESSAGE
+
+    put_pdf(s3, "scan.pdf", blank_pdf())
+    response = client.post("/clinic/files/scan.pdf/finished", headers=therapist())
+    assert response.status_code == 422
+    assert response.json()["detail"] == SCANNED_MESSAGE
+    assert not object_exists(s3, "scan.pdf")
+    assert ai.received == []
+
+
+def test_finished_removes_the_pdf_and_its_text_when_the_ai_refuses_the_set(client, s3, ai, monkeypatch):
+    import clinic
+
+    monkeypatch.setattr(clinic, "extract_clinic_pdf", lambda *args, **kwargs: PDF_MARKDOWN)
+    ai.reject = "המסמך לא תקין"
+    put_pdf(s3, "refused.pdf", blank_pdf())
+    response = client.post("/clinic/files/refused.pdf/finished", headers=therapist())
+    assert response.status_code == 422
+    assert not object_exists(s3, "refused.pdf")
+    assert not pdf_text_exists(s3, "refused.pdf")
+
+
+def test_delete_removes_a_pdf_its_text_and_its_part_of_the_index(client, s3, ai, monkeypatch):
+    import clinic
+
+    monkeypatch.setattr(clinic, "extract_clinic_pdf", lambda *args, **kwargs: PDF_MARKDOWN)
+    put(s3, "a.md")
+    put_pdf(s3, "b.pdf", blank_pdf())
+    assert client.post("/clinic/files/b.pdf/finished", headers=therapist()).status_code == 200
+    assert ai.last_names == ["a.md", "b.md"]
+    response = client.delete("/clinic/files/b.pdf", headers=therapist())
+    assert response.status_code == 200
+    assert ai.last_names == ["a.md"]
+    assert not object_exists(s3, "b.pdf")
+    assert not pdf_text_exists(s3, "b.pdf")
+
+
+def test_download_of_a_pdf_asks_for_the_pdf_type_as_an_attachment(client, s3):
+    put_pdf(s3, "guide.pdf", blank_pdf())
+    response = client.get("/clinic/files/guide.pdf/download", headers=therapist())
+    assert response.status_code == 200
+    query = parse_qs(urlparse(response.json()["url"]).query)
+    assert query["response-content-type"] == ["application/pdf"]
+    assert query["response-content-disposition"][0].startswith("attachment;")
+
+
+def test_finished_refuses_a_pdf_that_fails_in_extraction_with_422_and_removes_it(ai, s3, monkeypatch, caplog):
+    import clinic
+
+    def broken(*args, **kwargs):
+        raise IndexError("SECRET-PATIENT-TEXT inside the broken stream")
+
+    monkeypatch.setattr(clinic, "extract_clinic_pdf", broken)
+    put_pdf(s3, "broken.pdf", blank_pdf())
+    with caplog.at_level("WARNING"):
+        client = open_client(ai)
+        with client as test_client:
+            response = test_client.post("/clinic/files/broken.pdf/finished", headers=therapist())
+    assert response.status_code == 422
+    assert response.json()["detail"] == messages.NOT_PDF
+    assert not object_exists(s3, "broken.pdf")
+    assert not pdf_text_exists(s3, "broken.pdf")
+    assert ai.received == []
+    # The log names the exception type only, never its message or the document.
+    assert "IndexError" in caplog.text
+    assert "SECRET-PATIENT-TEXT" not in caplog.text

@@ -5,11 +5,15 @@ import {
   formatSize,
   isSourceId,
   newSourceProblem,
+  SOURCE_ACCEPT,
   SOURCE_MAX_BYTES,
   SOURCE_MESSAGES,
+  SOURCE_PDF_MAX_BYTES,
   serverRefusal,
   sourceErrorText,
+  sourceMaxBytes,
   sourceRow,
+  sourceTooLarge,
   uploadedAtText,
   uploadedByText,
 } from "./medical-sources";
@@ -17,16 +21,37 @@ import {
 const GOOD = { name: "clinic-principles.md", title: "עקרונות הטיפול", version: "1.0", size: 2048 };
 
 describe("the file", () => {
-  it("accepts .md and .txt, and gives each its content type", () => {
+  it("accepts .md, .txt and .pdf, and gives each its content type", () => {
     expect(contentTypeFor("a.md")).toBe("text/markdown");
     expect(contentTypeFor("A.MD")).toBe("text/markdown");
     expect(contentTypeFor("notes.txt")).toBe("text/plain");
-    expect(contentTypeFor("scan.pdf")).toBeNull();
+    expect(contentTypeFor("guide.pdf")).toBe("application/pdf");
+    expect(contentTypeFor("scan.docx")).toBeNull();
   });
 
-  // Named: a file that is not .md or .txt is refused before anything is sent.
-  it("refuses a file that is not .md or .txt", () => {
-    expect(newSourceProblem({ ...GOOD, name: "scan.pdf" })).toBe(SOURCE_MESSAGES.badType);
+  it("offers .md, .txt and .pdf in the file picker", () => {
+    expect(SOURCE_ACCEPT).toBe(".md,.txt,.pdf");
+  });
+
+  // Named: a file that is not .md, .txt or .pdf is refused before anything is sent.
+  it("refuses a file that is not .md, .txt or .pdf", () => {
+    expect(newSourceProblem({ ...GOOD, name: "scan.docx" })).toBe(SOURCE_MESSAGES.badType);
+  });
+
+  it("accepts a .pdf of 5 MB and refuses one a byte over, with the PDF limit in the message", () => {
+    const pdf = { ...GOOD, name: "guide.pdf" };
+    expect(newSourceProblem({ ...pdf, size: SOURCE_PDF_MAX_BYTES })).toBeNull();
+    expect(newSourceProblem({ ...pdf, size: SOURCE_PDF_MAX_BYTES + 1 })).toBe(SOURCE_MESSAGES.tooLargePdf);
+    expect(SOURCE_MESSAGES.tooLargePdf).toBe("הקובץ גדול מדי. המקסימום 5 MB.");
+  });
+
+  it("keeps the 200 KB limit for .md and .txt, whatever the PDF limit is", () => {
+    expect(sourceMaxBytes("a.md")).toBe(SOURCE_MAX_BYTES);
+    expect(sourceMaxBytes("a.txt")).toBe(SOURCE_MAX_BYTES);
+    expect(sourceMaxBytes("a.pdf")).toBe(SOURCE_PDF_MAX_BYTES);
+    expect(newSourceProblem({ ...GOOD, size: SOURCE_MAX_BYTES + 1 })).toBe(SOURCE_MESSAGES.tooLarge);
+    expect(sourceTooLarge("a.pdf")).toBe(SOURCE_MESSAGES.tooLargePdf);
+    expect(sourceTooLarge("a.md")).toBe(SOURCE_MESSAGES.tooLarge);
   });
 
   it("refuses no file at all", () => {
@@ -109,6 +134,15 @@ describe("the message for a failed call", () => {
     expect(serverRefusal("יש כבר מספר המסמכים המרבי. מחקו מסמך לפני שמעלים מסמך חדש.")).toContain("מספר המסמכים");
     expect(serverRefusal("הקובץ אינו טקסט בקידוד UTF-8.")).toContain("UTF-8");
     expect(serverRefusal("something else")).toBe(SOURCE_MESSAGES.refused);
+  });
+
+  it("shows the PDF refusals: not a PDF, scanned, too many pages, and too large with its own limit", () => {
+    expect(serverRefusal("הקובץ אינו PDF תקין.")).toBe("הקובץ אינו PDF תקין.");
+    expect(serverRefusal("לא ניתן לקרוא טקסט מהקובץ. ייתכן שהוא סריקה (תמונה). יש להעלות PDF עם טקסט שאפשר לסמן.")).toContain("סריקה");
+    expect(serverRefusal("המסמך ארוך מדי: מותר עד 30 עמודים.")).toBe("המסמך ארוך מדי: מותר עד 30 עמודים.");
+    expect(serverRefusal("הקובץ גדול מדי. המקסימום 5 MB.")).toBe("הקובץ גדול מדי. המקסימום 5 MB.");
+    expect(serverRefusal("המסמך ארוך מדי: מותר עד 3 עמודים.")).toBe("המסמך ארוך מדי: מותר עד 3 עמודים.");
+    expect(serverRefusal("המסמך ארוך מדי: מותר עד 30 עמודים. <script>")).toBe(SOURCE_MESSAGES.refused);
   });
 });
 
