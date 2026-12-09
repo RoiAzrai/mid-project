@@ -146,6 +146,75 @@ lookup() {
   [[ $out == None ]] || printf '%s\n' "$out"
 }
 
+# --- The app's DynamoDB tables: 20-data.sh creates them, wipe-demo-data.sh deletes and recreates them ---
+# DynamoDB tables: pay per request, default AWS-owned encryption key, no deletion protection.
+ensure_table() {
+  local name=$1
+  shift
+  if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$name"; then
+    info "table $name exists"
+    return
+  fi
+  info "creating table $name"
+  run aws dynamodb create-table --table-name "$name" --billing-mode PAY_PER_REQUEST \
+    --tags "Key=Project,Value=$PROJECT" "Key=Name,Value=$name" "$@" \
+    --query TableDescription.TableStatus --output text
+  run aws dynamodb wait table-exists --table-name "$name"
+}
+
+# wait_table_active TABLE: until the table and every index on it are ACTIVE, for INDEX_WAIT_SECONDS
+# (default 600). Real runs only. The AWS CLI has no waiter for indexes, and records-service cannot query
+# an index before it is ACTIVE. WAIT_POLL_SECONDS (default 5) is the pause between checks.
+wait_table_active() {
+  local name=$1 status statuses state ready deadline
+  deadline=$((SECONDS + ${INDEX_WAIT_SECONDS:-600}))
+  while :; do
+    status=$(lookup aws dynamodb describe-table --table-name "$name" --query Table.TableStatus --output text)
+    statuses=$(lookup aws dynamodb describe-table --table-name "$name" \
+      --query 'Table.GlobalSecondaryIndexes[].IndexStatus' --output text)
+    ready=$([[ $status == ACTIVE ]] && echo yes || echo no)
+    for state in $statuses; do
+      [[ $state == ACTIVE ]] || ready=no
+    done
+    if [[ $ready == yes ]]; then
+      info "table $name and its indexes are ACTIVE"
+      return 0
+    fi
+    (( SECONDS < deadline )) ||
+      die "table $name is not ACTIVE after ${INDEX_WAIT_SECONDS:-600} seconds (table $status, indexes: ${statuses:-none}): run this script again later"
+    sleep "${WAIT_POLL_SECONDS:-5}"
+  done
+}
+
+create_patients_table() {
+  ensure_table "$PATIENTS_TABLE" \
+    --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=patient_id,AttributeType=S \
+    --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=patient_id,KeyType=RANGE
+}
+
+# R1: the notes sort key is the attribute "sk" (records-service/db.py).
+# M7: the sparse index of the notes the recording poller still has work on, keys only.
+notes_index_json() {
+  printf '%s' "{\"IndexName\":\"$NOTES_INDEX\",\"KeySchema\":[{\"AttributeName\":\"processing\",\"KeyType\":\"HASH\"}],\"Projection\":{\"ProjectionType\":\"KEYS_ONLY\"}}"
+}
+
+create_notes_table() {
+  ensure_table "$NOTES_TABLE" \
+    --attribute-definitions AttributeName=patient_id,AttributeType=S AttributeName=sk,AttributeType=S \
+    AttributeName=processing,AttributeType=S \
+    --key-schema AttributeName=patient_id,KeyType=HASH AttributeName=sk,KeyType=RANGE \
+    --global-secondary-indexes "[$(notes_index_json)]"
+}
+
+# A1: keys and the patient index, all attributes copied.
+create_appointments_table() {
+  ensure_table "$APPOINTMENTS_TABLE" \
+    --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=start_time,AttributeType=S \
+    AttributeName=patient_id,AttributeType=S \
+    --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=start_time,KeyType=RANGE \
+    --global-secondary-indexes "[{\"IndexName\":\"$APPOINTMENTS_INDEX\",\"KeySchema\":[{\"AttributeName\":\"patient_id\",\"KeyType\":\"HASH\"},{\"AttributeName\":\"start_time\",\"KeyType\":\"RANGE\"}],\"Projection\":{\"ProjectionType\":\"ALL\"}}]"
+}
+
 # --- Shared lookups ------------------------------------------------------------------------------
 default_vpc_id() {
   lookup aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text

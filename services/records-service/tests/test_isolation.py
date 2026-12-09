@@ -152,7 +152,7 @@ def test_therapist_id_in_body_is_rejected(client, aws, owned, field):
     patient_id, note_id = owned
     before = snapshot(aws)
     with_body = {route: body for route, body in BODIES.items() if body is not None}
-    with_body[("POST", "/patients")] = {"display_name": "Fake Dana"}
+    with_body[("POST", "/patients")] = {"display_name": "Fake Dana", "gender": "female"}
     for route, body in with_body.items():
         response = call(
             client, route, patient_id, note_id, headers=therapist(), body={**body, field: "dev-t2"}

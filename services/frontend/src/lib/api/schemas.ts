@@ -12,6 +12,8 @@ export const Consents = z.record(z.string(), AppointmentConsent);
 export const Patient = z.object({
   patient_id: z.string(),
   display_name: z.string(),
+  // Optional and nullable: a patient stored before the field existed has none.
+  gender: z.enum(["female", "male"]).nullish(),
   treatment_approaches: z.array(z.string()),
   focus_topics: z.array(z.string()),
   index_event: z.string().nullable(),

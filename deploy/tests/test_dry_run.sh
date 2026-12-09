@@ -77,6 +77,7 @@ case "$1 ${2:-}" in
     # The notes index: FAKE_INDEX_STATUS (None = no index), ACTIVE once update-table has run.
     if [[ $query == *IndexStatus* ]]; then
       if [[ -f $FAKE_DIR/index-created ]]; then echo ACTIVE; else echo "${FAKE_INDEX_STATUS:-ACTIVE}"; fi
+    elif [[ $query == *TableStatus* ]]; then echo ACTIVE
     fi ;;
   "dynamodb update-table") : >"$FAKE_DIR/index-created" ;;
   "s3api head-object") have || missing "Not Found" ;;
@@ -492,7 +493,7 @@ FAKE_INDEX_STATUS=None deploy 20-data.sh existing 0 || rc=$?
 check "20-data adds a missing index once and finishes" bash -c "[ $rc -eq 0 ] && [ $(updates) -eq 1 ] && grep -q 'data done' '$TMP/out'"
 FAKE_INDEX_STATUS=CREATING INDEX_WAIT_SECONDS=0 deploy 20-data.sh existing 0
 check "20-data does not add an index that is still being built, and says when it gives up" \
-  bash -c "[ $(updates) -eq 0 ] && grep -q 'ERROR: index processing-index is not ACTIVE' '$TMP/out'"
+  bash -c "[ $(updates) -eq 0 ] && grep -q 'ERROR: table therabrief-notes is not ACTIVE' '$TMP/out'"
 
 # The app secret: typed keys, generated service secret, nothing printed or on a command line.
 mkdir -p "$TMP/secret-tmp"

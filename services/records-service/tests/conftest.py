@@ -321,6 +321,7 @@ def patient(patient_id: str, therapist_id: str = "dev-t1") -> dict[str, str]:
 
 PROFILE = {
     "display_name": "Fake Dana",
+    "gender": "female",
     "treatment_approaches": ["CBT"],
     "focus_topics": ["sleep"],
     "index_event": "synthetic event",

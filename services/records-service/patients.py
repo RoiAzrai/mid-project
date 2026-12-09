@@ -1,7 +1,7 @@
 """Patient profile and recording consent, one consent per appointment."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
@@ -20,6 +20,7 @@ class PatientIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     display_name: ShortText  # a fake name: synthetic data only
+    gender: Literal["female", "male"]  # required on create
     treatment_approaches: Topics = []
     focus_topics: Topics = []
     index_event: str | None = Field(None, max_length=2000)
@@ -41,6 +42,7 @@ class AppointmentConsent(BaseModel):
 class Patient(BaseModel):
     patient_id: str
     display_name: str
+    gender: Literal["female", "male"] | None = None  # None only for a patient stored before this field
     treatment_approaches: list[str]
     focus_topics: list[str]
     index_event: str | None
