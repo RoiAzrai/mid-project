@@ -345,6 +345,61 @@ def test_a_history_bedrock_would_refuse_is_repaired(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "messages,expected",
+    [
+        # A failed answer goes with the question it answered.
+        (
+            [("user", "א"), ("assistant", NUMBERS_MESSAGE), ("user", "ב")],
+            [("user", ["ב"])],
+        ),
+        (
+            [
+                ("user", "א"),
+                ("assistant", "תשובה"),
+                ("user", "ב"),
+                ("assistant", ROUND_CAP_MESSAGE),
+                ("user", "ג"),
+            ],
+            [("user", ["א"]), ("assistant", ["תשובה"]), ("user", ["ג"])],
+        ),
+        (
+            [("user", "א"), ("assistant", "לא נמצא."), ("user", "ב")],
+            [("user", ["ב"])],
+        ),
+        (
+            [("user", "א"), ("assistant", "לא נמצא"), ("user", "ב")],
+            [("user", ["ב"])],
+        ),
+        (
+            [("user", "א"), ("assistant", f"לגבי {DANA_LEVI}: {ROUND_CAP_MESSAGE}"), ("user", "ב")],
+            [("user", ["ב"])],
+        ),
+        # The current question is never left out, even when the answer before it failed.
+        (
+            [("user", "א"), ("assistant", NUMBERS_MESSAGE)],
+            [("user", ["א"])],
+        ),
+        # A real answer that only contains the words stays.
+        (
+            [("user", "א"), ("assistant", "לא נמצא בנוהלי המרפאה תעריף."), ("user", "ב")],
+            [("user", ["א"]), ("assistant", ["לא נמצא בנוהלי המרפאה תעריף."]), ("user", ["ב"])],
+        ),
+    ],
+)
+def test_a_failed_answer_is_left_out_of_the_history(tmp_path, messages, expected):
+    setup = Setup(tmp_path, says("טוב."))
+    setup.graph.run(TOKEN, [ChatMessage(role=role, content=text) for role, text in messages])
+    sent = setup.model.calls[0]["messages"]
+    assert [(m["role"], [b["text"] for b in m["content"]]) for m in sent] == expected
+
+
+def test_an_escaped_quote_in_the_reply_is_a_plain_quote(tmp_path):
+    # The tool result is JSON, where a quote is written \" and a model can copy that.
+    setup = Setup(tmp_path, says('בסכנה מתקשרים למד\\"א לפי ההנחיה.'))
+    assert setup.run("מה עושים בחירום?").reply == 'בסכנה מתקשרים למד"א לפי ההנחיה.'
+
+
 def test_the_models_thinking_is_not_part_of_the_reply(tmp_path):
     setup = Setup(tmp_path, says("<thinking>שלב 7\nמתוך 9</thinking>\nשלום."))
     assert setup.run().reply == "שלום."

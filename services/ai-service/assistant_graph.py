@@ -22,7 +22,7 @@ from langsmith import tracing_context  # installed with langgraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant_model import AssistantModel
-from assistant_tools import AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
+from assistant_tools import NOT_FOUND, AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
 from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from schemas import AssistantReply, ChatMessage, HandbookSource
@@ -37,6 +37,7 @@ REWRITE_PROMPT = (
     "הפעל כלי כדי לקבל את הנתונים, או אמור במפורש שאין לך את המידע הזה. "
     "אל תשאיר משפט שהמספר הוסר ממנו (למשל \"פחות מ- שעות\" או \"נרשם ב-\")."
 )
+FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE)
 ONE_BRIEF_ONLY = (
     "get_patient_brief פועל פעם אחת בכל הודעה. ענה לפי התוצאה שכבר התקבלה. "
     "אם התבקש תקציר למטופל/ת נוסף/ת, אמור למטפל/ת שאפשר להציג תקציר של מטופל/ת אחד/ת בלבד "
@@ -143,10 +144,30 @@ def _week_result(week: WeekAppointments) -> dict:
     return result
 
 
+def _failed(content: str) -> bool:
+    """A fixed failure message, with or without a patient's name in front; or a bare "לא נמצא"."""
+    text = content.strip()
+    return text.endswith(FAILED_REPLIES) or text.rstrip(".") == NOT_FOUND
+
+
+def _without_failed_turns(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """A failed answer is left out with the question it answered, so the next answer does not copy
+    the failure. The current question, the last user message, is never left out."""
+    current = max((index for index, m in enumerate(messages) if m.role == "user"), default=-1)
+    kept: list[tuple[int, ChatMessage]] = []
+    for index, message in enumerate(messages):
+        if message.role == "assistant" and _failed(message.content):
+            if kept and kept[-1][1].role == "user" and kept[-1][0] != current:
+                kept.pop()
+            continue
+        kept.append((index, message))
+    return [message for _, message in kept]
+
+
 def _history(messages: list[ChatMessage]) -> list[dict]:
     """Converse takes turns that start with the user and alternate."""
     turns: list[dict] = []
-    for message in messages:
+    for message in _without_failed_turns(messages):
         if not turns and message.role != "user":
             continue
         if turns and turns[-1]["role"] == message.role:
@@ -204,7 +225,8 @@ class AssistantGraph:
             state = self._graph.invoke(
                 {"messages": _history(messages), "rounds": 0}, config, context=request
             )
-        reply, patient = state["reply"], request.patient
+        # Tool results are JSON, so a quote in a handbook text arrives as \" and a model can copy it.
+        reply, patient = state["reply"].replace('\\"', '"'), request.patient
         if patient and " ".join(patient.patient_name.split()) not in " ".join(reply.split()):
             reply = f"לגבי {patient.patient_name}: {reply}"
         return AssistantReply(
