@@ -26,7 +26,6 @@ const S3 = "https://bucket.s3.test/";
 const RECORDS = `http://records.test:8002/patients/patient-1/notes`;
 const TITLE = "פגישה א, 10:00";
 const UPLOAD = `העלאת ההקלטה: ${TITLE}`;
-const OPEN = `הקלטה וסיכום: ${TITLE}`;
 const APPROVE = `אישור הסיכום: ${TITLE}`;
 
 const NOTE = {
@@ -93,6 +92,12 @@ const upload = async (screen: Screen) => {
 };
 const click = async (screen: Screen, name: string) => {
   screen.click(name);
+  await settle();
+};
+/** Opens the appointment row the way the browser does: its toggle event, then the loads it starts. */
+const openRow = async (screen: Screen) => {
+  const row = screen.nodes().find((n) => n.type === "details")!;
+  (row.props.onToggle as (event: object) => void)({ currentTarget: { open: true } });
   await settle();
 };
 
@@ -205,7 +210,6 @@ describe("uploading a recording", () => {
     await click(screen, `המשך לעיבוד: ${TITLE}`);
     expect(calls()).toEqual([["POST", `${RECORDS}/${NOTE_ID}/uploaded`]]);
     expect(textOf(dialogOf(screen)!)).toContain("ההקלטה נשלחה לעיבוד");
-    expect(screen.find(OPEN)).toBeUndefined();
   });
 });
 
@@ -241,16 +245,19 @@ describe("a failed or withdrawn recording", () => {
     expect(screen.find(UPLOAD)).toBeDefined();
   });
 
-  it("offers no playback or transcript once withdrawn", () => {
+  it("offers no playback or transcript once withdrawn", async () => {
     const screen = open([session({ recording: recording({ status: "withdrawn", text: null, hasAudio: false, hasTranscript: false }) })]);
     expect(screen.text()).toContain("ההעלאה בוטלה כי ההסכמה להקלטה בוטלה.");
-    expect(screen.find(OPEN)).toBeUndefined();
+    await openRow(screen);
+    expect(screen.find("הצגת התמליל")).toBeUndefined();
+    expect(audioOf(screen)).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("says the files were deleted, and keeps the approved summary", () => {
+  it("says the files were deleted, and keeps the approved summary", async () => {
     const screen = open([ready({ status: "approved", filesDeleted: true, hasAudio: false, hasTranscript: false })]);
     expect(screen.text()).toContain("ההקלטה והתמליל נמחקו.");
-    screen.click(OPEN);
+    await openRow(screen);
     expect(screen.text()).toContain("SUMMARY-TEXT");
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -258,7 +265,7 @@ describe("a failed or withdrawn recording", () => {
   // Named: consent never hides a confirmed recording.
   it("keeps playback and transcript of a confirmed recording whatever the consent says", async () => {
     const screen = open([session({ recording: recording({ status: "approved" }), canUpload: false, consent: NONE })]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(audioOf(screen)).toBeDefined();
     expect(screen.find("הצגת התמליל")).toBeDefined();
     expect(screen.text()).toContain("SUMMARY-TEXT");
@@ -360,7 +367,7 @@ describe("the result view", () => {
     const screen = open([ready()]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(audioOf(screen)).toBeUndefined();
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(calls()).toEqual([["GET", `${RECORDS}/${NOTE_ID}/audio-url`]]);
     expect(audioOf(screen)!.props.src).toBe(`${S3}audio?sig=1`);
     expect(audioOf(screen)!.props.controls).toBe(true);
@@ -369,7 +376,7 @@ describe("the result view", () => {
 
   it("offers a new link when playback fails", async () => {
     const screen = open([ready()]);
-    await click(screen, OPEN);
+    await openRow(screen);
     (audioOf(screen)!.props.onError as () => void)();
     expect(screen.text()).toContain("לא ניתן לנגן את ההקלטה.");
     await click(screen, "טעינת ההקלטה מחדש");
@@ -379,27 +386,27 @@ describe("the result view", () => {
 
   it("shows the transcript by speaker and time, when asked", async () => {
     const screen = open([ready()]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(screen.text()).not.toContain("LINE-ONE");
     await click(screen, "הצגת התמליל");
     for (const part of ["דובר/ת 1", "דובר/ת 2", "LINE-ONE", "LINE-TWO", "1:15"]) expect(screen.text()).toContain(part);
   });
 
   it.each([
-    [OPEN, "/audio-url", "ההקלטה אינה זמינה."],
+    [undefined, "/audio-url", "ההקלטה אינה זמינה."],
     ["הצגת התמליל", "/transcript", "אין תמליל זמין להקלטה הזו."],
-  ])("shows a fixed message when %s is refused (409)", async (button, path, message) => {
+  ])("shows a fixed message when the link or transcript of the open row is refused (409) %s", async (button, path, message) => {
     services((url) => (url.endsWith(path) ? jsonResponse({ detail: "RAW-BODY" }, 409) : undefined));
     const screen = open([ready()]);
-    await click(screen, OPEN);
-    if (button !== OPEN) await click(screen, button);
+    await openRow(screen);
+    if (button) await click(screen, button);
     expect(alertText(screen)).toBe(message);
     expect(screen.text()).not.toContain("RAW-BODY");
   });
 
   it("approves a ready summary as it is, with no editing", async () => {
     const screen = open([ready()]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(screen.nodes().filter((n) => n.type === "textarea")).toEqual([]);
     expect(screen.find(/שיתוף/)).toBeUndefined(); // nothing to share before approval
     await click(screen, APPROVE);
@@ -410,14 +417,14 @@ describe("the result view", () => {
 
   it("approves a confirmed recording whatever the consent says", async () => {
     const screen = open([{ ...ready(), consent: NONE }]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(screen.find(APPROVE)!.props.disabled).toBe(false);
   });
 
   it("shows a fixed message when approval is refused (409)", async () => {
     services((url) => (url.endsWith("/approve") ? jsonResponse({ detail: "RAW-BODY" }, 409) : undefined));
     const screen = open([ready()]);
-    await click(screen, OPEN);
+    await openRow(screen);
     await click(screen, APPROVE);
     expect(alertText(screen)).toBe("לא ניתן לאשר: הסיכום אינו מוכן, או שמצבו השתנה.");
     expect(dialogOf(screen)).toBeUndefined();
@@ -425,13 +432,13 @@ describe("the result view", () => {
 
   it.each(["transcribing", "summarizing", "draft", "failed"] as const)("offers no sharing while %s", async (status) => {
     const screen = open([ready({ status })]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(screen.find(/שיתוף/)).toBeUndefined();
   });
 
   it("publishes an approved summary only after a confirmation", async () => {
     const screen = open([ready({ status: "approved" })]);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(screen.find(APPROVE)).toBeUndefined();
     screen.click(`שיתוף עם המטופל/ת: ${TITLE}`);
     expect(calls()).toHaveLength(1); // the audio link only
@@ -442,7 +449,7 @@ describe("the result view", () => {
 
   it("unshares at once", async () => {
     const screen = open([ready({ status: "approved", published: true })]);
-    await click(screen, OPEN);
+    await openRow(screen);
     await click(screen, `ביטול השיתוף: ${TITLE}`);
     expect(bodyOf(fetchMock.mock.calls.length - 1)).toEqual({ published: false });
   });
@@ -459,13 +466,19 @@ describe("a new recording on the same appointment", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("starts closed, with nothing of the recording it replaced", async () => {
+  it("does not play the recording it replaced, and plays the new one once it has audio", async () => {
     const sessions = [ready({ status: "failed" })];
     const screen = open(sessions);
-    await click(screen, OPEN);
+    await openRow(screen);
     expect(audioOf(screen)).toBeDefined();
-    sessions[0] = ready({ noteId: "20261202T090000000000Z-0123456789abcdef", status: "transcribing" });
-    expect(screen.find(OPEN)!.props["aria-expanded"]).toBe(false);
+    const NEW = "20261202T090000000000Z-0123456789abcdef";
+    sessions[0] = ready({ noteId: NEW, status: "uploaded", hasAudio: false, hasTranscript: false, text: null });
     expect(audioOf(screen)).toBeUndefined();
+    sessions[0] = ready({ noteId: NEW, status: "transcribing", hasTranscript: false, text: null });
+    effects = [];
+    screen.nodes();
+    for (const effect of effects) effect();
+    await settle();
+    expect(calls().at(-1)).toEqual(["GET", `${RECORDS}/${NEW}/audio-url`]);
   });
 });

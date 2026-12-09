@@ -100,6 +100,9 @@ describe("the patient page", () => {
     expect(html).toMatch(/<h1[^>]*><bdi>נועה דמו<\/bdi><\/h1>/);
     expect(html).toMatch(/<a[^>]*href="\/therapist\/patients"[^>]*>חזרה לרשימת המטופלים<\/a>/);
     expect(html.match(/<section/g)).toHaveLength(3); // brief, recordings, notes
+    // The recordings card is closed, and its summary counts the appointments (none here).
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(html).toMatch(/<details[^>]*><summary><h2[^>]*><span>פגישות והקלטות<\/span><span[^>]*>0 פגישות<\/span><\/h2><\/summary>/);
     expect(html).toMatch(/<h2[^>]*>סיכומים<\/h2><a[^>]*href="\/therapist\/patients\/patient-1\/new"[^>]*>צור סיכום<\/a>/);
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<textarea");
@@ -232,6 +235,8 @@ describe("the patient page", () => {
     );
     const html = await render();
     expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    // Named: the failed load is outside the closed card, so it shows without opening it.
+    expect(html.indexOf("לא הצלחנו לטעון את הפגישות")).toBeLessThan(html.indexOf("<details"));
     expect(html).toContain("מוכן לעיון");
     expect(html).toContain("תוכן לדוגמה");
     expect(html).not.toContain("RAW-BODY");

@@ -8,7 +8,7 @@ import { ApiError } from "../../../../lib/api/client";
 import { getBrief, getConsents, getPatient, listNotes } from "../../../../lib/api/records";
 import { briefView } from "../../../../lib/brief";
 import { getConfig } from "../../../../lib/config";
-import { sessionViews } from "../../../../lib/recordings";
+import { appointmentsLabel, sessionViews } from "../../../../lib/recordings";
 import { noteViews } from "../../../../lib/therapist-text";
 import { BriefSection } from "./BriefSection";
 import { loadPatient } from "./load-patient";
@@ -69,11 +69,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <BriefSection key={id} patientId={id} saved={loaded.brief} loadFailed={loaded.briefFailed} noteIds={noteIds} />
       </section>
       <section className={styles.card} aria-labelledby="recordings-title">
-        <h2 id="recordings-title" className={styles.head}>
-          פגישות והקלטות
-        </h2>
+        {/* Outside the card's details: a failed load is shown even while the card is closed. */}
         {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
-        <Recordings key={id} patientId={id} sessions={loaded.sessions} refreshMs={refreshSeconds * 1000} />
+        {/* Closed until opened: the appointments are listed in the summary's count, the rows open one by one. */}
+        <details className={styles.collapsible}>
+          <summary>
+            <h2 id="recordings-title" className={styles.head}>
+              <span>פגישות והקלטות</span>
+              <span className={styles.kind}>{appointmentsLabel(loaded.sessions.length)}</span>
+            </h2>
+          </summary>
+          <div className={styles.collapsibleBody}>
+            <Recordings key={id} patientId={id} sessions={loaded.sessions} refreshMs={refreshSeconds * 1000} />
+          </div>
+        </details>
       </section>
       <section className={styles.card} aria-labelledby="notes-title">
         <div className={styles.head}>

@@ -45,6 +45,23 @@ export const statusBadge = (status: Status) => STATUS[status];
 
 export const isProcessing = (status: Status) => status === "transcribing" || status === "summarizing";
 
+export type ConsentState = "none" | "therapist" | "patient" | "both";
+
+/** Which sides agreed to recording the appointment. The therapist is the viewer: "הסכמת המטפל/ת" is theirs. */
+export const consentState = ({ patient, therapist }: AppointmentConsent): ConsentState =>
+  patient && therapist ? "both" : therapist ? "therapist" : patient ? "patient" : "none";
+
+export const CONSENT_LABEL: Record<ConsentState, string> = {
+  none: "אין הסכמה להקלטה",
+  therapist: "הסכמת המטפל/ת בלבד",
+  patient: "הסכמת המטופל/ת בלבד",
+  both: "הסכמה משני הצדדים",
+};
+
+export const RECORDING_LABEL = { yes: "יש הקלטה", no: "אין הקלטה" } as const;
+
+export const appointmentsLabel = (count: number) => (count === 1 ? "פגישה אחת" : `${count} פגישות`);
+
 const ERROR_TEXT: Record<NonNullable<Note["error_code"]>, string> = {
   transcribe_failed: "התמלול נכשל.",
   transcribe_timeout: "התמלול נמשך זמן רב מדי והופסק.",
