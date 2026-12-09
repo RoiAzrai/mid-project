@@ -177,6 +177,77 @@ describe("sending a message", () => {
   });
 });
 
+describe("Enter sends the message", () => {
+  const key = (screen: Screen, over: object = {}) => {
+    const event = { key: "Enter", shiftKey: false, nativeEvent: {}, preventDefault: vi.fn(), ...over };
+    (input(screen).props.onKeyDown as (e: object) => void)(event);
+    return event;
+  };
+
+  it("sends on Enter and does not insert a new line", async () => {
+    answer(reply());
+    const screen = open();
+    type(screen, "שאלה");
+    const event = key(screen);
+    expect(event.preventDefault).toHaveBeenCalled();
+    await done(screen);
+    expect(sent()).toEqual({ messages: [{ role: "user", content: "שאלה" }] });
+  });
+
+  it("leaves Shift+Enter as a new line", () => {
+    const screen = open();
+    type(screen, "שאלה");
+    const event = key(screen, { shiftKey: true });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty box", ""],
+    ["spaces only", " \n  "],
+  ])("sends nothing on Enter for %s", (_, text) => {
+    const screen = open();
+    type(screen, text);
+    key(screen);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(messages(screen)).toEqual([]);
+  });
+
+  it.each([
+    ["isComposing on the event", { isComposing: true }],
+    ["isComposing on the native event", { nativeEvent: { isComposing: true } }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])("does not send while an IME is composing (%s)", (_, over) => {
+    const screen = open();
+    type(screen, "שאלה");
+    expect(key(screen, over).preventDefault).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not send a second message while a reply is pending", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    type(screen, "ראשונה");
+    key(screen);
+    type(screen, "שנייה");
+    key(screen);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the send button and shows the hint with the key names as code", () => {
+    const screen = open();
+    expect(screen.find(SEND)).toBeDefined();
+    const hint = screen.nodes().find((n) => n.props.id === "assistant-hint")!;
+    expect(textOf(hint)).toBe("Enter לשליחה, Shift+Enter לשורה חדשה");
+    expect(screen.nodes().filter((n) => n.type === "code").map(textOf)).toEqual(["Enter", "Shift+Enter"]);
+    expect(input(screen).props["aria-describedby"]).toBe("assistant-hint");
+  });
+});
+
 describe("the history sent to the server", () => {
   it("holds the earlier turns, each trimmed to 2000 characters", async () => {
     answer(reply({ reply: "א".repeat(2500) }));

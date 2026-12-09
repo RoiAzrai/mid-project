@@ -6,6 +6,7 @@ import { startTransition, useRef, useState } from "react";
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { EmptyState } from "../../../components/EmptyState";
+import { SendHint } from "../../../components/SendHint";
 import {
   ASSISTANT_MESSAGES,
   MESSAGE_MAX_CHARS,
@@ -14,6 +15,7 @@ import {
   type ChatMessage,
 } from "../../../lib/assistant";
 import { SUGGESTION_LABEL } from "../../../lib/brief";
+import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
 import shared from "../patients/[id]/patient.module.css";
 import { sendMessageAction } from "./actions";
@@ -101,8 +103,15 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
           maxLength={MESSAGE_MAX_CHARS}
           readOnly={waiting}
           value={draft}
+          aria-describedby="assistant-hint"
           onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (!isSendKey(event)) return;
+            event.preventDefault();
+            send();
+          }}
         />
+        <SendHint id="assistant-hint" />
         <Button onClick={send} disabled={waiting} aria-busy={waiting}>
           שליחת ההודעה
         </Button>
