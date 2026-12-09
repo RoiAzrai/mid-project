@@ -96,6 +96,7 @@ class _Request:
 
     token: str = field(repr=False)
     report: AssistantReport
+    today: str = ""  # the date text the model got
     patient: PatientBrief | None = None
     handbook_sources: list[HandbookSource] = field(default_factory=list)
     # The digits in every tool result of this message.
@@ -178,7 +179,9 @@ class AssistantGraph:
         """The reply to the last message. A service or model failure raises."""
         for name in OLD_TRACING_VARS:
             os.environ.pop(name, None)
-        request = _Request(token, report or AssistantReport())
+        today = self._model.today()
+        # The digits of the date text count as known, like those of a tool result.
+        request = _Request(token, report or AssistantReport(), today, numbers=set(_numbers(today)))
         # Two steps a round, and room for the rewrite. This wins over the environment.
         config = {"recursion_limit": 2 * self._max_rounds + 20}
         with tracing_context(enabled=False):
@@ -209,7 +212,7 @@ class AssistantGraph:
         return graph.compile()
 
     def _call_model(self, state: _State, runtime: Runtime[_Request]) -> _State:
-        response = self._model.converse(state["messages"])
+        response = self._model.converse(state["messages"], runtime.context.today)
         usage = response.get("usage") or {}
         report = runtime.context.report
         report.input_tokens += usage.get("inputTokens", 0)

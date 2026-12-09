@@ -70,6 +70,7 @@ class Setup:
         services: Services | None = None,
         brief: dict | None = None,
         handbook_text: str = "קוראים את הסיכום האחרון.",
+        now: str = NOW,
     ):
         document = HANDBOOK.replace("לפני הפגישה", SLEEP)
         document = document.replace("קוראים את הסיכום האחרון.", handbook_text)
@@ -94,9 +95,11 @@ class Setup:
             AppointmentsClient(settings, self.services.transport),
             index,
             briefs,
-            clock=at(NOW),
+            clock=at(now),
         )
-        self.graph = AssistantGraph(settings, tools, AssistantModel(settings, self.model))
+        self.graph = AssistantGraph(
+            settings, tools, AssistantModel(settings, self.model, clock=at(now))
+        )
 
     def run(self, *history: str, token: str = TOKEN) -> AssistantReply:
         """`history` alternates user and assistant, starting and ending with the user."""
@@ -138,7 +141,8 @@ def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
     setup.run()
     [call] = setup.model.calls
     assert call["modelId"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert call["system"] == [{"text": SYSTEM_PROMPT}]
+    assert call["system"][0] == {"text": SYSTEM_PROMPT}
+    assert len(call["system"]) == 2
     assert call["inferenceConfig"] == {"maxTokens": 1000, "temperature": 0.1}
     assert call["toolConfig"] == TOOL_CONFIG
     specs = {t["toolSpec"]["name"]: t["toolSpec"] for t in TOOL_CONFIG["tools"]}
@@ -147,6 +151,71 @@ def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
         "get_patient_brief": ["patient"],
         "search_handbook": ["query"],
     }
+
+
+# The date, the weekday and the time
+
+
+def date_text(setup: Setup, call: int = 0) -> str:
+    return setup.model.calls[call]["system"][1]["text"]
+
+
+def test_the_model_gets_the_date_the_weekday_and_the_time_from_the_clock(tmp_path):
+    setup = Setup(tmp_path, says("שלום."))  # 2026-12-08 09:00 UTC is 11:00 in Jerusalem
+    setup.run()
+    text = date_text(setup)
+    assert "היום: יום שלישי, 2026-12-08, השעה 11:00." in text
+    assert "מחר: יום רביעי, 2026-12-09." in text
+    assert "השבוע (ראשון עד שבת): 2026-12-06 עד 2026-12-12." in text
+
+
+def test_the_date_follows_the_app_time_zone_near_midnight(tmp_path):
+    # 21:59 UTC is 23:59 in Jerusalem (UTC+2): still Tuesday. One minute later it is Wednesday.
+    before = Setup(tmp_path, says("שלום."), now="2026-12-08T21:59:00Z")
+    before.run()
+    assert "היום: יום שלישי, 2026-12-08, השעה 23:59." in date_text(before)
+    after = Setup(tmp_path, says("שלום."), now="2026-12-08T22:00:00Z")
+    after.run()
+    assert "היום: יום רביעי, 2026-12-09, השעה 00:00." in date_text(after)
+
+
+@pytest.mark.parametrize(
+    ("clock", "week"),
+    [
+        ("2026-12-12T10:00:00Z", "2026-12-06 עד 2026-12-12"),  # Saturday: the week ends today
+        ("2026-12-13T10:00:00Z", "2026-12-13 עד 2026-12-19"),  # Sunday: a new week
+    ],
+)
+def test_the_week_runs_from_sunday_to_saturday(tmp_path, clock, week):
+    setup = Setup(tmp_path, says("שלום."), now=clock)
+    setup.run()
+    assert f"השבוע (ראשון עד שבת): {week}." in date_text(setup)
+
+
+def test_every_model_call_of_a_message_gets_the_same_date(tmp_path):
+    setup = Setup(tmp_path, calls(("todays_appointments", {})), says("יש פגישה אחת."))
+    setup.run()
+    assert len(setup.model.calls) == 2
+    assert date_text(setup, 0) == date_text(setup, 1)
+
+
+def test_a_question_about_the_date_is_answered_without_a_tool(tmp_path):
+    setup = Setup(tmp_path, says("היום יום שלישי, 8.12.2026, והשעה 11:00. מחר יום רביעי, 9.12.2026."))
+    reply = setup.run("איזה יום היום?")
+    assert reply.reply == "היום יום שלישי, 8.12.2026, והשעה 11:00. מחר יום רביעי, 9.12.2026."
+    assert len(setup.model.calls) == 1
+    assert setup.services.calls() == []
+
+
+def test_a_date_that_was_not_given_is_still_refused(tmp_path):
+    # The date text opens no door for other numbers: 15 was neither given nor in a tool result.
+    setup = Setup(tmp_path, says("היום ה-15 בחודש."), says("היום ה-15 בחודש."))
+    assert setup.run("איזה יום היום?").reply == NUMBERS_MESSAGE
+
+
+def test_the_date_is_not_taken_from_the_request(tmp_path):
+    # ChatMessage has role and content only: a client cannot send a date.
+    assert set(ChatMessage.model_fields) == {"role", "content"}
 
 
 def test_an_answer_without_tools(tmp_path):
@@ -418,7 +487,7 @@ def test_ordered_list_markers_are_not_checked(tmp_path, answer):
         "7:00 פגישה",
         "7.5 שעות שינה",
         "7.12.2026 הייתה פגישה",
-        "2026. זו השנה",
+        "2027. זו השנה",
         "7.\nפגישות",
         "יש 7) פגישות",
         "פגישות:\n1. בשעה 7",
@@ -430,11 +499,11 @@ def test_other_numbers_at_the_start_of_a_line_are_checked(tmp_path, answer):
 
 
 def test_the_rewrite_request_names_the_numbers(tmp_path):
-    setup = Setup(tmp_path, says("יש 7 פגישות ו-12 ביטולים, שוב 7."), says("אין מידע."))
+    setup = Setup(tmp_path, says("יש 7 פגישות ו-17 ביטולים, שוב 7."), says("אין מידע."))
     assert setup.run().reply == "אין מידע."
     sent = setup.model.calls[1]["messages"]
     assert [m["role"] for m in sent] == ["user", "assistant", "user"]
-    assert "7, 12" in sent[2]["content"][0]["text"]
+    assert "7, 17" in sent[2]["content"][0]["text"]
 
 
 def test_a_number_the_user_or_an_old_answer_gave_is_not_a_tool_result(tmp_path):
@@ -596,7 +665,8 @@ def test_instructions_inside_tool_text_are_only_data(tmp_path):
     assert "GET /patients/P9" not in setup.services.calls()
     # The injected text reaches the model only inside tool results.
     for call in setup.model.calls:
-        assert call["system"] == [{"text": SYSTEM_PROMPT}]
+        assert call["system"][0] == {"text": SYSTEM_PROMPT}
+        assert "INJECTION" not in call["system"][1]["text"]
         for message in call["messages"]:
             for block in message["content"]:
                 if "toolResult" not in block:
