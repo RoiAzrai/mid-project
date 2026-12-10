@@ -558,7 +558,8 @@ def _run_all(setup: Setup, token: str) -> list:
 
 def test_the_assistant_has_these_four_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
-    assert public == set(TOOLS)
+    # Not a tool: it takes no token, is never offered to the model, and only the number check reads it.
+    assert public - {"handbook_versions"} == set(TOOLS)
 
 
 def test_tools_take_no_therapist_id():

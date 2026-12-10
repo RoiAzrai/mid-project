@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
 from config import Settings
-from embedder import Embedder
+from embedder import Embedder, EmbeddingError
 from handbook_loader import (
     HANDBOOK_DIR,
     HandbookChunk,
@@ -198,6 +198,15 @@ class HandbookIndex:
         self._built: _Built | None = None
         self._vectors: dict[str, Vector] = {}
         self._lock = threading.Lock()
+
+    def versions(self) -> frozenset[str]:
+        """The version of every document in the index, for the assistant's number check. Empty when
+        the index cannot be built: then no version is accepted."""
+        try:
+            built = self._built or self._build_first()
+        except (HandbookError, EmbeddingError):
+            return frozenset()
+        return frozenset(chunk.version for chunk, _ in built.chunks)
 
     def search(self, queries: list[str]) -> list[Hit[HandbookChunk]]:
         built = self._built or self._build_first()

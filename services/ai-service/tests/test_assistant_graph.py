@@ -28,12 +28,13 @@ from brief_fakes import BRIEF_ENV, HANDBOOK, FakeModel, draft, sentence
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
 from appointments_client import AppointmentsClient, AppointmentsError
-from assistant_graph import NUMBERS_MESSAGE, ROUND_CAP_MESSAGE, AssistantGraph
+from assistant_graph import HANDBOOK_UNAVAILABLE, NUMBERS_MESSAGE, ROUND_CAP_MESSAGE, AssistantGraph
 from assistant_model import FORMAT_TEXT, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
 from assistant_tools import NO_ACCESS, NOT_FOUND, AssistantTools
 from brief_graph import BriefGraph
 from brief_writer import BriefWriter
 from config import get_settings
+from embedder import EmbeddingError
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient, RecordsError
 from schemas import AssistantReply, ChatMessage
@@ -80,6 +81,7 @@ class Setup:
         self.model = FakeModel(*answers)
         self.writer = FakeModel(brief or draft())
         embedder = FakeEmbedder()
+        self.embedder = embedder
         records = RecordsClient(settings, self.services.transport)
         index = HandbookIndex(settings, embedder, directory)
         briefs = BriefGraph(
@@ -699,7 +701,8 @@ def test_a_policy_the_handbook_does_not_state_is_reported_as_missing(tmp_path):
     setup = Setup(tmp_path, calls(handbook(WORK)), says(answer))
     reply = setup.run("מה הנוהל לגבי תשלום על ביטול?")
     assert reply.reply == answer
-    assert setup.results() == [{"chunks": []}]
+    # The search the graph ran itself comes first, then the model's own.
+    assert setup.results() == [{"chunks": []}, {"chunks": []}]
     assert "רק אם הם מופיעים בתוצאת search_handbook" in SYSTEM_PROMPT
     assert "זה לא מופיע בנוהלי המרפאה" not in date_text(setup)
 
@@ -964,3 +967,81 @@ def test_replies_and_messages_hide_content_in_repr():
     reply = AssistantReply(reply=YOAV, patient_id=None, brief=None, handbook_sources=[])
     message = ChatMessage(role="user", content=YOAV)
     assert YOAV not in repr(reply) + repr(message)
+
+
+# Handbook questions: the search runs in code, and the number check knows the handbook's versions
+
+HANDBOOK_QUESTION = f"לפי נוהלי המרפאה, מה הכללים ל{SLEEP}?"
+
+
+def searches(setup: Setup, call: int = 0) -> list[str]:
+    """The queries of the search_handbook tool calls the model was sent by the given call."""
+    return [
+        block["toolUse"]["input"]["query"]
+        for message in setup.model.calls[call]["messages"]
+        for block in message["content"]
+        if "toolUse" in block and block["toolUse"]["name"] == "search_handbook"
+    ]
+
+
+def test_a_handbook_question_is_searched_before_the_model_even_with_old_answers(tmp_path):
+    setup = Setup(tmp_path, says("לפי נוהל לדוגמה, הכללים הם כך."))
+    reply = setup.run("מה יש היום?", "אין לי מידע על כך.", HANDBOOK_QUESTION)
+    assert len(setup.model.calls) == 1  # no tool call: the search was already in the transcript
+    assert searches(setup) == [HANDBOOK_QUESTION]
+    assert setup.results() == [
+        {
+            "chunks": [
+                {
+                    "title": "נוהל לדוגמה",
+                    "section": SLEEP,
+                    "version": "2.1",
+                    "text": "קוראים את הסיכום האחרון.",
+                }
+            ]
+        }
+    ]
+    assert [s.model_dump()["doc_id"] for s in reply.handbook_sources] == ["sample"]
+
+
+def test_a_question_without_the_handbook_word_is_not_searched(tmp_path):
+    setup = Setup(tmp_path, calls(TODAY), says("אין פגישות."))
+    setup.run("מה הפגישות שלי היום?")
+    assert len(setup.model.calls) == 2
+    assert all(searches(setup, call) == [] for call in (0, 1))
+    assert setup.results(call=1)[0]["count"] == 1  # the appointment tool ran instead
+
+
+def test_the_handbook_search_is_not_a_tool_round(tmp_path):
+    setup = Setup(tmp_path, calls(TODAY))  # the model never stops asking for appointments
+    assert setup.run(HANDBOOK_QUESTION).reply == ROUND_CAP_MESSAGE
+    assert len(setup.model.calls) == 4
+    assert setup.services.calls().count("GET /slots") == 3
+
+
+def test_a_handbook_search_that_fails_gives_a_fixed_text_and_no_model_call(tmp_path):
+    setup = Setup(tmp_path, says("לפי הנוהל, כך."))
+    setup.embedder.error = EmbeddingError("embedding failed")
+    reply = setup.run(HANDBOOK_QUESTION)
+    assert reply.reply == HANDBOOK_UNAVAILABLE
+    assert reply.handbook_sources == []
+    assert setup.model.calls == []
+
+
+@pytest.mark.parametrize("answer", ["גרסה 2.1 ו-48 שעות לתיעוד.", "גרסה 3.4.", "יש 2.1 פגישות."])
+def test_a_number_that_is_not_a_handbook_version_still_fails(tmp_path, answer):
+    setup = Setup(tmp_path, says(answer), says(answer))  # the rewrite repeats it
+    assert setup.run().reply == NUMBERS_MESSAGE
+
+
+def test_a_handbook_version_after_the_word_version_passes_without_a_search(tmp_path):
+    answer = "לפי נוהלי המרפאה: נוהל לדוגמה, גרסה 2.1."
+    setup = Setup(tmp_path, says(answer))
+    assert setup.run().reply == answer
+    assert len(setup.model.calls) == 1
+
+
+def test_without_the_handbook_index_no_version_passes(tmp_path):
+    setup = Setup(tmp_path, says("גרסה 2.1."), says("גרסה 2.1."))
+    setup.embedder.error = EmbeddingError("embedding failed")
+    assert setup.run().reply == NUMBERS_MESSAGE

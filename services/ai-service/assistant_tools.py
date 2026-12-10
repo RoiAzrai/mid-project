@@ -256,6 +256,10 @@ class AssistantTools:
             raise
         return PatientBrief(patient_id, matches[0].display_name, brief)
 
+    def handbook_versions(self) -> frozenset[str]:
+        """The versions of the handbook documents: numbers a reply may give (see the graph's check)."""
+        return self._handbook_index.versions()
+
     def search_handbook(
         self, query: str, retrieved: list[tuple[str, float]] | None = None
     ) -> list[HandbookChunk]:

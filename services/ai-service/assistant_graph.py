@@ -25,6 +25,8 @@ from assistant_model import AssistantModel
 from assistant_tools import NOT_FOUND, AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
 from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
+from embedder import EmbeddingError
+from handbook_loader import HandbookError
 from schemas import AssistantReply, ChatMessage, HandbookSource
 from summarizer import InvalidOutput
 
@@ -37,7 +39,12 @@ REWRITE_PROMPT = (
     "הפעל כלי כדי לקבל את הנתונים, או אמור במפורש שאין לך את המידע הזה. "
     "אל תשאיר משפט שהמספר הוסר ממנו (למשל \"פחות מ- שעות\" או \"נרשם ב-\")."
 )
-FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE)
+HANDBOOK_UNAVAILABLE = "לא הצלחתי לבדוק את נוהלי המרפאה עכשיו. נסו שוב בעוד רגע."
+FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE, HANDBOOK_UNAVAILABLE)
+# A message with this word is a handbook question: "נוהלי" contains it too.
+HANDBOOK_WORD = "נוהל"
+# The id of the search the graph runs itself, before the model: it is shown to the model as a tool call.
+FIRST_SEARCH_ID = "handbook-first"
 ONE_BRIEF_ONLY = (
     "get_patient_brief פועל פעם אחת בכל הודעה. ענה לפי התוצאה שכבר התקבלה. "
     "אם התבקש תקציר למטופל/ת נוסף/ת, אמור למטפל/ת שאפשר להציג תקציר של מטופל/ת אחד/ת בלבד "
@@ -125,6 +132,18 @@ def _numbers(text: str) -> dict[str, str]:
     """Each run of digits by its value, so "09" and "9" are the same number."""
     runs = re.findall(r"\d+", text)
     return {"".join(str(int(digit)) for digit in run).lstrip("0") or "0": run for run in runs}
+
+
+def _unknown(body: str, numbers: set[str]) -> list[str]:
+    """The numbers written in `body` that no tool result of this message gave, as written."""
+    return [written for value, written in _numbers(body).items() if value not in numbers]
+
+
+def _without_versions(text: str, versions: frozenset[str]) -> str:
+    """Takes out a handbook version written after "גרסה", such as "גרסה 1.0". Only that: "48" stays."""
+    for version in sorted(versions, key=len, reverse=True):
+        text = re.sub(rf"גרסה[\s:]*{re.escape(version)}(?!\d)", " ", text)
+    return text
 
 
 def _values(result) -> str:
@@ -222,8 +241,17 @@ class AssistantGraph:
         # Two steps a round, and room for the rewrite. This wins over the environment.
         config = {"recursion_limit": 2 * self._max_rounds + 20}
         with tracing_context(enabled=False):
+            try:
+                first_search = self._handbook_first(request, messages)
+            except (EmbeddingError, HandbookError):
+                # A fixed text, and the model is not asked to answer from the history alone.
+                return AssistantReply(
+                    reply=HANDBOOK_UNAVAILABLE, patient_id=None, brief=None, handbook_sources=[]
+                )
             state = self._graph.invoke(
-                {"messages": _history(messages), "rounds": 0}, config, context=request
+                {"messages": [*_history(messages), *first_search], "rounds": 0},
+                config,
+                context=request,
             )
         # Tool results are JSON, so a quote in a handbook text arrives as \" and a model can copy it.
         reply, patient = state["reply"].replace('\\"', '"'), request.patient
@@ -264,6 +292,36 @@ class AssistantGraph:
         if calls and state["rounds"] >= self._max_rounds:
             update["reply"] = ROUND_CAP_MESSAGE
         return update
+
+    def _handbook_first(self, request: _Request, messages: list[ChatMessage]) -> list[dict]:
+        """A question about the handbook is searched in code before the model. The search is put in
+        the transcript as the model's own tool call and result, so its chunks, sources and numbers
+        belong to this message, whatever the old answers say. Other messages: nothing."""
+        if not messages or messages[-1].role != "user" or HANDBOOK_WORD not in messages[-1].content:
+            return []
+        query = messages[-1].content
+        request.report.tools.append("search_handbook")
+        result = self._search_handbook(request, query)
+        request.numbers |= _numbers(_values(result)).keys()
+        return [
+            {
+                "role": "assistant",
+                "content": [
+                    {"toolUse": {"toolUseId": FIRST_SEARCH_ID, "name": "search_handbook", "input": {"query": query}}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": FIRST_SEARCH_ID,
+                            "content": [{"text": json.dumps(result, ensure_ascii=False)}],
+                        }
+                    }
+                ],
+            },
+        ]
 
     def _after_model(self, state: _State) -> str:
         if "reply" in state:
@@ -349,11 +407,12 @@ class AssistantGraph:
         }
 
     def _check(self, state: _State, runtime: Runtime[_Request]) -> _State:
-        unknown = [
-            written
-            for value, written in _numbers(LIST_MARKER.sub("", state["text"])).items()
-            if value not in runtime.context.numbers
-        ]
+        body = LIST_MARKER.sub("", state["text"])
+        unknown = _unknown(body, runtime.context.numbers)
+        if unknown:
+            # Only now is the index read: a reply with no unknown number costs nothing.
+            body = _without_versions(body, self._tools.handbook_versions())
+            unknown = _unknown(body, runtime.context.numbers)
         if not unknown:
             return {"reply": state["text"]}
         if state.get("rewritten"):
