@@ -59,6 +59,9 @@ const BRIEF = {
   suggestions: [{ text: "SUGGESTION-ONE", sources: [{ doc_id: "DOC-ID", title: "הכנה לפגישה", section: "לפני הפגישה", version: "1.2" }] }],
 };
 const EMPTY_BRIEF = { ...BRIEF, status: "not_enough_information" as const, record_sentences: [], suggestions: [] };
+// What a screen reader says for a source number.
+const FIRST = "מקור 1: רשומה מ-1 בדצמבר 2026";
+const SECOND = "מקור 2: רשומה מ-24 בנובמבר 2026";
 const view = (brief: object = BRIEF) => briefView({ ...BRIEF, ...brief }, "Asia/Jerusalem");
 
 type Props = Parameters<typeof BriefSection>[0];
@@ -67,6 +70,8 @@ const open = (over: Partial<Props> = {}) =>
 type Screen = ReturnType<typeof mount>;
 const alertText = (screen: Screen) => screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("");
 const links = (screen: Screen) => screen.nodes().filter((n) => n.type === "a");
+const sourceList = (screen: Screen) =>
+  screen.nodes().filter((n) => n.type === "ol" && n.props["aria-label"] === "מקורות").flatMap((n) => n.children);
 const done = (screen: Screen) => vi.waitFor(() => expect(screen.find(CREATE)!.props["aria-busy"]).toBe(false));
 const create = async (screen: Screen) => {
   screen.click(CREATE);
@@ -89,18 +94,40 @@ afterEach(() => {
 });
 
 describe("the brief section", () => {
-  it("shows every sentence with its sources", () => {
+  it("joins the sentences into one paragraph, in order, each followed by its source numbers", () => {
     const screen = open({ saved: view(), noteIds: [NOTE_ID, OTHER_ID] });
-    const items = screen.nodes().filter((n) => n.type === "li").slice(0, 2).map(textOf);
-    expect(items[0]).toBe("SENTENCE-ONEרשומה מ-1 בדצמבר 2026");
-    expect(items[1]).toBe("SENTENCE-TWOרשומה מ-1 בדצמבר 2026רשומה מ-24 בנובמבר 2026");
-    expect(links(screen).map((a) => a.props.href)).toEqual([`#note-${NOTE_ID}`, `#note-${NOTE_ID}`, `#note-${OTHER_ID}`]);
+    const paragraphs = screen.nodes().filter((n) => n.type === "p" && textOf(n).includes("SENTENCE"));
+    expect(paragraphs.map(textOf)).toEqual(["SENTENCE-ONE1 SENTENCE-TWO12"]);
+    expect(links(screen).slice(0, 3).map((a) => [textOf(a), a.props.href, a.props["aria-label"]])).toEqual([
+      ["1", `#note-${NOTE_ID}`, FIRST],
+      ["1", `#note-${NOTE_ID}`, FIRST],
+      ["2", `#note-${OTHER_ID}`, SECOND],
+    ]);
   });
 
-  it("does not link to a note that is not on the page", () => {
+  it("lists each source once under the paragraph, with the same numbers", () => {
+    const screen = open({ saved: view(), noteIds: [NOTE_ID, OTHER_ID] });
+    expect(screen.text()).toContain("מקורות:");
+    expect(sourceList(screen).map(textOf)).toEqual(["1. רשומה מ-1 בדצמבר 2026", "2. רשומה מ-24 בנובמבר 2026"]);
+    expect(links(screen).slice(3).map((a) => a.props.href)).toEqual([`#note-${NOTE_ID}`, `#note-${OTHER_ID}`]);
+  });
+
+  it("counts sources by note id, not by date: two notes of one day are two sources", () => {
+    const sources = [NOTE_ID, OTHER_ID].map((note_id) => ({ note_id, note_date: "2026-12-01" }));
+    const screen = open({ saved: view({ record_sentences: [{ text: "SENTENCE-ONE", sources }] }) });
+    expect(sourceList(screen).map(textOf)).toEqual(["1. רשומה מ-1 בדצמבר 2026", "2. רשומה מ-1 בדצמבר 2026"]);
+  });
+
+  it("has no source list without record sentences", () => {
+    expect(open({ saved: view(EMPTY_BRIEF) }).text()).not.toContain("מקורות:");
+  });
+
+  it("does not link to a note that is not on the page, and still names it to a screen reader", () => {
     const screen = open({ saved: view(), noteIds: [] });
     expect(links(screen)).toEqual([]);
     expect(screen.text()).toContain("רשומה מ-24 בנובמבר 2026");
+    const hidden = screen.nodes().filter((n) => n.props.className === "visually-hidden").map(textOf);
+    expect(hidden).toEqual([FIRST, FIRST, SECOND]);
   });
 
   // Named: a handbook suggestion is labelled and has its document, section and version.

@@ -420,9 +420,9 @@ describe("a brief and handbook sources in a reply", () => {
     const screen = open();
     await send(screen, "תקציר לנועה");
     const links = screen.nodes().filter((n) => n.type === "a");
-    expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([
-      [`/therapist/patients/patient-1#note-${NOTE_ID}`, "_blank", "noopener"],
-    ]);
+    // The number after the sentence, then the same source in the list under the brief.
+    const link = [`/therapist/patients/patient-1#note-${NOTE_ID}`, "_blank", "noopener"];
+    expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([link, link]);
   });
 
   it("shows the handbook sources under the suggestion label", async () => {

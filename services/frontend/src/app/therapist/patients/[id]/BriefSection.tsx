@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { startTransition, useRef, useState } from "react";
+import { Fragment, startTransition, useRef, useState } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
@@ -70,6 +70,12 @@ type BriefTextProps = {
 
 /** A brief with its sources and the labelled suggestions. The assistant shows it too. */
 export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
+  // Each note once, numbered in the order it is first cited.
+  const sources = [...new Map(brief.sentences.flatMap((s) => s.sources).map((s) => [s.noteId, s])).values()];
+  const numbers = new Map(sources.map((source, at) => [source.noteId, at + 1]));
+  const href = (noteId: string) =>
+    notesPage || noteIds.includes(noteId) ? `${notesPage ?? ""}#note-${noteId}` : undefined;
+  const newTab = { target: notesPage && "_blank", rel: notesPage && "noopener" };
   return (
     <>
       <p className={styles.note}>
@@ -77,34 +83,49 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
       </p>
       {!brief.enough && <EmptyState>{BRIEF_MESSAGES.notEnough}</EmptyState>}
       {brief.sentences.length > 0 && (
-        <ul className={styles.list}>
-          {brief.sentences.map((sentence, at) => (
-            <li key={at} className={styles.item}>
-              <p dir="auto" className={styles.text}>
+        <>
+          <p dir="auto" className={`${styles.text} ${styles.paragraph}`}>
+            {brief.sentences.map((sentence, at) => (
+              <Fragment key={at}>
+                {at > 0 && " "}
                 {sentence.text}
-              </p>
-              <div className={styles.sources}>
-                {sentence.sources.map((source) =>
-                  notesPage || noteIds.includes(source.noteId) ? (
-                    <a
-                      key={source.noteId}
-                      href={`${notesPage ?? ""}#note-${source.noteId}`}
-                      target={notesPage && "_blank"}
-                      rel={notesPage && "noopener"}
-                      className={styles.chip}
-                    >
-                      רשומה מ-{source.day}
+                {sentence.sources.map((source) => {
+                  const number = numbers.get(source.noteId);
+                  const name = `מקור ${number}: רשומה מ-${source.day}`;
+                  const link = href(source.noteId);
+                  return link ? (
+                    <a key={source.noteId} href={link} {...newTab} className={styles.marker} aria-label={name}>
+                      {number}
                     </a>
                   ) : (
-                    <span key={source.noteId} className={styles.chip}>
-                      רשומה מ-{source.day}
+                    <span key={source.noteId} className={styles.marker}>
+                      <span aria-hidden="true">{number}</span>
+                      <span className="visually-hidden">{name}</span>
                     </span>
-                  ),
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </p>
+          <p className={styles.sourcesTitle}>מקורות:</p>
+          <ol className={styles.sourceList} aria-label="מקורות">
+            {sources.map((source, at) => {
+              const label = `${at + 1}. רשומה מ-${source.day}`;
+              const link = href(source.noteId);
+              return (
+                <li key={source.noteId}>
+                  {link ? (
+                    <a href={link} {...newTab} className={styles.chip}>
+                      {label}
+                    </a>
+                  ) : (
+                    <span className={styles.chip}>{label}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
       {brief.suggestions.length > 0 && (
         <aside className={styles.suggestions} aria-label={SUGGESTION_LABEL}>

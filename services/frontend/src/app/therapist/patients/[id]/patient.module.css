@@ -99,6 +99,48 @@
   font-size: var(--text-sm);
 }
 
+/* The brief as one paragraph. The lines are spaced so the source numbers of two lines do not touch. */
+.paragraph {
+  margin-block-start: var(--s3);
+  line-height: 2.1;
+}
+
+/* A source number after a sentence: small to read, at least 24px to press. */
+.marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  margin-inline-start: var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  font-size: var(--text-sm);
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: middle;
+}
+
+.marker:hover {
+  border-color: currentColor;
+}
+
+.sourcesTitle {
+  margin-block-start: var(--s3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.sourceList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Handbook procedure, kept apart from what the records say. */
 .suggestions {
   margin-block-start: var(--s4);
