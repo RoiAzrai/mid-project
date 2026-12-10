@@ -208,7 +208,8 @@ def test_a_zero_vector_matches_nothing(monkeypatch):
     assert index.search("P1", ["query"]) == []
 
 
-def test_records_top_k_is_the_total_over_all_queries_best_first(monkeypatch):
+def test_records_search_ranks_every_chunk_by_its_best_query_with_no_cap(monkeypatch):
+    # The brief's size budget, not a count, decides how many of them it takes.
     monkeypatch.setenv("RAG_RECORDS_TOP_K", "2")
     vectors = {"q-sleep": [1, 0], "q-work": [0, 1], "best": [1, 0], "second": [1, 9], "third": [1, 1]}
     index = records(FakeEmbedder(vectors))
@@ -216,8 +217,56 @@ def test_records_top_k_is_the_total_over_all_queries_best_first(monkeypatch):
 
     hits = index.search("P1", ["q-sleep", "q-work"])
 
-    assert [hit.chunk.text for hit in hits] == ["best", "second"]
-    assert hits[0].score > hits[1].score
+    assert [hit.chunk.text for hit in hits] == ["best", "second", "third"]
+    assert hits[0].score > hits[1].score > hits[2].score
+
+
+def test_records_search_can_skip_notes():
+    index = records()
+    index.sync("P1", [note(1, f"{SLEEP} א"), note(2, f"{SLEEP} ב")])
+
+    hits = index.search("P1", [SLEEP], skip={note(2).note_id})
+
+    assert [hit.chunk.text for hit in hits] == [f"{SLEEP} א"]
+
+
+# Whole notes
+
+
+def test_notes_are_every_indexed_note_whole_oldest_first():
+    index = records()
+    index.sync(
+        "P1",
+        [
+            note(1, "שלישית", created_at="2026-12-03T07:00:00Z"),
+            note(2, "ראשונה", homework="יומן", created_at="2026-11-01T07:00:00+00:00"),
+            note(3, "טיוטה", status="draft", created_at="2026-12-04T07:00:00Z"),
+            note(4, "מתקציר", from_brief=True, created_at="2026-12-05T07:00:00Z"),
+            note(5, None, created_at="2026-12-06T07:00:00Z"),
+            note(6, "שנייה", created_at="2026-12-01T21:00:00.000000+00:00"),
+        ],
+    )
+
+    notes = index.notes("P1")
+
+    assert [n.text for n in notes] == ["ראשונה\n\nמשימות בית:\nיומן", "שנייה", "שלישית"]
+    assert [n.note_id for n in notes] == [note(n).note_id for n in (2, 6, 1)]
+    assert notes[0].created_at == "2026-11-01T07:00:00+00:00"
+    assert index.notes("P2") == []
+
+
+def test_notes_of_the_same_time_are_in_note_id_order():
+    index = records()
+    index.sync("P1", [note(2, "ב"), note(1, "א")])
+
+    assert [n.text for n in index.notes("P1")] == ["א", "ב"]
+
+
+def test_a_whole_note_never_shows_its_text_in_repr():
+    index = records()
+    index.sync("P1", [note(text="synthetic-never-log")])
+
+    assert "never-log" not in repr(index.notes("P1"))
 
 
 def test_no_queries_find_nothing():
@@ -314,3 +363,4 @@ def test_a_note_saved_from_a_brief_stays_out_after_an_edit():
     index.sync("P1", [edited, note(2, WORK)])
 
     assert found(index, queries=(SLEEP, WORK)) == [WORK]
+    assert [n.text for n in index.notes("P1")] == [WORK]

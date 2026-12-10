@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     # (temperature 0, topK 1) garbled the Hebrew, so the brief samples at 0.2 (decision 27).
     brief_max_tokens: int = Field(5000, gt=0)
     brief_temperature: float = Field(0.2, ge=0, le=1)
+    # The brief reads every approved note whole while their text fits in this many characters.
+    # Over it, the newest notes still go whole and the rest of the room is filled by search.
+    brief_records_max_chars: int = Field(60_000, gt=0)
+    brief_newest_notes: int = Field(3, gt=0)
     assistant_max_tokens: int = Field(1000, gt=0)
     assistant_temperature: float = Field(0.1, ge=0, le=1)
     assistant_max_tool_rounds: int = Field(3, gt=0)

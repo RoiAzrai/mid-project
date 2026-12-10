@@ -10,7 +10,7 @@ import logging
 import math
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +50,15 @@ class RecordChunk:
 
 
 @dataclass(frozen=True)
+class RecordNote:
+    """A whole note as the brief reads it: its text and its homework."""
+
+    note_id: str
+    created_at: str
+    text: str = field(repr=False)  # never in a log or a traceback
+
+
+@dataclass(frozen=True)
 class Hit(Generic[Chunk]):
     chunk: Chunk
     score: float
@@ -58,6 +67,7 @@ class Hit(Generic[Chunk]):
 @dataclass(frozen=True)
 class _IndexedNote:
     updated_at: str
+    note: RecordNote
     chunks: list[tuple[RecordChunk, Vector]]
 
 
@@ -88,9 +98,10 @@ def _search(
     queries: list[str],
     embedder: Embedder,
     min_similarity: float,
-    top_k: int,
+    top_k: int | None,
 ) -> list[Hit[Chunk]]:
-    """At most `top_k` chunks over all the queries together, each by its best query, best first."""
+    """The chunks over all the queries together, each by its best query, best first; at most
+    `top_k` of them, or all of them when it is None."""
     chunks = list(chunks)
     if not chunks or not queries:
         return []
@@ -123,14 +134,31 @@ class PatientRecordsIndex:
             new[note.note_id] = indexed
         self._patients[patient_id] = new
 
-    def search(self, patient_id: str, queries: list[str]) -> list[Hit[RecordChunk]]:
+    def notes(self, patient_id: str) -> list[RecordNote]:
+        """The patient's indexed notes that have text, whole, oldest first."""
+        notes = [indexed.note for indexed in self._patients.get(patient_id, {}).values()]
+        return sorted(
+            (note for note in notes if note.text),
+            key=lambda note: (datetime.fromisoformat(note.created_at), note.note_id),
+        )
+
+    def search(
+        self, patient_id: str, queries: list[str], skip: Collection[str] = ()
+    ) -> list[Hit[RecordChunk]]:
+        """Every chunk above the threshold, best first, but none of the notes in `skip`. The
+        brief's size budget, not a count, decides how many it takes."""
         notes = self._patients.get(patient_id, {})
         return _search(
-            (pair for note in notes.values() for pair in note.chunks),
+            (
+                pair
+                for note_id, note in notes.items()
+                if note_id not in skip
+                for pair in note.chunks
+            ),
             queries,
             self._embedder,
             self._settings.rag_min_similarity,
-            self._settings.rag_records_top_k,
+            None,
         )
 
     def _index(self, patient_id: str, note: Note) -> _IndexedNote:
@@ -145,7 +173,11 @@ class PatientRecordsIndex:
             RecordChunk(f"{note.note_id}#{number}", patient_id, note.note_id, note.created_at, piece)
             for number, piece in enumerate(pieces, 1)
         ]
-        return _IndexedNote(note.updated_at, [(c, self._embedder.embed(c.text)) for c in chunks])
+        return _IndexedNote(
+            note.updated_at,
+            RecordNote(note.note_id, note.created_at, text),
+            [(c, self._embedder.embed(c.text)) for c in chunks],
+        )
 
 
 class HandbookSource(Protocol):

@@ -19,6 +19,7 @@ from brief_fakes import (
 )
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
+from brief_graph import BriefReport
 from embedder import EmbeddingError
 from records_client import RecordsError
 from schemas import Brief
@@ -51,6 +52,23 @@ def brief_env(monkeypatch):
 
 def texts(brief: Brief) -> list[str]:
     return [item.text for item in brief.record_sentences]
+
+
+def records_in(prompt: str) -> list[dict]:
+    """The <records> items the writer got."""
+    return json.loads(prompt.split("<records>\n", 1)[1].split("\n</records>", 1)[0])
+
+
+def dated(number: int, text: str | None, *, day: int, **fields):
+    at = f"2026-12-{day:02d}T07:00:00Z"
+    return note(number, text, created_at=at, updated_at=at, **fields)
+
+
+def over_budget(monkeypatch, *, chars: int, newest: int) -> None:
+    monkeypatch.setenv("BRIEF_RECORDS_MAX_CHARS", str(chars))
+    monkeypatch.setenv("BRIEF_NEWEST_NOTES", str(newest))
+    monkeypatch.setenv("RAG_CHUNK_CHARS", "20")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", "0")
 
 
 # The result
@@ -86,13 +104,15 @@ def test_suggestion_has_section_version_and_label(tmp_path):
 
 
 def test_two_chunks_of_one_note_are_one_source(tmp_path, monkeypatch):
-    monkeypatch.setenv("RAG_CHUNK_CHARS", "20")
-    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", "0")
-    long_note = note(text=f"{SLEEP} אחת שתיים {SLEEP} שלוש ארבע {SLEEP} חמש")
-    answer = draft([sentence("משפט", "r1", "r2", "r1")])
+    # Only a note over the budget is cut into chunks: 42 characters in all, 4 + 19 + 18 fit.
+    over_budget(monkeypatch, chars=41, newest=1)
+    long_note = dated(1, f"{SLEEP} אחת שתיים {SLEEP} שלוש ארבע {SLEEP} חמש", day=1)
+    answer = draft([sentence("משפט", "r1", "r2", "r1"), sentence("חדש", "r3")])
+    setup = Setup(tmp_path, [long_note, dated(2, "חדשה", day=2)], answers=(answer,))
 
-    brief = Setup(tmp_path, [long_note], answers=(answer,)).run()
+    brief = setup.run()
 
+    assert [item["id"] for item in records_in(setup.model.prompt())] == ["r1", "r2", "r3"]
     assert [source.note_id for source in brief.record_sentences[0].sources] == [NOTE_ID]
 
 
@@ -176,26 +196,45 @@ def test_the_model_sees_only_this_patients_chunks(tmp_path):
     assert "של הראשון" not in setup.model.prompt(1)
 
 
-def test_the_searches_use_the_fixed_queries_and_each_focus_topic(tmp_path):
+SECTION = "לפני הפגישה\nקוראים את הסיכום האחרון."  # embedded on first use
+
+
+def test_within_the_budget_the_records_are_not_searched(tmp_path):
     setup = Setup(tmp_path, [note()], focus_topics=["חרדה", "לימודים"])
+    report = BriefReport()
+
+    setup.graph.run(TOKEN, "P1", report)
+
+    assert setup.embedder.calls == [SLEEP, SECTION, *HANDBOOK_QUERIES, "חרדה", "לימודים"]
+    assert (report.retrieved_records, report.whole_notes) == ([], [NOTE_ID])
+
+
+def test_over_the_budget_the_searches_use_the_fixed_queries_and_each_focus_topic(
+    tmp_path, monkeypatch
+):
+    over_budget(monkeypatch, chars=5, newest=1)
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
+    setup = Setup(tmp_path, notes, focus_topics=["חרדה", "לימודים"])
 
     setup.run()
 
-    section = "לפני הפגישה\nקוראים את הסיכום האחרון."  # embedded on first use
     assert setup.embedder.calls == [
-        SLEEP,  # the note
+        f"{SLEEP} ישנה",  # the notes
+        "חדשה",
         *RECORD_QUERIES,
         "חרדה",
         "לימודים",
-        section,
+        SECTION,
         *HANDBOOK_QUERIES,
         "חרדה",
         "לימודים",
     ]
 
 
-def test_a_focus_topic_can_find_a_note(tmp_path):
-    setup = Setup(tmp_path, [note(text=f"{WORK} לחוצה")], focus_topics=[WORK])
+def test_over_the_budget_a_focus_topic_can_find_an_older_note(tmp_path, monkeypatch):
+    over_budget(monkeypatch, chars=20, newest=1)
+    notes = [dated(1, f"{WORK} לחוצה", day=1), dated(2, "חדשה", day=2)]
+    setup = Setup(tmp_path, notes, focus_topics=[WORK])
 
     assert setup.run().status == "ok"
     assert f"{WORK} לחוצה" in setup.model.prompt()
@@ -211,10 +250,16 @@ def test_an_empty_focus_topic_is_not_searched(tmp_path):
 
 @pytest.mark.parametrize(
     "notes",
-    [[], [note(text=WORK)], [note(type="audio", status="draft")]],
-    ids=["no-notes", "below-threshold", "only-a-draft"],
+    [
+        [],
+        [note(text=None)],
+        [note(type="audio", status="draft")],
+        [note(from_brief=True)],
+        [note(type="pdf")],
+    ],
+    ids=["no-notes", "no-text", "only-a-draft", "only-from-a-brief", "only-a-pdf"],
 )
-def test_no_chunk_above_threshold_gives_not_enough_information_without_llm_call(tmp_path, notes):
+def test_no_approved_note_gives_not_enough_information_without_llm_call(tmp_path, notes):
     setup = Setup(tmp_path, notes)
 
     brief = setup.run()
@@ -238,6 +283,177 @@ def test_a_handbook_section_below_the_threshold_is_not_given_to_the_model(tmp_pa
 
     assert "<handbook>\n[]\n</handbook>" in setup.model.prompt()
     assert (brief.status, brief.suggestions) == ("ok", [])
+
+
+# Every approved note, and the size budget
+
+
+# Named: the newest note reaches the writer whatever its search score.
+def test_a_short_unrelated_newest_note_is_in_the_writer_input(tmp_path):
+    # Nine older notes match the queries, more than the old cap of 8; the newest matches none.
+    embedder = FakeEmbedder({SLEEP: [1, 0, 0], "כלב": [0, 1, 0]})
+    notes = [dated(n, f"{SLEEP} פגישה {n}", day=n) for n in range(1, 10)]
+    newest = dated(10, "אימצה כלב", day=20)
+    answer = draft([sentence("ישנ/ה מעט.", "r1"), sentence("אימצ/ה כלב.", "r10")])
+    setup = Setup(tmp_path, [*notes, newest], answers=(answer,), embedder=embedder)
+
+    brief = setup.run()
+
+    given = records_in(setup.model.prompt())
+    assert len(given) == 10
+    assert given[-1] == {"id": "r10", "note_date": "2026-12-20", "text": "אימצה כלב"}
+    assert brief.record_sentences[-1].sources[0].note_id == newest.note_id
+
+
+def test_every_approved_note_goes_whole_oldest_first_with_its_date(tmp_path):
+    notes = [
+        dated(1, f"{WORK} שלישית", day=5, type="audio"),
+        dated(2, "ראשונה", day=1, homework="יומן שינה"),
+        dated(3, "טיוטה", day=6, type="audio", status="draft"),
+        dated(4, "מתקציר", day=7, from_brief=True),
+        dated(5, "קובץ", day=8, type="pdf"),
+        dated(6, "שנייה", day=3),
+    ]
+    answer = draft([sentence("משפט", "r1"), sentence("אחרון", "r3")])
+    setup = Setup(tmp_path, notes, answers=(answer,))
+
+    setup.run()
+
+    assert records_in(setup.model.prompt()) == [
+        {"id": "r1", "note_date": "2026-12-01", "text": "ראשונה\n\nמשימות בית:\nיומן שינה"},
+        {"id": "r2", "note_date": "2026-12-03", "text": "שנייה"},
+        {"id": "r3", "note_date": "2026-12-05", "text": f"{WORK} שלישית"},
+    ]
+
+
+def test_a_long_note_within_the_budget_goes_whole_not_in_chunks(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_CHARS", "20")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", "5")
+    text = f"{SLEEP} אחת שתיים {SLEEP} שלוש ארבע {SLEEP} חמש"
+    setup = Setup(tmp_path, [note(text=text)])
+
+    setup.run()
+
+    assert records_in(setup.model.prompt()) == [{"id": "r1", "note_date": "2026-12-01", "text": text}]
+
+
+def test_over_the_budget_the_newest_notes_are_whole_and_older_ones_are_retrieved(
+    tmp_path, monkeypatch
+):
+    over_budget(monkeypatch, chars=40, newest=2)
+    notes = [
+        dated(1, f"{SLEEP} ישן אחד", day=1),
+        dated(2, f"{WORK} ישן שני", day=2),  # matches no query: left out
+        dated(3, "חדשה אחת", day=3),
+        dated(4, "חדשה שתיים", day=4),
+    ]
+    answer = draft([sentence("משפט", "r1"), sentence("אחרון", "r3")])
+    setup = Setup(tmp_path, notes, answers=(answer,))
+    report = BriefReport()
+
+    setup.graph.run(TOKEN, "P1", report)
+
+    assert records_in(setup.model.prompt()) == [
+        {"id": "r1", "note_date": "2026-12-01", "text": f"{SLEEP} ישן אחד"},
+        {"id": "r2", "note_date": "2026-12-03", "text": "חדשה אחת"},
+        {"id": "r3", "note_date": "2026-12-04", "text": "חדשה שתיים"},
+    ]
+    assert report.whole_notes == [notes[2].note_id, notes[3].note_id]
+    assert report.retrieved_records == [(f"{notes[0].note_id}#1", 1.0)]
+
+
+def test_the_newest_note_is_whole_even_when_it_alone_is_over_the_budget(tmp_path, monkeypatch):
+    over_budget(monkeypatch, chars=5, newest=2)
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה וארוכה מהתקציב", day=2)]
+    setup = Setup(tmp_path, notes, answers=(draft([sentence("חדש", "r1")]),))
+
+    setup.run()
+
+    assert records_in(setup.model.prompt()) == [
+        {"id": "r1", "note_date": "2026-12-02", "text": "חדשה וארוכה מהתקציב"}
+    ]
+
+
+def test_a_newer_note_that_does_not_fit_whole_is_retrieved_like_an_older_one(
+    tmp_path, monkeypatch
+):
+    over_budget(monkeypatch, chars=30, newest=2)
+    notes = [
+        dated(1, f"{WORK} ישנה", day=1),  # matches no query
+        dated(2, f"{SLEEP} שנייה ארוכה מדי ומעבר לזה", day=2),  # 30 characters, 26 are left
+        dated(3, "חדשה", day=3),
+    ]
+    setup = Setup(tmp_path, notes, answers=(draft([sentence("חדש", "r2")]),))
+
+    setup.run()
+
+    assert [item["text"] for item in records_in(setup.model.prompt())] == [
+        f"{SLEEP} שנייה ארוכה מדי",  # its first chunk; the second matches no query
+        "חדשה",
+    ]
+
+
+def test_a_retrieved_chunk_that_does_not_fit_is_skipped_for_a_smaller_one(tmp_path, monkeypatch):
+    over_budget(monkeypatch, chars=12, newest=1)
+    vectors = {"best": [1, 0, 0], "next": [1, 1, 0], "query": [1, 0, 0]}
+    notes = [
+        dated(1, "next a", day=1),
+        dated(2, "best and too long", day=2),
+        dated(3, "new", day=3),
+    ]
+    monkeypatch.setattr("brief_graph.RECORD_QUERIES", ("query",))
+    setup = Setup(
+        tmp_path, notes, embedder=FakeEmbedder(vectors), answers=(draft([sentence("ח", "r2")]),)
+    )
+
+    setup.run()
+
+    assert [item["text"] for item in records_in(setup.model.prompt())] == ["next a", "new"]
+
+
+# Named: the brief must cover the newest note.
+def test_a_draft_that_does_not_cite_the_newest_note_is_retried_with_that_problem(tmp_path):
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
+    first = draft([sentence("ישן", "r1")])
+    fixed = draft([sentence("ישן", "r1"), sentence("חדש", "r2")])
+    setup = Setup(tmp_path, notes, answers=(first, fixed))
+
+    brief = setup.run()
+
+    assert len(setup.model.calls) == 2
+    [block] = setup.model.calls[1]["messages"][2]["content"]
+    assert "r2" in block["toolResult"]["content"][0]["text"]
+    assert texts(brief) == ["ישן", "חדש"]
+
+
+def test_a_draft_that_cites_the_newest_note_is_not_retried(tmp_path):
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
+    setup = Setup(tmp_path, notes, answers=(draft([sentence("חדש", "r2")]),))
+
+    assert texts(setup.run()) == ["חדש"]
+    assert len(setup.model.calls) == 1
+
+
+def test_a_second_draft_that_still_misses_the_newest_note_keeps_its_sourced_sentences(tmp_path):
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
+    setup = Setup(tmp_path, notes, answers=(draft([sentence("ישן", "r1")]),))
+    report = BriefReport()
+
+    brief = setup.graph.run(TOKEN, "P1", report)
+
+    assert (brief.status, texts(brief)) == ("ok", ["ישן"])
+    assert report.check_problems == [1, 1]
+
+
+def test_citing_the_newest_note_only_past_the_sentence_limit_does_not_count(tmp_path):
+    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
+    answer = draft([*(sentence(f"משפט {n}", "r1") for n in range(12)), sentence("חדש", "r2")])
+    setup = Setup(tmp_path, notes, answers=(answer,))
+    report = BriefReport()
+
+    setup.graph.run(TOKEN, "P1", report)
+
+    assert report.check_problems == [2, 2]  # over the limit, and the newest note is not cited
 
 
 # The source check and the retry

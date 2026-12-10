@@ -130,7 +130,7 @@ def test_retrieved_chunk_ids_are_traced(monkeypatch):
     assert searched and {hit["id"] for hit in searched} <= ids
     assert all(hit["score"] == 1.0 for hit in searched)
     brief = metadata(span, "brief")
-    assert brief["retrieved_records"] == [{"id": f"{NOTE_ID}#1", "score": 1.0}]
+    assert (brief["whole_notes"], brief["retrieved_records"]) == ([NOTE_ID], [])
     assert {hit["id"] for hit in brief["retrieved_handbook"]} <= ids
     assert brief["prompt_version"] == "brief-v1"
     assert (brief["attempts"], brief["check_problems"]) == (1, [0])

@@ -1,6 +1,11 @@
 """The pre-session brief as a small graph. Nothing here logs.
 
-sync → search_records → search_handbook → write → check (→ write once more) → save
+sync → read_records → search_handbook → write → check (→ write once more) → save
+
+read_records gives the writer every approved note whole, oldest first, while their text fits in
+BRIEF_RECORDS_MAX_CHARS. Over it, the BRIEF_NEWEST_NOTES newest go whole (the newest one always),
+and search fills the rest of the room with chunks of the other notes. The check also asks that a
+sentence cites the newest note.
 
 records-service decides who may read and save: every call to it carries the therapist's own
 token, and the first call comes before anything in the index is read.
@@ -32,7 +37,7 @@ from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient
 from schemas import Brief, HandbookSource, RecordSentence, RecordSource, Suggestion
 
-# A brief has no question to search with, so these stand in for one.
+# A brief has no question to search with, so these stand in for one, over the size budget only.
 RECORD_QUERIES = (
     "מה עלה בפגישות האחרונות",
     "מצב רוח, תסמינים וקשיים",
@@ -55,7 +60,9 @@ OLD_TRACING_VARS = ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER")
 class BriefReport:
     """What a run did, for its trace. It is filled as the run goes, so a failed run has it too."""
 
-    # (chunk id, score)
+    # Note ids of the notes given whole, oldest first.
+    whole_notes: list[str] = field(default_factory=list)
+    # (chunk id, score): chunks found by search, over the size budget only.
     retrieved_records: list[tuple[str, float]] = field(default_factory=list)
     retrieved_handbook: list[tuple[str, float]] = field(default_factory=list)
     attempts: int = 0
@@ -79,6 +86,7 @@ class _State(TypedDict, total=False):
     focus_topics: list[str]
     # By the id the model sees: r1, r2, … and h1, h2, …
     records: dict[str, RecordSource]
+    newest_record: str  # the id of the newest note
     handbook: dict[str, HandbookSource]
     record_chunks: list[dict]
     messages: list[dict]
@@ -129,6 +137,8 @@ class BriefGraph:
         writer: BriefWriter,
     ):
         self._time_zone = ZoneInfo(settings.app_time_zone)
+        self._records_max_chars = settings.brief_records_max_chars
+        self._newest_notes = settings.brief_newest_notes
         self._records = records
         self._records_index = records_index
         self._handbook_index = handbook_index
@@ -148,7 +158,7 @@ class BriefGraph:
         graph = StateGraph(_State, context_schema=_Caller)
         for node in (
             self._sync,
-            self._search_records,
+            self._read_records,
             self._search_handbook,
             self._write,
             self._check,
@@ -156,9 +166,9 @@ class BriefGraph:
         ):
             graph.add_node(node.__name__.lstrip("_"), node)
         graph.add_edge(START, "sync")
-        graph.add_edge("sync", "search_records")
+        graph.add_edge("sync", "read_records")
         graph.add_conditional_edges(
-            "search_records",
+            "read_records",
             lambda state: "search_handbook" if state["records"] else "save",
             ["search_handbook", "save"],
         )
@@ -179,17 +189,41 @@ class BriefGraph:
         self._records_index.sync(caller.patient_id, notes)
         return {"focus_topics": [topic for topic in patient.focus_topics if topic.strip()]}
 
-    def _search_records(self, state: _State, runtime: Runtime[_Caller]) -> _State:
-        queries = [*RECORD_QUERIES, *state["focus_topics"]]
-        hits = self._records_index.search(runtime.context.patient_id, queries)
-        runtime.context.report.retrieved_records = [(h.chunk.chunk_id, h.score) for h in hits]
-        sources, chunks = {}, []
-        for number, hit in enumerate(hits, 1):
+    def _read_records(self, state: _State, runtime: Runtime[_Caller]) -> _State:
+        patient_id, report = runtime.context.patient_id, runtime.context.report
+        notes = self._records_index.notes(patient_id)  # oldest first
+        if sum(len(note.text) for note in notes) <= self._records_max_chars:
+            whole, hits = notes, []
+        else:
+            whole, room = [], self._records_max_chars
+            for position, note in enumerate(reversed(notes[-self._newest_notes :])):
+                if position == 0 or len(note.text) <= room:  # the newest note always goes
+                    whole.insert(0, note)
+                    room -= len(note.text)
+            skip = {note.note_id for note in whole}
+            queries = [*RECORD_QUERIES, *state["focus_topics"]]
+            hits = []
+            for hit in self._records_index.search(patient_id, queries, skip):
+                if len(hit.chunk.text) <= room:
+                    hits.append(hit)
+                    room -= len(hit.chunk.text)
+        report.whole_notes = [note.note_id for note in whole]
+        report.retrieved_records = [(hit.chunk.chunk_id, hit.score) for hit in hits]
+        # (created_at, note_id, chunk number, text): whole notes and chunks, oldest first.
+        items = [(note.created_at, note.note_id, 0, note.text) for note in whole]
+        for hit in hits:
+            number = int(hit.chunk.chunk_id.rsplit("#", 1)[1])
+            items.append((hit.chunk.created_at, hit.chunk.note_id, number, hit.chunk.text))
+        items.sort(key=lambda item: (datetime.fromisoformat(item[0]), item[1], item[2]))
+        sources, chunks, newest = {}, [], ""
+        for number, (created_at, note_id, _, text) in enumerate(items, 1):
             source_id = f"r{number}"
-            day = self._day(hit.chunk.created_at)
-            sources[source_id] = RecordSource(note_id=hit.chunk.note_id, note_date=day)
-            chunks.append({"id": source_id, "note_date": day, "text": hit.chunk.text})
-        return {"records": sources, "record_chunks": chunks}
+            day = self._day(created_at)
+            sources[source_id] = RecordSource(note_id=note_id, note_date=day)
+            chunks.append({"id": source_id, "note_date": day, "text": text})
+            if note_id == notes[-1].note_id:
+                newest = source_id
+        return {"records": sources, "newest_record": newest, "record_chunks": chunks}
 
     def _search_handbook(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         hits = self._handbook_index.search([*HANDBOOK_QUERIES, *state["focus_topics"]])
@@ -233,6 +267,10 @@ class BriefGraph:
             RecordSentence,
             MAX_RECORD_SENTENCES,
         )
+        newest = state["newest_record"]
+        newest_note = state["records"][newest]
+        if not any(newest_note in sentence.sources for sentence in sentences):
+            errors.append(f"record_sentences: אין משפט שמבוסס על הרשומה האחרונה ({newest})")
         suggestions, suggestion_errors = _source_check(
             "suggestions", draft.suggestions, state["handbook"], Suggestion, MAX_SUGGESTIONS
         )

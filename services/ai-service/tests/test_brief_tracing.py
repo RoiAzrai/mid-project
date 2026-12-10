@@ -75,7 +75,9 @@ def test_trace_has_no_names_or_content_by_default(monkeypatch, answers):
 def test_retrieved_chunk_ids_are_traced(monkeypatch):
     _, span, _ = traced(monkeypatch)
 
-    assert metadata(span, "retrieved_records") == [{"id": f"{NOTE_ID}#1", "score": 1.0}]
+    # Within the budget every note goes whole, so nothing is retrieved from the records.
+    assert metadata(span, "whole_notes") == [NOTE_ID]
+    assert metadata(span, "retrieved_records") == []
     handbook = metadata(span, "retrieved_handbook")
     assert handbook
     assert {hit["id"] for hit in handbook} <= {chunk.chunk_id for chunk in load_handbook()}
@@ -112,6 +114,7 @@ def test_a_brief_without_a_model_call_is_traced(monkeypatch):
     assert metadata(span, "check_problems") == []
     assert metadata(span, "status") == "not_enough_information"
     assert metadata(span, "retrieved_records") == []
+    assert metadata(span, "whole_notes") == []
     assert "langfuse.observation.usage_details" not in span.attributes
 
 

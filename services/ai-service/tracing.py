@@ -73,6 +73,7 @@ class BriefTrace:
         try:
             fields: dict = {}
             metadata: dict = {
+                "whole_notes": report.whole_notes,
                 "retrieved_records": _hits(report.retrieved_records),
                 "retrieved_handbook": _hits(report.retrieved_handbook),
                 "attempts": report.attempts,
@@ -118,6 +119,7 @@ class AssistantTrace:
             if brief is not None:
                 metadata["brief"] = {
                     "prompt_version": BRIEF_PROMPT_VERSION,
+                    "whole_notes": brief.whole_notes,
                     "retrieved_records": _hits(brief.retrieved_records),
                     "retrieved_handbook": _hits(brief.retrieved_handbook),
                     "attempts": brief.attempts,
