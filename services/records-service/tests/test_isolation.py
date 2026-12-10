@@ -46,6 +46,8 @@ BODIES = {
     ("GET", "/patients/{patient_id}/notes/{note_id}"): None,
     ("POST", "/patients/{patient_id}/notes/{note_id}/approve"): None,
     ("PUT", "/patients/{patient_id}/notes/{note_id}/publish"): {"published": True},
+    ("PATCH", "/patients/{patient_id}/notes/{note_id}"): {"text": "synthetic"},
+    ("DELETE", "/patients/{patient_id}/notes/{note_id}"): None,
     ("POST", "/patients/{patient_id}/notes/{note_id}/uploaded"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}/transcript"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}/audio-url"): None,
@@ -84,9 +86,9 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    # /me, the two /patients routes, the fourteen above, the six clinic routes, and the internal
+    # /me, the two /patients routes, the sixteen above, the six clinic routes, and the internal
     # handbook route (it also answers 401 without a secret, checked in test_clinic.py)
-    assert len(routes - PUBLIC) == 24
+    assert len(routes - PUBLIC) == 26
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)
@@ -182,7 +184,7 @@ def test_patient_cannot_write_notes(client, aws, owned):
     patient_id, note_id = owned
     before = snapshot(aws)
     writes = [route for route in BODIES if re.search("notes", route[1]) and route[0] != "GET"]
-    assert len(writes) == 5
+    assert len(writes) == 7
     for route in writes:
         response = call(client, route, patient_id, note_id, headers=patient(patient_id))
         assert response.status_code == 403, route

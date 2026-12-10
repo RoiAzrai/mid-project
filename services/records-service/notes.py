@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, 
 
 from access import THERAPIST_ONLY, require_patient
 from auth import Principal, require_role
-from db import utc_now
+from db import IN_FLIGHT, utc_now
 
 NoteType = Literal["written", "pdf", "audio"]
 NoteStatus = Literal[
@@ -93,6 +93,7 @@ class Note(BaseModel):
     published: bool = False  # notes are private until the therapist publishes them
     created_at: str
     updated_at: str
+    edited_at: str | None = None  # written notes only: when the text was last changed
     # Recordings only. The poller's own attributes are stored but never returned.
     appointment_id: str | None = None
     attempt: int | None = None
@@ -150,9 +151,33 @@ def find_note(request: Request, patient_id: str, note_id: str) -> dict:
     item = None
     if NOTE_ID.fullmatch(note_id):
         item = request.app.state.db.get_note(patient_id, sort_key(note_id))
-    if item is None:
+    # A deleted note is gone for every route, even while its files are being removed.
+    if item is None or "deleted_at" in item:
         raise HTTPException(404, "Note not found")
     return item
+
+
+def brief_cites(brief: dict, note_id: str) -> bool:
+    return any(
+        source["note_id"] == note_id
+        for sentence in brief.get("record_sentences", [])
+        for source in sentence.get("sources", [])
+    )
+
+
+def clear_brief_citing(request: Request, patient: dict, note_id: str) -> None:
+    """Removes the saved brief if one of its sentences cites this note.
+
+    A brief that is saved again meanwhile is read again, so it is never removed unchecked.
+    """
+    db = request.app.state.db
+    therapist_id, patient_id = patient["therapist_id"], patient["patient_id"]
+    while True:
+        brief = (db.get_patient(therapist_id, patient_id) or {}).get("brief")
+        if brief is None or not brief_cites(brief, note_id):
+            return
+        if db.remove_brief(therapist_id, patient_id, brief):
+            return
 
 
 def has_recording(request: Request, patient_id: str, appointment_id: str) -> bool:
@@ -254,3 +279,39 @@ def register(app: FastAPI) -> None:
         return request.app.state.db.update_note(
             note["patient_id"], note["sk"], "published", body.published
         )
+
+    @app.patch("/patients/{patient_id}/notes/{note_id}", dependencies=THERAPIST_ONLY)
+    def edit_note(
+        note_id: str,
+        body: WrittenNoteIn,
+        request: Request,
+        patient: dict = Depends(require_patient),
+    ) -> Note:
+        note = find_note(request, patient["patient_id"], note_id)
+        # Only what the therapist typed: a recording summary and a PDF are never edited.
+        if note["type"] != "written":
+            raise HTTPException(409, "Only a written note can be edited")
+        clear_brief_citing(request, patient, note_id)
+        updated = request.app.state.db.edit_written_note(note, body.model_dump())
+        if updated is None:
+            raise HTTPException(409, "The note changed meanwhile, try again")
+        return Note(**updated)
+
+    @app.delete("/patients/{patient_id}/notes/{note_id}", dependencies=THERAPIST_ONLY)
+    def delete_note(
+        note_id: str, request: Request, patient: dict = Depends(require_patient)
+    ) -> dict:
+        note = find_note(request, patient["patient_id"], note_id)
+        if note["status"] in IN_FLIGHT:
+            raise HTTPException(409, "The recording is still being processed")
+        clear_brief_citing(request, patient, note_id)
+        db = request.app.state.db
+        # A written note has no files, so its row goes at once. Otherwise the poller removes the
+        # files first and the row after them; until then the note is hidden everywhere.
+        if note["type"] == "written":
+            deleted = db.delete_written(note)
+        else:
+            deleted = db.mark_deleted(note)
+        if not deleted:
+            raise HTTPException(409, "The note changed meanwhile, try again")
+        return {"note_id": note["note_id"], "deleted": True}

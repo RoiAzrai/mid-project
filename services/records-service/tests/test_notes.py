@@ -75,6 +75,7 @@ def test_written_note_is_created_approved(client, aws):
         "files_deleted_at": None,
         "created_at": note["created_at"],
         "updated_at": note["created_at"],
+        "edited_at": None,
     }
     assert get_note(client, patient_id, note["note_id"]).json() == note
     timestamp, random_part = note["note_id"].split("-")
