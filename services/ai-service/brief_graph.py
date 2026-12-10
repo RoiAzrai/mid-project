@@ -4,8 +4,11 @@ sync → read_records → search_handbook → write → check (→ write once mo
 
 read_records gives the writer every approved note whole, oldest first, while their text fits in
 BRIEF_RECORDS_MAX_CHARS. Over it, the BRIEF_NEWEST_NOTES newest go whole (the newest one always),
-and search fills the rest of the room with chunks of the other notes. The check also asks that a
-sentence cites the newest note.
+and search fills the rest of the room with chunks of the other notes.
+
+The writer is told to cite each of the BRIEF_NEWEST_NOTES newest notes it got, and the check asks
+for it. A first draft whose only problem is that is saved instead of the retry if the retry cites
+fewer of them, or if the model fails on it (ModelErrorException or garbled text).
 
 records-service decides who may read and save: every call to it carries the therapist's own
 token, and the first call comes before anything in the index is read.
@@ -19,6 +22,7 @@ from datetime import UTC, datetime
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
+from botocore.exceptions import ClientError
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context  # installed with langgraph
@@ -29,13 +33,16 @@ from brief_writer import (
     Draft,
     DraftSentence,
     parse_draft,
+    record_names,
     retry_messages,
     user_message,
+    writer_failed,
 )
 from config import Settings
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient
 from schemas import Brief, HandbookSource, RecordSentence, RecordSource, Suggestion
+from summarizer import InvalidOutput
 
 # A brief has no question to search with, so these stand in for one, over the size budget only.
 RECORD_QUERIES = (
@@ -86,7 +93,7 @@ class _State(TypedDict, total=False):
     focus_topics: list[str]
     # By the id the model sees: r1, r2, … and h1, h2, …
     records: dict[str, RecordSource]
-    newest_record: str  # the id of the newest note
+    required: list[list[str]]  # the ids of each note the brief must cite, oldest first
     handbook: dict[str, HandbookSource]
     record_chunks: list[dict]
     messages: list[dict]
@@ -95,6 +102,9 @@ class _State(TypedDict, total=False):
     record_sentences: list[RecordSentence]
     suggestions: list[Suggestion]
     errors: list[str]
+    # A first draft that is valid but misses required notes: (notes cited, sentences, suggestions).
+    fallback: tuple[int, list[RecordSentence], list[Suggestion]]
+    retry_failed: bool  # the model failed on the retry, and the fallback is what gets saved
     brief: Brief
 
 
@@ -173,7 +183,11 @@ class BriefGraph:
             ["search_handbook", "save"],
         )
         graph.add_edge("search_handbook", "write")
-        graph.add_edge("write", "check")
+        graph.add_conditional_edges(
+            "write",
+            lambda state: "save" if state.get("retry_failed") else "check",
+            ["check", "save"],
+        )
         graph.add_conditional_edges("check", self._after_check, ["write", "save"])
         graph.add_edge("save", END)
         return graph.compile()
@@ -215,15 +229,15 @@ class BriefGraph:
             number = int(hit.chunk.chunk_id.rsplit("#", 1)[1])
             items.append((hit.chunk.created_at, hit.chunk.note_id, number, hit.chunk.text))
         items.sort(key=lambda item: (datetime.fromisoformat(item[0]), item[1], item[2]))
-        sources, chunks, newest = {}, [], ""
+        sources, chunks, ids_by_note = {}, [], {}
         for number, (created_at, note_id, _, text) in enumerate(items, 1):
             source_id = f"r{number}"
             day = self._day(created_at)
             sources[source_id] = RecordSource(note_id=note_id, note_date=day)
             chunks.append({"id": source_id, "note_date": day, "text": text})
-            if note_id == notes[-1].note_id:
-                newest = source_id
-        return {"records": sources, "newest_record": newest, "record_chunks": chunks}
+            ids_by_note.setdefault(note_id, []).append(source_id)  # oldest note first
+        required = list(ids_by_note.values())[-self._newest_notes :]
+        return {"records": sources, "required": required, "record_chunks": chunks}
 
     def _search_handbook(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         hits = self._handbook_index.search([*HANDBOOK_QUERIES, *state["focus_topics"]])
@@ -241,7 +255,7 @@ class BriefGraph:
             chunks.append(
                 {"id": source_id, "title": chunk.title, "section": chunk.section, "text": chunk.text}
             )
-        message = user_message(state["record_chunks"], chunks)
+        message = user_message(state["record_chunks"], chunks, state["required"])
         report.prompt = message["content"][0]["text"]
         return {"handbook": sources, "messages": [message]}
 
@@ -251,11 +265,19 @@ class BriefGraph:
             messages = [*messages, *retry_messages(state["answer"], state["errors"])]
         report = runtime.context.report
         report.attempts += 1
-        response = self._writer.converse(messages)
-        usage = response.get("usage") or {}
-        report.input_tokens += usage.get("inputTokens", 0)
-        report.output_tokens += usage.get("outputTokens", 0)
-        draft, answer = parse_draft(response)
+        response = None
+        try:
+            response = self._writer.converse(messages)
+            usage = response.get("usage") or {}
+            report.input_tokens += usage.get("inputTokens", 0)
+            report.output_tokens += usage.get("outputTokens", 0)
+            draft, answer = parse_draft(response)
+        except (ClientError, InvalidOutput) as error:
+            # Only a retry has a fallback.
+            if "fallback" not in state or not writer_failed(error, response):
+                raise
+            _, sentences, suggestions = state["fallback"]
+            return {"record_sentences": sentences, "suggestions": suggestions, "retry_failed": True}
         return {"draft": draft, "answer": answer}
 
     def _check(self, state: _State, runtime: Runtime[_Caller]) -> _State:
@@ -267,19 +289,24 @@ class BriefGraph:
             RecordSentence,
             MAX_RECORD_SENTENCES,
         )
-        newest = state["newest_record"]
-        newest_note = state["records"][newest]
-        if not any(newest_note in sentence.sources for sentence in sentences):
-            errors.append(f"record_sentences: אין משפט שמבוסס על הרשומה האחרונה ({newest})")
         suggestions, suggestion_errors = _source_check(
             "suggestions", draft.suggestions, state["handbook"], Suggestion, MAX_SUGGESTIONS
         )
-        runtime.context.report.check_problems.append(len(errors + suggestion_errors))
-        return {
-            "record_sentences": sentences,
-            "suggestions": suggestions,
-            "errors": errors + suggestion_errors,
-        }
+        errors += suggestion_errors
+        cited = [source for sentence in sentences for source in sentence.sources]
+        missing = [ids for ids in state["required"] if state["records"][ids[0]] not in cited]
+        covered = len(state["required"]) - len(missing)
+        valid = not errors
+        if missing:
+            errors.append(f"record_sentences: אין משפט שמבוסס על הרשומות: {record_names(missing)}")
+        report = runtime.context.report
+        report.check_problems.append(len(errors))
+        result = {"record_sentences": sentences, "suggestions": suggestions, "errors": errors}
+        if report.attempts == 1 and valid and missing:
+            result["fallback"] = (covered, sentences, suggestions)
+        elif "fallback" in state and state["fallback"][0] > covered:
+            _, result["record_sentences"], result["suggestions"] = state["fallback"]
+        return result
 
     def _save(self, state: _State, runtime: Runtime[_Caller]) -> _State:
         sentences = state.get("record_sentences", [])

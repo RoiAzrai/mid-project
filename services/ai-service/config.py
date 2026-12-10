@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     brief_temperature: float = Field(0.2, ge=0, le=1)
     # The brief reads every approved note whole while their text fits in this many characters.
     # Over it, the newest notes still go whole and the rest of the room is filled by search.
+    # BRIEF_NEWEST_NOTES is also how many of the newest notes the brief must cite.
     brief_records_max_chars: int = Field(60_000, gt=0)
     brief_newest_notes: int = Field(3, gt=0)
     assistant_max_tokens: int = Field(1000, gt=0)

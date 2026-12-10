@@ -26,6 +26,7 @@ SYSTEM_PROMPT = """\
 6. בלי שמות אנשים: "המטופל/ת", "המטפל/ת", או הקשר (למשל "האח של המטופל/ת").
 7. אם הקטעים לא מספיקים, החזר רשימות ריקות."""
 RETRY_PROMPT = "בטיוטה הקודמת היו בעיות: {errors}. כתוב שוב לפי הכללים."
+REQUIRED_PROMPT = "חובה: ב-record_sentences לפחות משפט אחד שמבוסס על כל אחת מהרשומות: {ids}."
 
 USER_PROMPT = """\
 <records>
@@ -33,7 +34,8 @@ USER_PROMPT = """\
 </records>
 <handbook>
 {handbook}
-</handbook>"""
+</handbook>
+{required}"""
 
 _SENTENCES = {
     "type": "array",
@@ -93,6 +95,18 @@ def _garbled_response(response: dict) -> bool:
         return False
 
 
+def _model_error(error: Exception) -> bool:
+    return (
+        isinstance(error, ClientError)
+        and error.response.get("Error", {}).get("Code") == "ModelErrorException"
+    )
+
+
+def writer_failed(error: Exception, response: dict | None) -> bool:
+    """True when the model itself failed: a ModelErrorException, or garbled text in `response`."""
+    return _model_error(error) or (response is not None and _garbled_response(response))
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -112,8 +126,18 @@ def _data(chunks: list[dict]) -> str:
     return json.dumps(chunks, ensure_ascii=False).replace("<", "\\u003c")
 
 
-def user_message(records: list[dict], handbook: list[dict]) -> dict:
-    text = USER_PROMPT.format(records=_data(records), handbook=_data(handbook))
+def record_names(notes: list[list[str]]) -> str:
+    """The ids of these notes, for the model. A note given in chunks has several: any one does."""
+    return ", ".join(" או ".join(ids) for ids in notes)
+
+
+def user_message(records: list[dict], handbook: list[dict], required: list[list[str]]) -> dict:
+    """`required` holds the record ids of each note the brief must cite."""
+    text = USER_PROMPT.format(
+        records=_data(records),
+        handbook=_data(handbook),
+        required=REQUIRED_PROMPT.format(ids=record_names(required)),
+    )
     return {"role": "user", "content": [{"text": text}]}
 
 
@@ -156,7 +180,7 @@ class BriefWriter:
         try:
             response = self._call(messages)
         except ClientError as error:
-            if error.response.get("Error", {}).get("Code") != "ModelErrorException":
+            if not _model_error(error):
                 raise
         else:
             if not _garbled_response(response):

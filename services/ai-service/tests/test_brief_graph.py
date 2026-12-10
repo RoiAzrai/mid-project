@@ -411,49 +411,167 @@ def test_a_retrieved_chunk_that_does_not_fit_is_skipped_for_a_smaller_one(tmp_pa
     assert [item["text"] for item in records_in(setup.model.prompt())] == ["next a", "new"]
 
 
-# Named: the brief must cover the newest note.
-def test_a_draft_that_does_not_cite_the_newest_note_is_retried_with_that_problem(tmp_path):
-    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
-    first = draft([sentence("ישן", "r1")])
-    fixed = draft([sentence("ישן", "r1"), sentence("חדש", "r2")])
-    setup = Setup(tmp_path, notes, answers=(first, fixed))
+# Named: the brief must cover each of the newest notes.
+def numbered(count: int) -> list:
+    return [dated(n, f"{SLEEP} פגישה {n}", day=n) for n in range(1, count + 1)]
+
+
+def citing(*numbers: int) -> dict:
+    """A draft with one sentence for each of these records."""
+    return draft([sentence(f"משפט {n}", f"r{n}") for n in numbers])
+
+
+def required_line(*ids: str) -> str:
+    return _contract_block("Required records line of the brief writer:").replace(
+        "{ids}", ", ".join(ids)
+    )
+
+
+def retry_text(setup: Setup) -> str:
+    [block] = setup.model.calls[1]["messages"][2]["content"]
+    return block["toolResult"]["content"][0]["text"]
+
+
+def named_in_retry(setup: Setup) -> list[str]:
+    return re.findall(r"r\d+", retry_text(setup))
+
+
+REQUIRED = {1: [1], 2: [1, 2], 3: [1, 2, 3], 5: [3, 4, 5]}  # notes → the records required
+
+
+def test_with_no_notes_there_is_nothing_to_cover_and_no_model_call(tmp_path):
+    setup = Setup(tmp_path, [])
+
+    assert setup.run().status == "not_enough_information"
+    assert setup.model.calls == []
+
+
+@pytest.mark.parametrize("count", REQUIRED)
+def test_the_first_attempt_is_told_which_records_it_must_cite(tmp_path, count):
+    setup = Setup(tmp_path, numbered(count), answers=(citing(*REQUIRED[count]),))
+
+    setup.run()
+
+    ids = [f"r{n}" for n in REQUIRED[count]]
+    assert setup.model.prompt().endswith(f"</handbook>\n{required_line(*ids)}")
+
+
+@pytest.mark.parametrize("count", REQUIRED)
+def test_a_draft_that_cites_each_newest_note_is_not_retried(tmp_path, count):
+    setup = Setup(tmp_path, numbered(count), answers=(citing(*REQUIRED[count]),))
+
+    assert len(setup.run().record_sentences) == len(REQUIRED[count])
+    assert len(setup.model.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "count,missing", [(count, n) for count, numbers in REQUIRED.items() for n in numbers]
+)
+def test_a_draft_missing_one_newest_note_is_retried_naming_only_that_record(
+    tmp_path, count, missing
+):
+    # r1 of five notes is not required, so it is cited here to leave a sentence in every draft.
+    cited = [n for n in range(1, count + 1) if n != missing]
+    setup = Setup(tmp_path, numbered(count), answers=(citing(*cited), citing(*REQUIRED[count])))
 
     brief = setup.run()
 
     assert len(setup.model.calls) == 2
-    [block] = setup.model.calls[1]["messages"][2]["content"]
-    assert "r2" in block["toolResult"]["content"][0]["text"]
-    assert texts(brief) == ["ישן", "חדש"]
+    assert named_in_retry(setup) == [f"r{missing}"]
+    assert texts(brief) == [f"משפט {n}" for n in REQUIRED[count]]
 
 
-def test_a_draft_that_cites_the_newest_note_is_not_retried(tmp_path):
-    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
-    setup = Setup(tmp_path, notes, answers=(draft([sentence("חדש", "r2")]),))
+def test_the_retry_names_every_missing_record(tmp_path):
+    setup = Setup(tmp_path, numbered(5), answers=(citing(1, 4), citing(3, 4, 5)))
 
-    assert texts(setup.run()) == ["חדש"]
+    setup.run()
+
+    assert named_in_retry(setup) == ["r3", "r5"]
+
+
+def test_the_number_of_required_notes_follows_the_setting(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRIEF_NEWEST_NOTES", "2")
+    setup = Setup(tmp_path, numbered(5), answers=(citing(4, 5),))
+
+    setup.run()
+
+    assert setup.model.prompt().endswith(required_line("r4", "r5"))
     assert len(setup.model.calls) == 1
 
 
-def test_a_second_draft_that_still_misses_the_newest_note_keeps_its_sourced_sentences(tmp_path):
-    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
-    setup = Setup(tmp_path, notes, answers=(draft([sentence("ישן", "r1")]),))
+def test_over_the_budget_any_chunk_of_a_required_note_covers_it(tmp_path, monkeypatch):
+    # As in test_two_chunks_of_one_note_are_one_source: r1 and r2 are one older note.
+    over_budget(monkeypatch, chars=41, newest=2)
+    long_note = dated(1, f"{SLEEP} אחת שתיים {SLEEP} שלוש ארבע {SLEEP} חמש", day=1)
+    setup = Setup(tmp_path, [long_note, dated(2, "חדשה", day=2)], answers=(citing(3), citing(2, 3)))
+
+    setup.run()
+
+    assert setup.model.prompt().endswith(required_line("r1 או r2", "r3"))
+    assert named_in_retry(setup) == ["r1", "r2"]
+    assert len(setup.model.calls) == 2
+
+
+def test_still_missing_after_the_retry_the_retry_draft_is_saved(tmp_path):
+    first = citing(5)
+    second = citing(4, 5)
+    setup = Setup(tmp_path, numbered(5), answers=(first, second))
     report = BriefReport()
 
     brief = setup.graph.run(TOKEN, "P1", report)
 
-    assert (brief.status, texts(brief)) == ("ok", ["ישן"])
+    assert len(setup.model.calls) == 2
+    assert texts(brief) == ["משפט 4", "משפט 5"]
     assert report.check_problems == [1, 1]
+    assert setup.records.saved == [brief.model_dump()]
 
 
-def test_citing_the_newest_note_only_past_the_sentence_limit_does_not_count(tmp_path):
-    notes = [dated(1, f"{SLEEP} ישנה", day=1), dated(2, "חדשה", day=2)]
-    answer = draft([*(sentence(f"משפט {n}", "r1") for n in range(12)), sentence("חדש", "r2")])
-    setup = Setup(tmp_path, notes, answers=(answer,))
+def test_a_valid_first_draft_that_covers_more_than_the_retry_is_kept(tmp_path):
+    first = draft(
+        [sentence("ראשון", "r4"), sentence("ראשון", "r5")], [sentence("הצעה ראשונה", "h1")]
+    )
+    second = draft([sentence("שני", "r5")], [sentence("הצעה שנייה", "h1")])
+    setup = Setup(tmp_path, numbered(5), answers=(first, second))
+
+    brief = setup.run()
+
+    assert len(setup.model.calls) == 2
+    assert texts(brief) == ["ראשון", "ראשון"]
+    assert [item.text for item in brief.suggestions] == ["הצעה ראשונה"]
+    assert setup.records.saved == [brief.model_dump()]
+
+
+def test_on_equal_coverage_the_retry_is_saved(tmp_path):
+    setup = Setup(tmp_path, numbered(5), answers=(citing(4), citing(5)))
+
+    assert texts(setup.run()) == ["משפט 5"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        draft([sentence("ראשון", "r4"), sentence("ראשון", "r5"), sentence("רע", "r9")]),
+        draft(
+            [sentence("ראשון", "r4"), sentence("ראשון", "r5")], [sentence("הצעה בלי מקור")]
+        ),
+    ],
+    ids=["bad-sentence", "bad-suggestion"],
+)
+def test_a_first_draft_with_another_problem_is_not_kept_over_the_retry(tmp_path, first):
+    setup = Setup(tmp_path, numbered(5), answers=(first, citing(5)))
+
+    assert texts(setup.run()) == ["משפט 5"]
+
+
+def test_citing_a_required_note_only_past_the_sentence_limit_does_not_count(tmp_path):
+    answer = draft([*(sentence(f"משפט {n}", "r2") for n in range(12)), sentence("חדש", "r1")])
+    setup = Setup(tmp_path, numbered(2), answers=(answer,))
     report = BriefReport()
 
-    setup.graph.run(TOKEN, "P1", report)
+    brief = setup.graph.run(TOKEN, "P1", report)
 
-    assert report.check_problems == [2, 2]  # over the limit, and the newest note is not cited
+    assert len(brief.record_sentences) == 12
+    assert report.check_problems == [2, 2]  # over the limit, and r1 is not cited
 
 
 # The source check and the retry
@@ -802,6 +920,99 @@ def test_another_bedrock_error_is_not_retried(tmp_path, code):
         setup.run()
 
     assert len(setup.model.calls) == 1
+
+
+# The writer's own retry (garbled text, ModelErrorException) and the retry for missing notes
+
+
+GARBLED_DRAFT = draft([sentence(GARBLED[1], "r1")])
+
+
+@pytest.mark.parametrize(
+    "failure", [bedrock_error("ModelErrorException"), GARBLED_DRAFT], ids=["error", "garbled"]
+)
+def test_a_writer_retry_then_a_missing_note_makes_three_calls(tmp_path, failure):
+    setup = Setup(tmp_path, numbered(3), answers=(failure, citing(3), citing(1, 2, 3)))
+
+    brief = setup.run()
+
+    assert len(setup.model.calls) == 3
+    assert len(brief.record_sentences) == 3
+
+
+@pytest.mark.parametrize(
+    "failure", [bedrock_error("ModelErrorException"), GARBLED_DRAFT], ids=["error", "garbled"]
+)
+def test_missing_notes_never_add_to_the_four_call_maximum(tmp_path, failure):
+    setup = Setup(tmp_path, numbered(3), answers=(failure, citing(3), failure, citing(3)))
+
+    brief = setup.run()
+
+    assert len(setup.model.calls) == 4
+    assert texts(brief) == ["משפט 3"]
+
+
+WRITER_FAILURES = pytest.mark.parametrize(
+    "failure,raised",
+    [(bedrock_error("ModelErrorException"), ClientError), (GARBLED_DRAFT, InvalidOutput)],
+    ids=["error", "garbled"],
+)
+
+
+@WRITER_FAILURES
+def test_a_failed_retry_saves_a_first_draft_that_only_misses_notes(tmp_path, failure, raised):
+    first = draft([sentence("ראשון", "r3")], [sentence("הצעה", "h1")])
+    setup = Setup(tmp_path, numbered(3), answers=(first, failure))
+    report = BriefReport()
+
+    brief = setup.graph.run(TOKEN, "P1", report)
+
+    assert len(setup.model.calls) == 3  # the first draft, then the retry and its one retry
+    assert (brief.status, texts(brief)) == ("ok", ["ראשון"])
+    assert [item.text for item in brief.suggestions] == ["הצעה"]
+    assert setup.records.saved == [brief.model_dump()]
+    assert (report.attempts, report.check_problems) == (2, [1])
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        draft([sentence("ראשון", "r3"), sentence("רע", "r9")]),
+        draft([sentence("ראשון", "r3")], [sentence("הצעה בלי מקור")]),
+        # Cites every required note, so its only problem is the bad sentence.
+        draft([sentence("ראשון", "r1", "r2", "r3"), sentence("רע", "r9")]),
+    ],
+    ids=["bad-sentence", "bad-suggestion", "nothing-missing"],
+)
+@WRITER_FAILURES
+def test_a_failed_retry_does_not_save_a_first_draft_with_other_problems(
+    tmp_path, first, failure, raised
+):
+    setup = Setup(tmp_path, numbered(3), answers=(first, failure))
+
+    with pytest.raises(raised):
+        setup.run()
+
+    assert len(setup.model.calls) == 3
+    assert setup.records.saved == []
+
+
+@pytest.mark.parametrize(
+    "failure,raised",
+    [
+        (bedrock_error("ThrottlingException"), ClientError),
+        (tool_response(draft(), stop_reason="max_tokens"), InvalidOutput),
+    ],
+    ids=["another-bedrock-error", "cut-off-answer"],
+)
+def test_another_failure_of_the_retry_still_saves_nothing(tmp_path, failure, raised):
+    setup = Setup(tmp_path, numbered(3), answers=(citing(3), failure))
+
+    with pytest.raises(raised):
+        setup.run()
+
+    assert len(setup.model.calls) == 2
+    assert setup.records.saved == []
 
 
 def test_the_chunks_are_given_as_data_that_cannot_close_its_tag(tmp_path):
