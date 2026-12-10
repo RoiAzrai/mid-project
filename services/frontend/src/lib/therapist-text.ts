@@ -125,6 +125,8 @@ export type NoteView = {
   kind: string;
   written: boolean;
   published: boolean;
+  /** Saved from a brief: labelled, and never a source of a later brief. */
+  fromBrief: boolean;
   /** An approved written note: the summary can be saved as a PDF. */
   printable: boolean;
   /** A written note that is not being processed: the therapist may change its text and homework. */
@@ -155,6 +157,7 @@ export function noteViews(notes: Note[], patientId: string, timeZone: string): N
         kind: `${TYPE_TEXT[note.type]} · ${STATUS_TEXT[note.status]}`,
         written: note.type === "written",
         published: note.published,
+        fromBrief: note.from_brief,
         printable: note.type === "written" && note.status === "approved",
         editable: note.type === "written" && !IN_FLIGHT.includes(note.status),
         removable: !IN_FLIGHT.includes(note.status),

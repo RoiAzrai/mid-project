@@ -16,7 +16,7 @@ import {
   type ChatMessage,
 } from "../../../lib/assistant";
 import { takeHandoff } from "../../../lib/assistant-handoff";
-import { SUGGESTION_LABEL } from "../../../lib/brief";
+import { saveBriefHref, SUGGESTION_LABEL } from "../../../lib/brief";
 import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
 import shared from "../patients/[id]/patient.module.css";
@@ -142,6 +142,19 @@ function Attached({ answer }: { answer: AssistantAnswer }) {
         <div className={styles.brief}>
           <h2 className={shared.title}>תקציר לפני פגישה</h2>
           <BriefText brief={brief} noteIds={[]} notesPage={patientId ? `/therapist/patients/${patientId}` : undefined} />
+          {/* Links only, in a new tab: the therapist saves it, and the conversation stays here. */}
+          {patientId && (
+            <div className={shared.actions}>
+              {brief.sentences.length > 0 && (
+                <a href={saveBriefHref(patientId)} target="_blank" rel="noopener">
+                  שמור כסיכום
+                </a>
+              )}
+              <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener">
+                לדף המטופל/ת
+              </a>
+            </div>
+          )}
         </div>
       )}
       {handbookSources.length > 0 && (

@@ -3,7 +3,7 @@
 import copy
 
 import pytest
-from conftest import bearer, cognito_token, create_patient, patient, therapist
+from conftest import bearer, cognito_token, create_patient, patient, publish, therapist
 
 NOTE_ID = "20261201T070000000000Z-0123456789abcdef"
 RECORD_SOURCE = {"note_id": NOTE_ID, "note_date": "2026-12-01"}
@@ -182,3 +182,101 @@ def test_ok_brief_may_have_an_empty_list(client, field):
 def test_ok_brief_may_have_both_lists_empty(client):
     body = {**BRIEF, "record_sentences": [], "suggestions": []}
     assert save(client, create_patient(client), body).status_code == 200
+
+
+# --- deleting ---------------------------------------------------------------------------
+
+
+def delete_brief(client, patient_id: str, headers: dict | None = None):
+    return client.delete(f"/patients/{patient_id}/brief", headers=headers or therapist())
+
+
+def test_owner_deletes_the_brief_and_keeps_the_rest_of_the_patient(client, aws):
+    patient_id = create_patient(client)
+    before = stored(aws, patient_id)
+    save(client, patient_id)
+
+    response = delete_brief(client, patient_id)
+
+    assert (response.status_code, response.json()) == (200, {"patient_id": patient_id, "deleted": True})
+    assert stored(aws, patient_id) == before
+    assert read(client, patient_id).status_code == 404
+
+
+def test_deleting_when_no_brief_is_saved_is_404(client):
+    assert delete_brief(client, create_patient(client)).status_code == 404
+
+
+def test_delete_brief_without_a_token_is_401(client):
+    assert client.delete("/patients/p/brief").status_code == 401
+
+
+@pytest.mark.parametrize("who", ["patient", "other therapist"])
+def test_only_the_owning_therapist_deletes_the_brief(client, aws, who):
+    patient_id = create_patient(client)
+    save(client, patient_id)
+    before = stored(aws, patient_id)
+    headers = patient(patient_id) if who == "patient" else therapist("dev-t2")
+
+    response = delete_brief(client, patient_id, headers)
+
+    assert (response.status_code, response.json()) == (403, {"detail": "Forbidden"})
+    assert stored(aws, patient_id) == before
+
+
+def test_delete_brief_with_unreachable_jwks_is_503(cognito_client, rsa_key, fake_jwks):
+    fake_jwks.jwks = None
+    headers = bearer(cognito_token(rsa_key))
+    assert cognito_client.delete("/patients/p/brief", headers=headers).status_code == 503
+
+
+# --- notes saved from a brief ------------------------------------------------------------
+
+
+def create_note(client, patient_id: str, **fields):
+    body = {"text": "synthetic summary", **fields}
+    return client.post(f"/patients/{patient_id}/notes", json=body, headers=therapist())
+
+
+def notes_of(client, patient_id: str, headers: dict | None = None) -> list[dict]:
+    return client.get(f"/patients/{patient_id}/notes", headers=headers or therapist()).json()
+
+
+def test_a_note_saved_from_a_brief_is_marked_and_private(client):
+    patient_id = create_patient(client)
+
+    response = create_note(client, patient_id, from_brief=True)
+
+    assert response.status_code == 201
+    assert (response.json()["from_brief"], response.json()["published"]) == (True, False)
+    assert notes_of(client, patient_id)[0]["from_brief"] is True
+
+
+def test_a_typed_note_is_not_marked(client):
+    patient_id = create_patient(client)
+    assert create_note(client, patient_id).json()["from_brief"] is False
+
+
+def test_the_mark_stays_after_an_edit_and_an_edit_cannot_change_it(client):
+    patient_id = create_patient(client)
+    note_id = create_note(client, patient_id, from_brief=True).json()["note_id"]
+    url = f"/patients/{patient_id}/notes/{note_id}"
+
+    edited = client.patch(url, json={"text": "synthetic new text"}, headers=therapist())
+    refused = client.patch(url, json={"text": "x", "from_brief": False}, headers=therapist())
+
+    assert (edited.status_code, edited.json()["from_brief"]) == (200, True)
+    assert refused.status_code == 422
+    assert notes_of(client, patient_id)[0]["from_brief"] is True
+
+
+def test_the_patient_view_does_not_carry_the_mark(client):
+    patient_id = create_patient(client)
+    note_id = create_note(client, patient_id, from_brief=True).json()["note_id"]
+    publish(client, patient_id, note_id)
+
+    assert "from_brief" not in notes_of(client, patient_id, patient(patient_id))[0]
+
+
+def test_a_mark_that_is_not_a_boolean_is_422(client):
+    assert create_note(client, create_patient(client), from_brief="yes").status_code == 422

@@ -12,10 +12,18 @@ import styles from "../patient.module.css";
 import { focusTitleOnArrival } from "../PatientTitle";
 import { SuccessDialog } from "../SuccessDialog";
 
+type Props = {
+  patientId: string;
+  /** What the form starts with. */
+  initialText?: string;
+  /** The text came from a brief: the saved note is marked so. */
+  fromBrief?: boolean;
+};
+
 /** Text and optional homework. A note has no title or session date. What was typed stays on a failure. */
-export function NoteForm({ patientId }: { patientId: string }) {
+export function NoteForm({ patientId, initialText = "", fromBrief = false }: Props) {
   const router = useRouter();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [homework, setHomework] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -31,7 +39,7 @@ export function NoteForm({ patientId }: { patientId: string }) {
     }
     setError(null);
     startTransition(async () => {
-      const result = await createNoteAction(patientId, { text, homework });
+      const result = await createNoteAction(patientId, { text, homework, fromBrief });
       if (!result.ok) {
         setError(result.message);
         return;

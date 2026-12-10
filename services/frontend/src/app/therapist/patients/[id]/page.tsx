@@ -66,9 +66,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <h2 id="brief-title" className={styles.head}>
           תקציר לפני פגישה
         </h2>
-        {/* Keyed by the saved brief: a deleted or edited note that it cites removes it, and the card starts again from that. */}
+        {/* Keyed by patient: another patient's brief starts closed. */}
         <BriefSection
-          key={`${id}-${loaded.brief ? `${loaded.brief.day} ${loaded.brief.time}` : "none"}`}
+          key={id}
           patientId={id}
           saved={loaded.brief}
           loadFailed={loaded.briefFailed}

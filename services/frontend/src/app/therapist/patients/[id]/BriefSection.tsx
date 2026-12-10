@@ -1,61 +1,147 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, startTransition, useRef, useState } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
+import buttonStyles from "../../../../components/Button.module.css";
+import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
-import { BRIEF_MESSAGES, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
-import { createBriefAction } from "./brief-actions";
+import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, saveBriefHref, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
+import { createBriefAction, deleteBriefAction } from "./brief-actions";
 import styles from "./patient.module.css";
 
 type Props = { patientId: string; saved: BriefView | null; loadFailed: boolean; noteIds: string[] };
 
-/** The saved brief and the button that writes a new one. */
+/**
+ * The brief of one patient. It is closed until asked for: a new one is written, or the last one is
+ * shown by its date. A shown brief can be written again, saved as a summary, closed or deleted.
+ */
 export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
   const router = useRouter();
-  const [created, setCreated] = useState<BriefView | null>(null);
+  const savedAt = saved?.generatedAt ?? null;
+  const [seen, setSeen] = useState(savedAt);
+  /** The brief that is saved, as far as this screen knows. */
+  const [current, setCurrent] = useState(saved);
+  const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [deleted, setDeleted] = useState(false);
+  const [error, setError] = useState<{ message: string; creation: boolean } | null>(null);
   // Set at once, unlike the state: a second click before the next render does nothing.
   const running = useRef(false);
-  const brief = created ?? saved;
 
-  function create() {
+  // The server has another one now, or none: a deleted or edited note that it cites removes it.
+  if (savedAt !== seen) {
+    setSeen(savedAt);
+    setCurrent(saved);
+    if (!saved) setOpen(false);
+  }
+  const brief = open && !creating ? current : null;
+
+  function run(work: () => Promise<void>, busy: (value: boolean) => void) {
     if (running.current) return;
     running.current = true;
     setError(null);
-    setCreating(true);
+    setDeleted(false);
+    busy(true);
     // Not inside a transition: a long wait would hold back the recordings' status refresh.
-    void createBriefAction(patientId)
-      .then((result) => {
-        if (!result.ok) return setError(result.message);
-        setCreated(result.brief);
-        router.refresh(); // a source may be a note the page does not have yet
-      })
+    void work()
       // A redirect to /login (401) has to reach Next's boundary.
       .catch((failure) => startTransition(() => {
         throw failure;
       }))
       .finally(() => {
         running.current = false;
-        setCreating(false);
+        busy(false);
       });
+  }
+
+  function create() {
+    run(async () => {
+      // Closed first: if this fails, the older brief must not stay on the screen as if it were new.
+      setOpen(false);
+      const result = await createBriefAction(patientId);
+      if (!result.ok) return setError({ message: result.message, creation: true });
+      setCurrent(result.brief);
+      setOpen(true);
+      router.refresh(); // a source may be a note the page does not have yet
+    }, setCreating);
+  }
+
+  function remove() {
+    setConfirming(false);
+    run(async () => {
+      const result = await deleteBriefAction(patientId);
+      if (!result.ok) return setError({ message: result.message, creation: false });
+      setCurrent(null);
+      setOpen(false);
+      setDeleted(true);
+      router.refresh();
+    }, setDeleting);
+  }
+
+  function show() {
+    setError(null);
+    setOpen(true);
+  }
+
+  function close() {
+    setError(null);
+    setOpen(false);
   }
 
   return (
     <>
       <div className={styles.actions}>
-        <Button onClick={create} disabled={creating} aria-busy={creating}>
-          צור תקציר
+        <Button onClick={create} disabled={creating || deleting} aria-busy={creating}>
+          {brief ? "צור מחדש" : "צור תקציר"}
         </Button>
+        {!brief && !creating && current && (
+          <Button variant="secondary" onClick={show}>
+            הצג תקציר אחרון ({current.day}, <bdi dir="ltr">{current.time}</bdi>)
+          </Button>
+        )}
+        {brief && (
+          <>
+            {brief.sentences.length > 0 && (
+              <Link href={saveBriefHref(patientId)} className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.create}`}>
+                שמור כסיכום
+              </Link>
+            )}
+            <Button variant="secondary" onClick={close} disabled={deleting}>
+              סגור
+            </Button>
+            <Button variant="quiet" onClick={() => setConfirming(true)} disabled={deleting} aria-busy={deleting}>
+              מחק
+            </Button>
+          </>
+        )}
         {creating && <p role="status">{BRIEF_MESSAGES.creating}</p>}
       </div>
-      {error && <Alert tone="danger">{error}</Alert>}
-      {!brief && loadFailed && <Alert tone="danger">{BRIEF_MESSAGES.loadFailed}</Alert>}
-      {!brief && !loadFailed && <EmptyState>{BRIEF_MESSAGES.none}</EmptyState>}
+      {error && <Alert tone="danger">{error.message}</Alert>}
+      {error?.creation && !brief && current && <p className={styles.note}>{BRIEF_MESSAGES.noNew}</p>}
+      {deleted && (
+        <p role="status" className={styles.note}>
+          {BRIEF_MESSAGES.deleted}
+        </p>
+      )}
+      {!current && loadFailed && <Alert tone="danger">{BRIEF_MESSAGES.loadFailed}</Alert>}
+      {!current && !loadFailed && !creating && !deleted && <EmptyState>{BRIEF_MESSAGES.none}</EmptyState>}
       {brief && <BriefText brief={brief} noteIds={noteIds} />}
+      {confirming && (
+        <ConfirmDialog
+          title={BRIEF_DELETE_TEXT.title}
+          confirmLabel={BRIEF_DELETE_TEXT.confirm}
+          onConfirm={remove}
+          onBack={() => setConfirming(false)}
+        >
+          <p>{BRIEF_DELETE_TEXT.body}</p>
+        </ConfirmDialog>
+      )}
     </>
   );
 }

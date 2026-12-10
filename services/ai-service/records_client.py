@@ -37,6 +37,7 @@ class Note(BaseModel):
     homework: str | None = None
     created_at: str
     updated_at: str
+    from_brief: bool = False  # saved from a brief: AI text, never a source
 
 
 class RecordedNote(BaseModel):

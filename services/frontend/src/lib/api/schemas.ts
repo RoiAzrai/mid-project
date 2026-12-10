@@ -43,10 +43,15 @@ export const Note = z.object({
   files_deleted_at: z.string().nullable(),
   // Written notes only: when the therapist last changed the text.
   edited_at: z.string().nullable(),
+  // Saved from a brief: ai-service never uses it as a source.
+  from_brief: z.boolean().default(false),
 });
 
 /** DELETE {p}/notes/{id}: the note is gone. */
 export const DeletedNote = z.object({ note_id: z.string(), deleted: z.literal(true) });
+
+/** DELETE {p}/brief: the saved brief is gone. */
+export const DeletedBrief = z.object({ patient_id: z.string(), deleted: z.literal(true) });
 
 /** What a patient sees of a note: no file key and no workflow fields. */
 export const PatientNote = z.object({

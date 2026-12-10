@@ -295,3 +295,22 @@ def test_index_never_logs_or_shows_note_content(caplog):
 
     assert "never-log" not in caplog.text
     assert "never-log" not in repr(hits)
+
+
+# Named: a summary saved from a brief is AI text, so it is never a source of the next brief.
+def test_a_note_saved_from_a_brief_is_never_indexed():
+    embedder = FakeEmbedder()
+    index = records(embedder)
+    index.sync("P1", [note(1, SLEEP, from_brief=True, homework=SLEEP)])
+
+    assert found(index) == []
+    assert SLEEP not in " ".join(embedder.calls[:-1])  # only the query was embedded
+
+
+def test_a_note_saved_from_a_brief_stays_out_after_an_edit():
+    index = records()
+    index.sync("P1", [note(1, SLEEP, from_brief=True), note(2, WORK)])
+    edited = note(1, f"{SLEEP} ערוך", from_brief=True, updated_at="2026-12-02T07:00:00Z")
+    index.sync("P1", [edited, note(2, WORK)])
+
+    assert found(index, queries=(SLEEP, WORK)) == [WORK]

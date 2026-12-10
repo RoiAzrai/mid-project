@@ -68,6 +68,7 @@ def test_written_note_is_created_approved(client, aws):
         "homework": "synthetic homework",
         "s3_key": None,
         "published": False,
+        "from_brief": False,
         "appointment_id": None,
         "attempt": None,
         "failed_stage": None,

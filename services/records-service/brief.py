@@ -1,6 +1,7 @@
 """The saved pre-session brief: one per patient, on the patient item. It is not a note.
 
-ai-service writes it with the therapist's token. The brief holds patient text: never log it.
+ai-service writes it with the therapist's token, and the therapist may delete it. The brief holds
+patient text: never log it.
 """
 
 import re
@@ -91,3 +92,10 @@ def register(app: FastAPI) -> None:
             patient["therapist_id"], patient["patient_id"], body.model_dump()
         )
         return body
+
+    @app.delete("/patients/{patient_id}/brief", dependencies=THERAPIST_ONLY)
+    def delete_brief(request: Request, patient: dict = Depends(require_patient)) -> dict:
+        if "brief" not in patient:
+            raise HTTPException(404, "No brief saved")
+        request.app.state.db.delete_brief(patient["therapist_id"], patient["patient_id"])
+        return {"patient_id": patient["patient_id"], "deleted": True}

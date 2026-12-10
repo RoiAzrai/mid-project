@@ -31,6 +31,7 @@ def app_routes() -> set[tuple[str, str]]:
 BODIES = {
     ("GET", "/patients/{patient_id}"): None,
     ("GET", "/patients/{patient_id}/brief"): None,
+    ("DELETE", "/patients/{patient_id}/brief"): None,
     ("PUT", "/patients/{patient_id}/brief"): {
         "status": "not_enough_information",
         "generated_at": "2026-12-08T07:00:00Z",
@@ -86,9 +87,9 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    # /me, the two /patients routes, the sixteen above, the six clinic routes, and the internal
+    # /me, the two /patients routes, the seventeen above, the six clinic routes, and the internal
     # handbook route (it also answers 401 without a secret, checked in test_clinic.py)
-    assert len(routes - PUBLIC) == 26
+    assert len(routes - PUBLIC) == 27
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)

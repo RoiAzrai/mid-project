@@ -32,6 +32,7 @@ const note = (over: Partial<Note> = {}): Note => ({
   error_code: null,
   files_deleted_at: null,
   edited_at: null,
+  from_brief: false,
   ...over,
 });
 const views = (slots: Slot[], notes: Note[], consents: Consents = {}) =>

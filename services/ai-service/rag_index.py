@@ -31,7 +31,8 @@ from records_client import Note
 
 logger = logging.getLogger(__name__)
 
-# PDFs are not indexed, and a note of the other types only once it is approved.
+# PDFs are not indexed, nor a note saved from a brief, and a note of the other types only once it
+# is approved.
 INDEXED_TYPES = ("written", "audio")
 HOMEWORK_LABEL = "משימות בית:"
 
@@ -114,7 +115,7 @@ class PatientRecordsIndex:
         old = self._patients.get(patient_id, {})
         new = {}
         for note in notes:
-            if note.type not in INDEXED_TYPES or note.status != "approved":
+            if note.type not in INDEXED_TYPES or note.status != "approved" or note.from_brief:
                 continue
             indexed = old.get(note.note_id)
             if indexed is None or indexed.updated_at != note.updated_at:

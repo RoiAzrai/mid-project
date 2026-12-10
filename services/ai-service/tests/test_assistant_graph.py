@@ -130,12 +130,14 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v6`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v7`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
     assert SYSTEM_PROMPT == block.group(1)
     assert "ציין/י את השם המלא" in SYSTEM_PROMPT
+    # A request for a "סיכום" is a request for a brief, not a write the assistant refuses.
+    assert 'בקשה ליצור "סיכום" למטופל/ת היא בקשה לתקציר: הפעל get_patient_brief.' in SYSTEM_PROMPT
 
 
 def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):

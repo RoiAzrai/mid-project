@@ -12,9 +12,28 @@ export const BRIEF_MESSAGES = {
   loadFailed: "לא הצלחנו לטעון את התקציר השמור. נסו שוב בעוד רגע.",
   creating: "יוצר תקציר… זה יכול להימשך עד כמה דקות.",
   failed: "לא ניתן ליצור תקציר כרגע. נסו שוב בעוד רגע.",
-  timeout: "יצירת התקציר נמשכה זמן רב מדי. ייתכן שהתקציר עדיין נוצר: רעננו את הדף בעוד רגע.",
+  timeout:
+    'יצירת התקציר נמשכה זמן רב מדי. ייתכן שהתקציר עדיין נוצר: רעננו את הדף בעוד רגע ובדקו את התאריך ליד "הצג תקציר אחרון".',
+  /** After a failed creation, when an older brief is saved. */
+  noNew: "לא נוצר תקציר חדש להצגה. אפשר להציג את התקציר הקודם, לפי התאריך שלו.",
+  deleted: "התקציר נמחק",
+  deleteFailed: "מחיקת התקציר נכשלה. נסו שוב בעוד רגע.",
+  nothingToSave: "לא נמצא תקציר שמור לשמירה כסיכום, או שלא ניתן לטעון אותו כרגע.",
   patientMissing: "המטופל/ת לא נמצא/ה",
 } as const;
+
+/** The dialog that asks before a brief is deleted. */
+export const BRIEF_DELETE_TEXT = {
+  title: "למחוק את התקציר?",
+  body: "המחיקה סופית ואי אפשר לבטל אותה. סיכומים שנשמרו מהתקציר לא יימחקו.",
+  confirm: "מחיקה",
+} as const;
+
+/** The summary form of this patient, filled in on the server from the saved brief. */
+export const saveBriefHref = (patientId: string) => `/therapist/patients/${patientId}/new?from=brief`;
+
+/** What the summary form is filled with: the record sentences only, never the clinic suggestions. */
+export const briefSummaryText = (brief: Brief) => brief.record_sentences.map((sentence) => sentence.text).join(" ");
 
 /** A fixed Hebrew message for a failed creation. */
 export function briefErrorMessage(kind: ApiErrorKind): string {
@@ -34,6 +53,8 @@ export function briefErrorMessage(kind: ApiErrorKind): string {
 export type BriefView = {
   /** False for not_enough_information. */
   enough: boolean;
+  /** When it was written, as the service gave it: tells one brief from another. */
+  generatedAt: string;
   day: string;
   time: string;
   sentences: { text: string; sources: { noteId: string; day: string }[] }[];
@@ -50,6 +71,7 @@ export function briefView(brief: Brief, timeZone: string): BriefView {
   const noteDay = new Intl.DateTimeFormat("he-IL", { ...date, timeZone: "UTC" });
   return {
     enough: brief.status === "ok" && brief.record_sentences.length + brief.suggestions.length > 0,
+    generatedAt: brief.generated_at,
     day: new Intl.DateTimeFormat("he-IL", { ...date, timeZone }).format(created),
     time: new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(created),
     sentences: brief.record_sentences.map(({ text, sources }) => ({

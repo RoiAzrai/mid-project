@@ -54,6 +54,11 @@ class WrittenNoteIn(BaseModel):
     homework: str | None = Field(None, max_length=MAX_TEXT_LENGTH)
 
 
+class NewNoteIn(WrittenNoteIn):
+    # True when the text was filled in from a brief. Set once, at creation: an edit cannot change it.
+    from_brief: StrictBool = False
+
+
 class UploadIn(BaseModel):
     # No file name: the S3 key is built by the server.
     model_config = ConfigDict(extra="forbid")
@@ -94,6 +99,8 @@ class Note(BaseModel):
     created_at: str
     updated_at: str
     edited_at: str | None = None  # written notes only: when the text was last changed
+    # Saved from a brief, so it is AI text: ai-service never indexes it or cites it.
+    from_brief: bool = False
     # Recordings only. The poller's own attributes are stored but never returned.
     appointment_id: str | None = None
     attempt: int | None = None
@@ -199,7 +206,7 @@ def has_recording(request: Request, patient_id: str, appointment_id: str) -> boo
 def register(app: FastAPI) -> None:
     @app.post("/patients/{patient_id}/notes", status_code=201, dependencies=THERAPIST_ONLY)
     def create_written_note(
-        body: WrittenNoteIn, request: Request, patient: dict = Depends(require_patient)
+        body: NewNoteIn, request: Request, patient: dict = Depends(require_patient)
     ) -> Note:
         note = new_note(patient["patient_id"], "written", "approved", **body.model_dump())
         request.app.state.db.put_note(to_item(note))

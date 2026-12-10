@@ -103,6 +103,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
           {note.day}, <bdi dir="ltr">{note.time}</bdi>
         </h3>
         <span className={styles.kind}>{note.kind}</span>
+        {note.fromBrief && <Badge>נוצר מתקציר</Badge>}
         {note.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}
         <Button
           variant="secondary"

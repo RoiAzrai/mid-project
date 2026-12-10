@@ -7,6 +7,7 @@ import {
   AudioUrl,
   Brief,
   Consents,
+  DeletedBrief,
   DeletedNote,
   MedicalSource,
   MedicalSourceDownload,
@@ -53,6 +54,10 @@ export const setConsent = (token: string, patientId: string, appointmentId: stri
 export const getBrief = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/brief`, { token, schema: Brief });
 
+/** 404 when none is saved. */
+export const deleteBrief = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/brief`, { token, method: "DELETE", schema: DeletedBrief });
+
 /** The therapist's view: every note of the patient. */
 export const listNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(Note) });
@@ -65,7 +70,7 @@ export const getNote = (token: string, patientId: string, noteId: string) =>
 export const listPublishedNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(PatientNote) });
 
-export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null }) =>
+export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null; from_brief?: true }) =>
   callService("records", `${patient(patientId)}/notes`, { token, method: "POST", body: input, schema: Note });
 
 /** Text and homework of a written note. Both are sent every time: a missing homework is cleared. */

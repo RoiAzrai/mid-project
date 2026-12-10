@@ -28,12 +28,16 @@ function asTherapist(
 }
 
 /** patientId is the page's route param. The service checks that the patient is this therapist's. */
-export async function createNoteAction(patientId: string, input: { text: string; homework: string }): Promise<NoteResult> {
+export async function createNoteAction(
+  patientId: string,
+  input: { text: string; homework: string; fromBrief?: boolean },
+): Promise<NoteResult> {
   if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
   const text = typeof input?.text === "string" ? input.text.trim() : "";
   if (!text) return refused(THERAPIST_MESSAGES.emptyText);
   const homework = typeof input.homework === "string" ? input.homework.trim() : "";
-  return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null }));
+  const mark = input.fromBrief === true ? ({ from_brief: true } as const) : {};
+  return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null, ...mark }));
 }
 
 /** Text and homework of a written note. Both are sent every time: records-service clears a missing homework. */

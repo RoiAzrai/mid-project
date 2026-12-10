@@ -37,7 +37,8 @@ const AI = "http://ai.test:8003/assistant/messages";
 const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
 const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא המלצה טיפולית";
 const SEND = "שליחת ההודעה";
-const FAILED = "לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר בדף המטופל/ת.";
+const FAILED =
+  'לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר: בדף המטופל/ת לחצו על "הצג תקציר אחרון" ובדקו את התאריך.';
 
 const BRIEF = {
   status: "ok" as const,
@@ -419,10 +420,35 @@ describe("a brief and handbook sources in a reply", () => {
     answer(reply({ patient_id: "patient-1", brief: BRIEF }));
     const screen = open();
     await send(screen, "תקציר לנועה");
-    const links = screen.nodes().filter((n) => n.type === "a");
+    const links = screen.nodes().filter((n) => n.type === "a" && String(n.props.href).includes("#note-"));
     // The number after the sentence, then the same source in the list under the brief.
     const link = [`/therapist/patients/patient-1#note-${NOTE_ID}`, "_blank", "noopener"];
     expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([link, link]);
+  });
+
+  // Links only: saving happens on the patient's screens, by the therapist. The assistant writes no note.
+  it.each([
+    [
+      "a brief",
+      BRIEF,
+      [
+        ["שמור כסיכום", "/therapist/patients/patient-1/new?from=brief"],
+        ["לדף המטופל/ת", "/therapist/patients/patient-1"],
+      ],
+    ],
+    [
+      "a brief with nothing in it",
+      { ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] },
+      [["לדף המטופל/ת", "/therapist/patients/patient-1"]],
+    ],
+  ])("offers under %s what can be done with it, in a new tab", async (_, brief, expected) => {
+    answer(reply({ patient_id: "patient-1", brief }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    const links = screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
+    expect(links.map((a) => [textOf(a), a.props.href])).toEqual(expected);
+    expect(links.every((a) => a.props.target === "_blank")).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("shows the handbook sources under the suggestion label", async () => {

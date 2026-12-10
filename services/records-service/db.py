@@ -65,6 +65,15 @@ class Database:
             return False
         return True
 
+    def delete_brief(self, therapist_id: str, patient_id: str) -> None:
+        """Removes whatever brief is saved: the therapist asked for it."""
+        self.client.update_item(
+            TableName=self._patients,
+            Key={"therapist_id": therapist_id, "patient_id": patient_id},
+            UpdateExpression="REMOVE #brief",
+            ExpressionAttributeNames={"#brief": "brief"},
+        )
+
     def set_consent(
         self, therapist_id: str, patient_id: str, slot_id: str, side: str, granted: bool
     ) -> dict:
