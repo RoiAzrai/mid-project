@@ -80,7 +80,7 @@ From the repo root on your computer, each first as a dry run and then with `DRY_
 
 1. `deploy/20-data.sh` adds `processing-index` to the notes table.
 2. `deploy/25-app-secret.sh` creates the app secret. Run it in your own terminal: it asks for the Langfuse public and secret key. Running it again replaces the value, including the service secret, so deploy again afterwards.
-3. `deploy/40-iam.sh` allows the index query, deleting recordings and transcripts, and reading the new secret. `BEDROCK_CHAT_MODEL_ID` in `deploy.env` must be the one in `app.env.ec2`.
+3. `deploy/40-iam.sh` allows the index query, deleting recordings, transcripts and PDF files, deleting notes from the notes table, and reading the new secret. `BEDROCK_CHAT_MODEL_ID` in `deploy.env` must be the one in `app.env.ec2`.
 4. `deploy/ssm-deploy.sh <SHA>`. Without the secret, or with a key missing from it, the deploy stops and changes nothing.
 
 On the EC2 demo `LANGFUSE_LOG_CONTENT` is on: transcript and summary text go to Langfuse Cloud. **Synthetic data only.**

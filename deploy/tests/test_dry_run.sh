@@ -346,6 +346,7 @@ check "instance policy: the three Transcribe job actions, on therabrief-* jobs o
 check "instance policy: delete only recordings, transcripts and clinic handbook files" json_check "$POLICY" \
   '[(listify(s["Action"]), listify(s["Resource"])) for s in st if any(a.startswith("s3:Delete") for a in listify(s["Action"]))]
    == [(["s3:DeleteObject"], ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"]),
+       (["s3:DeleteObject"], ["arn:aws:s3:::BUCKET/pdf/*"]),
        (["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["arn:aws:s3:::BUCKET/clinic/*"])]'
 check "instance policy: Query on the notes processing-index" json_check "$POLICY" \
   '[listify(s["Action"]) for s in st if "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes/index/processing-index" in listify(s["Resource"])]
@@ -355,8 +356,10 @@ check "instance policy: reads exactly the two app secrets" json_check "$POLICY" 
      "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/app-secrets-??????",
      "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"]
    and {a for a in actions if a.startswith("secretsmanager:")} == {"secretsmanager:GetSecretValue"}'
-check "instance policy: no Scan, DeleteItem or wildcard action" json_check "$POLICY" \
-  'not any(a in ("dynamodb:Scan", "dynamodb:DeleteItem") or a.endswith("*") for a in actions)'
+check "instance policy: no Scan or wildcard action, DeleteItem only on the notes table" json_check "$POLICY" \
+  'not any(a == "dynamodb:Scan" or a.endswith("*") for a in actions)
+   and [(listify(s["Action"]), listify(s["Resource"])) for s in st if "dynamodb:DeleteItem" in listify(s["Action"])]
+   == [(["dynamodb:DeleteItem"], ["arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes"])]'
 check "the deployer policy never reads a secret" json_check "$DEPLOY/iam/deployer-policy.json" \
   '"secretsmanager:GetSecretValue" not in actions and not any(a in ("secretsmanager:*", "*") for a in actions)'
 check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
