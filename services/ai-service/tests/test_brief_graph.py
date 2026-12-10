@@ -472,6 +472,7 @@ def test_the_writer_prompt_is_the_contracts_word_for_word(tmp_path):
 def test_the_writer_forces_the_record_brief_tool(tmp_path, monkeypatch):
     monkeypatch.setenv("BRIEF_MAX_TOKENS", "1234")
     monkeypatch.setenv("BRIEF_TEMPERATURE", "0.5")
+    monkeypatch.setenv("BRIEF_TOP_K", "7")
     setup = Setup(tmp_path, [note()])
 
     setup.run()
@@ -479,6 +480,7 @@ def test_the_writer_forces_the_record_brief_tool(tmp_path, monkeypatch):
     [call] = setup.model.calls
     assert call["modelId"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
     assert call["inferenceConfig"] == {"maxTokens": 1234, "temperature": 0.5}
+    assert call["additionalModelRequestFields"] == {"inferenceConfig": {"topK": 7}}
     assert call["toolConfig"]["toolChoice"] == {"tool": {"name": "record_brief"}}
     [tool] = call["toolConfig"]["tools"]
     schema = tool["toolSpec"]["inputSchema"]["json"]
@@ -487,6 +489,55 @@ def test_the_writer_forces_the_record_brief_tool(tmp_path, monkeypatch):
     assert schema["required"] == ["record_sentences", "suggestions"]
     for name in schema["required"]:
         assert schema["properties"][name]["items"]["required"] == ["text", "source_ids"]
+
+
+def bedrock_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "synthetic"}}, "Converse")
+
+
+def test_the_writer_uses_greedy_decoding_by_default(tmp_path):
+    setup = Setup(tmp_path, [note()])
+
+    setup.run()
+
+    [call] = setup.model.calls
+    assert call["inferenceConfig"] == {"maxTokens": 5000, "temperature": 0}
+    assert call["additionalModelRequestFields"] == {"inferenceConfig": {"topK": 1}}
+
+
+def test_a_model_error_is_tried_once_more_with_sampling_and_nothing_else_changed(tmp_path):
+    good = draft([sentence("משפט", "r1")])
+    setup = Setup(tmp_path, [note()], answers=(bedrock_error("ModelErrorException"), good))
+
+    brief = setup.run()
+
+    assert brief.status == "ok"
+    first, second = setup.model.calls
+    # Greedy decoding would give the same invalid output again, so the retry samples.
+    assert second["inferenceConfig"] == {"maxTokens": 5000, "temperature": 0.4}
+    assert "additionalModelRequestFields" not in second
+    for key in ("modelId", "system", "messages", "toolConfig"):
+        assert second[key] == first[key]
+
+
+def test_a_second_model_error_fails_the_brief_and_saves_nothing(tmp_path):
+    setup = Setup(tmp_path, [note()], answers=(bedrock_error("ModelErrorException"),))
+
+    with pytest.raises(ClientError):
+        setup.run()
+
+    assert len(setup.model.calls) == 2
+    assert setup.records.saved == []
+
+
+@pytest.mark.parametrize("code", ["ThrottlingException", "ValidationException", "AccessDeniedException"])
+def test_another_bedrock_error_is_not_retried(tmp_path, code):
+    setup = Setup(tmp_path, [note()], answers=(bedrock_error(code),))
+
+    with pytest.raises(ClientError):
+        setup.run()
+
+    assert len(setup.model.calls) == 1
 
 
 def test_the_chunks_are_given_as_data_that_cannot_close_its_tag(tmp_path):

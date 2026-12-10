@@ -180,7 +180,8 @@ def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
     assert (settings.rag_chunk_chars, settings.rag_chunk_overlap_chars) == (800, 100)
     assert (settings.rag_records_top_k, settings.rag_handbook_top_k) == (8, 3)
     assert settings.rag_min_similarity == 0.30
-    assert (settings.brief_max_tokens, settings.brief_temperature) == (2000, 0.2)
+    assert (settings.brief_max_tokens, settings.brief_temperature) == (5000, 0)
+    assert (settings.brief_top_k, settings.brief_retry_temperature) == (1, 0.4)
     assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1000, 0.1)
     assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (3, 12)
 
@@ -198,6 +199,8 @@ def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
         ("RAG_MIN_SIMILARITY", "1.1"),
         ("BRIEF_MAX_TOKENS", "0"),
         ("BRIEF_TEMPERATURE", "1.1"),
+        ("BRIEF_TOP_K", "0"),
+        ("BRIEF_RETRY_TEMPERATURE", "1.1"),
         ("ASSISTANT_MAX_TOKENS", "0"),
         ("ASSISTANT_TEMPERATURE", "-0.1"),
         ("ASSISTANT_MAX_TOOL_ROUNDS", "0"),

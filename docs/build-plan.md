@@ -573,6 +573,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 24. **Brief management (owner-approved, 10-12-2026).** This supersedes these M5 rules: the patient page shows the saved brief, the brief only replaces itself (no delete), and its text never becomes a note. From now on: (a) The patient page opens with the brief closed: "צור תקציר", and "הצג תקציר אחרון" with its date when one is saved. A shown brief has "צור מחדש", "שמור כסיכום", "סגור" and "מחק" (asks first). While a new one is written the old one is not shown, and a failure never puts it on the screen as the new one. (b) `DELETE {p}/brief` in records-service, the owning therapist only: 200 `{patient_id, deleted: true}`; 401; 403; 404 (none saved); 503 (auth keys unreachable). (c) "שמור כסיכום" opens the written-note form, filled in on the server from the saved brief with the record sentences only, never the handbook suggestions. Only `?from=brief` is in the URL. The note is private until the therapist publishes it. (d) `POST {p}/notes` takes `from_brief` (boolean, default false), stored on the note and returned to the therapist, never to the patient. An edit cannot change it. The therapist sees "נוצר מתקציר". ai-service never indexes such a note, so it is never a source of a brief, also after an edit: AI text must not come back as a record. The brief itself is still not a note and is never indexed. (e) The assistant screen has "שמור כסיכום" and a link to the patient page under a brief. Both are links: the assistant gets no new tool and writes nothing but the brief, as before. The tools are unchanged. (f) Prompt `assistant-v7`: rule 5 also says that a request to create a "סיכום" for a patient is a request for a brief (`get_patient_brief`), and that the therapist saves it with "שמור כסיכום". Why: the assistant would otherwise refuse it as writing a record. `docs/spec.md` is not changed here: a spec change goes in its own PR.
 
+25. **Brief model settings and one retry on a model error (owner-approved, 10-12-2026).** The brief call uses greedy decoding (`BRIEF_TEMPERATURE` 0, `BRIEF_TOP_K` 1) and `BRIEF_MAX_TOKENS` 5000, as AWS advises for Nova's `ModelErrorException` ("invalid sequence as part of ToolUse"). That error is retried once, with `BRIEF_RETRY_TEMPERATURE` 0.4 and no `topK`: the prompt, the chunks, the tool and the source check are the same. It is HTTP 424, so this is an exception to the rule "never retry a 4xx", for this error and this call only. No other error is retried. The retry is per writer call, so a brief makes at most four model calls. Why: the brief of one patient failed with this error four times.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -701,7 +703,8 @@ Starting values. The threshold is calibrated by hand on the synthetic set (task 
 | `RAG_CHUNK_CHARS`, `RAG_CHUNK_OVERLAP_CHARS` | 800, 100 |
 | `RAG_RECORDS_TOP_K`, `RAG_HANDBOOK_TOP_K` | 8, 3 (total chunks per brief) |
 | `RAG_MIN_SIMILARITY` | 0.30 |
-| `BRIEF_MAX_TOKENS`, `BRIEF_TEMPERATURE` | 2000, 0.2 |
+| `BRIEF_MAX_TOKENS`, `BRIEF_TEMPERATURE` | 5000, 0 (decision 25) |
+| `BRIEF_TOP_K`, `BRIEF_RETRY_TEMPERATURE` | 1, 0.4 (decision 25) |
 | `ASSISTANT_MAX_TOKENS`, `ASSISTANT_TEMPERATURE` | 1000, 0.1 |
 | `ASSISTANT_MAX_TOOL_ROUNDS`, `ASSISTANT_MAX_MESSAGES` | 3, 12 |
 | `SERVICE_TIMEOUT_SECONDS`, `SERVICE_MAX_TRIES` | 10, 2 (calls to records and appointments) |

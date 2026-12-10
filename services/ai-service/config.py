@@ -50,8 +50,13 @@ class Settings(BaseSettings):
     rag_records_top_k: int = Field(8, gt=0)
     rag_handbook_top_k: int = Field(3, gt=0)
     rag_min_similarity: float = Field(0.30, ge=0, le=1)
-    brief_max_tokens: int = Field(2000, gt=0)
-    brief_temperature: float = Field(0.2, ge=0, le=1)
+    # Greedy decoding and room for the whole tool call: AWS's guidance for Nova's
+    # ModelErrorException ("invalid sequence as part of ToolUse").
+    brief_max_tokens: int = Field(5000, gt=0)
+    brief_temperature: float = Field(0, ge=0, le=1)
+    brief_top_k: int = Field(1, gt=0)
+    # For the one retry after that error: greedy decoding would produce the same output again.
+    brief_retry_temperature: float = Field(0.4, ge=0, le=1)
     assistant_max_tokens: int = Field(1000, gt=0)
     assistant_temperature: float = Field(0.1, ge=0, le=1)
     assistant_max_tool_rounds: int = Field(3, gt=0)
