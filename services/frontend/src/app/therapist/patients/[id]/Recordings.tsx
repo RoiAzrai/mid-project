@@ -1,15 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState, useTransition } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
-import buttonStyles from "../../../../components/Button.module.css";
 import { Button } from "../../../../components/Button";
 import { ConsentControl } from "../../../../components/ConsentControl";
 import { EmptyState } from "../../../../components/EmptyState";
+import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
 import type { Transcript } from "../../../../lib/api/schemas";
 import {
   AUDIO_ACCEPT,
@@ -37,6 +36,7 @@ import {
 } from "./recording-actions";
 import { SuccessDialog } from "./SuccessDialog";
 import { ConsentIcon, RecordingIcon } from "./SessionIcons";
+import { downloadTherapistSummaryAction } from "./summary-actions";
 import { ShareControl } from "./TherapistNoteList";
 
 type Props = { patientId: string; sessions: SessionView[]; refreshMs: number };
@@ -364,9 +364,10 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
         <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} />
       )}
       {status === "approved" && (
-        <Link href={`/therapist/patients/${patientId}/summary/${noteId}`} className={`${buttonStyles.button} ${buttonStyles.secondary}`}>
-          שמירה כ-PDF
-        </Link>
+        <DownloadSummaryButton
+          ariaLabel={`הורדת הסיכום כ-PDF: ${title}`}
+          load={() => downloadTherapistSummaryAction(patientId, noteId)}
+        />
       )}
     </>
   );

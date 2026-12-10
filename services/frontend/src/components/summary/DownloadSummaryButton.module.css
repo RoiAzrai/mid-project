@@ -1,0 +1,8 @@
+/* Off screen, at the page's width: the summary is drawn here only while its PDF is made. Logical properties only. */
+.page {
+  position: fixed;
+  inset-block-start: -20000px;
+  inset-inline-start: 0;
+  inline-size: 180mm;
+  pointer-events: none;
+}

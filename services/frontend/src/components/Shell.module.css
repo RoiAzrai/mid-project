@@ -206,21 +206,3 @@
     padding-inline: var(--s4);
   }
 }
-
-/* Printing (a summary's PDF): the navigation and the header are not part of the page. */
-@media print {
-  .skip,
-  .sidebar,
-  .bar,
-  .footer {
-    display: none;
-  }
-
-  .frame {
-    display: block;
-  }
-
-  .main {
-    padding: 0;
-  }
-}

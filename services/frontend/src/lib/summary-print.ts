@@ -14,6 +14,9 @@ export type SummaryDocumentData = {
   signature: string | null;
 };
 
+/** What a download action returns: the document and its file name, or a fixed Hebrew refusal. */
+export type SummaryDownload = { ok: true; doc: SummaryDocumentData; fileName: string } | { ok: false; message: string };
+
 const lines = (text: string | null): string[] =>
   (text ?? "")
     .split(/\r\n?|\n/)

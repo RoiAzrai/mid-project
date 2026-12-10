@@ -1,18 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
-import buttonStyles from "../../../../components/Button.module.css";
 import { Button } from "../../../../components/Button";
 import { EmptyState } from "../../../../components/EmptyState";
+import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
 import { THERAPIST_SUCCESS, type NoteView } from "../../../../lib/therapist-text";
 import { publishNoteAction } from "../../actions";
 import styles from "./patient.module.css";
 import { PATIENT_TITLE_ID } from "./PatientTitle";
+import { downloadTherapistSummaryAction } from "./summary-actions";
 import { SuccessDialog } from "./SuccessDialog";
 
 /** The notes, and the one dialog that says a share or unshare succeeded. */
@@ -95,9 +95,10 @@ function NoteRow({ patientId, note, onSuccess }: { patientId: string; note: Note
           </div>
         )}
         {note.printable && (
-          <Link href={`/therapist/patients/${patientId}/summary/${note.noteId}`} className={`${buttonStyles.button} ${buttonStyles.secondary}`}>
-            שמירה כ-PDF
-          </Link>
+          <DownloadSummaryButton
+            ariaLabel={`הורדת הסיכום כ-PDF: ${note.title}`}
+            load={() => downloadTherapistSummaryAction(patientId, note.noteId)}
+          />
         )}
         {error && <Alert tone="danger">{error}</Alert>}
         {note.written && (

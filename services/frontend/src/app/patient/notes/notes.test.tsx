@@ -81,17 +81,18 @@ describe("the summaries page", () => {
     expect(html).toContain("סיכום מתאריך 7 בדצמבר 2026");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain(EMPTY_TEXT);
-    // The note id is only the print link's target; the patient's id never appears.
-    expect(html).toContain('href="/patient/notes/20261207T080000000000Z-0123456789abcdef"');
+    // The note id is only sent with the download request; the patient's id never appears.
     expect(html).not.toContain("patient-1");
+    expect(html).not.toContain("0123456789abcdef");
   });
 
-  it("has no TXT download any more: no download button, no file name", async () => {
+  it("has no TXT file any more: the button saves a PDF, and the list shows no file name", async () => {
     fetchMock.mockResolvedValue(jsonResponse([note()]));
     const html = await render();
-    expect(html).not.toContain("הורדה");
+    expect(html).toContain('aria-label="הורדה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
     expect(html).not.toContain(".txt");
     expect(html).not.toContain("therabrief-summary-");
+    expect(html).not.toContain("<a ");
   });
 
   it("drops another patient's note and a non-written one", async () => {
@@ -192,11 +193,11 @@ describe("one summary", () => {
     expect(open).toContain(`<div id="${controls}"`);
   });
 
-  it("names the toggle and the print link with the note's title", () => {
+  it("names the toggle and the PDF download with the note's title", () => {
     const html = item(false);
     expect(html).toContain('aria-label="תוכן הסיכום: סיכום מתאריך 7 בדצמבר 2026"');
-    expect(html).toContain('aria-label="שמירה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
-    expect(html).toContain('href="/patient/notes/20261207T080000000000Z-0123456789abcdef"');
+    expect(html).toContain('aria-label="הורדה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
+    expect(html).not.toContain("<a ");
   });
 
   it("labels the homework part, only when there is homework", () => {

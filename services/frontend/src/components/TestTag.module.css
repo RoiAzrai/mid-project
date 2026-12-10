@@ -17,9 +17,3 @@
   line-height: 1.2;
   cursor: help;
 }
-
-@media print {
-  .tag {
-    display: none;
-  }
-}

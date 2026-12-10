@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { useId } from "react";
 
-import buttonStyles from "../../../components/Button.module.css";
 import { Button } from "../../../components/Button";
+import { DownloadSummaryButton } from "../../../components/summary/DownloadSummaryButton";
 import type { Summary } from "../../../lib/notes";
 import styles from "./notes.module.css";
+import { downloadPatientSummaryAction } from "./summary-actions";
 
 type Props = { summary: Summary; open: boolean; onToggle: () => void };
 
@@ -25,13 +25,11 @@ export function NoteItem({ summary, open, onToggle }: Props) {
           >
             תוכן הסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
           </Button>
-          <Link
-            href={`/patient/notes/${summary.noteId}`}
-            className={`${buttonStyles.button} ${buttonStyles.quiet}`}
-            aria-label={`שמירה כ-PDF: ${summary.title}`}
-          >
-            שמירה כ-PDF
-          </Link>
+          <DownloadSummaryButton
+            variant="quiet"
+            ariaLabel={`הורדה כ-PDF: ${summary.title}`}
+            load={() => downloadPatientSummaryAction(summary.noteId)}
+          />
         </div>
       </div>
       <div id={bodyId} className={styles.body} hidden={!open}>

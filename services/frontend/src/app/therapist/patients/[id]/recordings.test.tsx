@@ -416,15 +416,15 @@ describe("the result view", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("offers the PDF of an approved summary only, to the print page of this patient", async () => {
-    const pdfLink = (screen: Screen) =>
-      screen.nodes().find((n) => n.type === "a" && n.props.href === `/therapist/patients/patient-1/summary/${NOTE_ID}`);
+  it("offers the PDF download of an approved summary only, and no link to a page", async () => {
+    const download = (screen: Screen) => screen.find(`הורדת הסיכום כ-PDF: ${TITLE}`);
     const approved = open([ready({ status: "approved" })]);
     await openRow(approved);
-    expect(textOf(pdfLink(approved)!)).toBe("שמירה כ-PDF");
+    expect(textOf(download(approved)!)).toBe("הורדה");
+    expect(approved.nodes().some((n) => n.type === "a")).toBe(false);
     const draft = open([ready()]);
     await openRow(draft);
-    expect(pdfLink(draft)).toBeUndefined();
+    expect(download(draft)).toBeUndefined();
   });
 
   it("approves a confirmed recording whatever the consent says", async () => {
