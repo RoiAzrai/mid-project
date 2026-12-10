@@ -575,6 +575,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 25. **Brief model settings and one retry on a model error (owner-approved, 10-12-2026).** The brief call uses greedy decoding (`BRIEF_TEMPERATURE` 0, `BRIEF_TOP_K` 1) and `BRIEF_MAX_TOKENS` 5000, as AWS advises for Nova's `ModelErrorException` ("invalid sequence as part of ToolUse"). That error is retried once, with `BRIEF_RETRY_TEMPERATURE` 0.4 and no `topK`: the prompt, the chunks, the tool and the source check are the same. It is HTTP 424, so this is an exception to the rule "never retry a 4xx", for this error and this call only. No other error is retried. The retry is per writer call, so a brief makes at most four model calls. Why: the brief of one patient failed with this error four times.
 
+26. **Ready questions on the therapist home screen (owner-approved, 10-12-2026).** Under the assistant box, four buttons: "מה היום שלי?", "מי המטופל הבא?", "אילו סיכומים מהשבוע מחכים לאישור?" and "מה הנוהל לביטול פגישה?". Each opens the assistant screen with a new chat and sends its question once, through the same handoff as the box: kept in `sessionStorage`, cleared when read, never in the URL, so a refresh or the back button sends nothing. The summaries question names the week because `week_appointments` reads a date range, by default the working week. Frontend only: no new tool, and `SYSTEM_PROMPT` is unchanged.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.

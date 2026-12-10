@@ -109,3 +109,42 @@ describe("the assistant box on the home page", () => {
     expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(HANDOFF_FAILED);
   });
 });
+
+describe("the ready questions on the home page", () => {
+  const QUESTIONS = ["מה היום שלי?", "מי המטופל הבא?", "אילו סיכומים מהשבוע מחכים לאישור?", "מה הנוהל לביטול פגישה?"];
+
+  it("shows the four questions as buttons in a named group, in order", () => {
+    const screen = mount(<AskAssistant />);
+    const group = screen.nodes().find((n) => n.props.role === "group")!;
+    expect(group.props["aria-label"]).toBe("שאלות מוכנות");
+    expect(group.children.map(textOf)).toEqual(QUESTIONS);
+  });
+
+  it.each(QUESTIONS)("hands %s to a new assistant chat, which can take it only once", async (question) => {
+    const { takeHandoff } = await import("../../lib/assistant-handoff");
+    mount(<AskAssistant />).click(question);
+    expect(push.mock.calls).toEqual([["/therapist/assistant"]]); // the question is not in the URL
+    expect(takeHandoff()).toBe(question);
+    expect(takeHandoff()).toBeNull(); // a refresh or the back button finds nothing to send
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends the question, not what was typed in the box", () => {
+    const screen = mount(<AskAssistant />);
+    type(screen, "טיוטה");
+    screen.click(QUESTIONS[0]);
+    expect(store.get(KEY)).toBe(QUESTIONS[0]);
+  });
+
+  it("stays on the page with a fixed message when the question cannot be kept", () => {
+    vi.stubGlobal("sessionStorage", {
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    const screen = mount(<AskAssistant />);
+    screen.click(QUESTIONS[0]);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(HANDOFF_FAILED);
+  });
+});
