@@ -18,6 +18,8 @@ export const BRIEF_MESSAGES = {
   noNew: "לא נוצר תקציר חדש להצגה. אפשר להציג את התקציר הקודם, לפי התאריך שלו.",
   deleted: "התקציר נמחק",
   deleteFailed: "מחיקת התקציר נכשלה. נסו שוב בעוד רגע.",
+  /** In the assistant chat, after the brief was saved as a summary. */
+  savedInChat: 'הסיכום נשמר בדף המטופל/ת, מסומן "נוצר מתקציר". הוא פרטי עד שתשתפו אותו.',
   nothingToSave: "לא נמצא תקציר שמור לשמירה כסיכום, או שלא ניתן לטעון אותו כרגע.",
   patientMissing: "המטופל/ת לא נמצא/ה",
 } as const;
@@ -31,6 +33,9 @@ export const BRIEF_DELETE_TEXT = {
 
 /** The summary form of this patient, filled in on the server from the saved brief. */
 export const saveBriefHref = (patientId: string) => `/therapist/patients/${patientId}/new?from=brief`;
+
+/** The same text from what the screen holds: the assistant's brief is the one it saved. */
+export const briefViewText = (brief: BriefView) => brief.sentences.map((sentence) => sentence.text).join(" ");
 
 /** What the summary form is filled with: the record sentences only, never the clinic suggestions. */
 export const briefSummaryText = (brief: Brief) => brief.record_sentences.map((sentence) => sentence.text).join(" ");

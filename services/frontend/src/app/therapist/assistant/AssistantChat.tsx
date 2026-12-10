@@ -16,9 +16,10 @@ import {
   type ChatMessage,
 } from "../../../lib/assistant";
 import { takeHandoff } from "../../../lib/assistant-handoff";
-import { saveBriefHref, SUGGESTION_LABEL } from "../../../lib/brief";
+import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
 import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
+import { NoteForm } from "../patients/[id]/new/NoteForm";
 import shared from "../patients/[id]/patient.module.css";
 import { sendMessageAction } from "./actions";
 import styles from "./assistant.module.css";
@@ -96,7 +97,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                 <p dir="auto" className={shared.text}>
                   {turn.content}
                 </p>
-                {turn.answer && <Attached answer={turn.answer} />}
+                {turn.answer && <Attached answer={turn.answer} at={at} />}
               </li>
             ))}
           </ol>
@@ -134,26 +135,53 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
 }
 
 /** What came with a reply: the saved brief and the handbook sources. */
-function Attached({ answer }: { answer: AssistantAnswer }) {
+function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
   const { brief, patientId, handbookSources } = answer;
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const formTitle = `save-brief-${at}`;
   return (
     <>
       {brief && (
         <div className={styles.brief}>
           <h2 className={shared.title}>תקציר לפני פגישה</h2>
           <BriefText brief={brief} noteIds={[]} notesPage={patientId ? `/therapist/patients/${patientId}` : undefined} />
-          {/* Links only, in a new tab: the therapist saves it, and the conversation stays here. */}
           {patientId && (
             <div className={shared.actions}>
-              {brief.sentences.length > 0 && (
-                <a href={saveBriefHref(patientId)} target="_blank" rel="noopener">
+              {/* The therapist saves it with the patient page's form: the assistant writes nothing. */}
+              {brief.sentences.length > 0 && !editing && !saved && (
+                <Button variant="secondary" onClick={() => setEditing(true)}>
                   שמור כסיכום
-                </a>
+                </Button>
               )}
+              {/* A new tab: leaving the page would lose the conversation, which is not stored. */}
               <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener">
                 לדף המטופל/ת
               </a>
             </div>
+          )}
+          {patientId && editing && (
+            <div className={styles.saveForm}>
+              <h3 id={formTitle} className={shared.label}>
+                שמירת התקציר כסיכום
+              </h3>
+              <NoteForm
+                patientId={patientId}
+                initialText={briefViewText(brief)}
+                fromBrief
+                labelledBy={formTitle}
+                onSaved={() => {
+                  setEditing(false);
+                  setSaved(true);
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            </div>
+          )}
+          {saved && (
+            <p role="status" className={shared.note}>
+              {BRIEF_MESSAGES.savedInChat}
+            </p>
           )}
         </div>
       )}

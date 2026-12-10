@@ -18,10 +18,16 @@ type Props = {
   initialText?: string;
   /** The text came from a brief: the saved note is marked so. */
   fromBrief?: boolean;
+  /** Set where the form is part of another screen (the assistant chat): it says what happened
+   * there, and the page stays. Without them the form goes back to the patient page. */
+  onSaved?: () => void;
+  onCancel?: () => void;
+  /** The id of the heading that names the form. */
+  labelledBy?: string;
 };
 
 /** Text and optional homework. A note has no title or session date. What was typed stays on a failure. */
-export function NoteForm({ patientId, initialText = "", fromBrief = false }: Props) {
+export function NoteForm({ patientId, initialText = "", fromBrief = false, onSaved, onCancel, labelledBy = "new-note-title" }: Props) {
   const router = useRouter();
   const [text, setText] = useState(initialText);
   const [homework, setHomework] = useState("");
@@ -30,6 +36,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false }: Pro
   const [pending, startTransition] = useTransition();
   const patientPage = `/therapist/patients/${patientId}`;
   const busy = pending || saved; // a saved note is not sent a second time
+  const errorId = `${labelledBy}-error`;
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -45,6 +52,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false }: Pro
         return;
       }
       setSaved(true);
+      onSaved?.();
     });
   }
 
@@ -55,9 +63,9 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false }: Pro
 
   return (
     <>
-      <form className={styles.form} onSubmit={save} noValidate aria-labelledby="new-note-title">
+      <form className={styles.form} onSubmit={save} noValidate aria-labelledby={labelledBy}>
         {error && (
-          <Alert tone="danger" id="new-note-error">
+          <Alert tone="danger" id={errorId}>
             {error}
           </Alert>
         )}
@@ -70,7 +78,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false }: Pro
             maxLength={MAX_NOTE_LENGTH}
             value={text}
             onChange={(event) => setText(event.target.value)}
-            aria-describedby={error ? "new-note-error" : undefined}
+            aria-describedby={error ? errorId : undefined}
             disabled={busy}
           />
         </label>
@@ -90,10 +98,16 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false }: Pro
           <Button type="submit" disabled={busy} aria-busy={pending}>
             שמירת הסיכום
           </Button>
-          <Link href={patientPage}>ביטול</Link>
+          {onCancel ? (
+            <Button variant="quiet" onClick={onCancel} disabled={busy}>
+              ביטול
+            </Button>
+          ) : (
+            <Link href={patientPage}>ביטול</Link>
+          )}
         </div>
       </form>
-      {saved && <SuccessDialog message={THERAPIST_SUCCESS.saved} onDone={done} />}
+      {saved && !onSaved && <SuccessDialog message={THERAPIST_SUCCESS.saved} onDone={done} />}
     </>
   );
 }

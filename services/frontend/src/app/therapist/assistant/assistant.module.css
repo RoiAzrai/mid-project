@@ -12,6 +12,15 @@
   margin-block-start: var(--s4);
 }
 
+/* The summary form, opened under the brief it was filled from. */
+.saveForm {
+  margin-block-start: var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
 .compose {
   display: grid;
   gap: var(--s2);

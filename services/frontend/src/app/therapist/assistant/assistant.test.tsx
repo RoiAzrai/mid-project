@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
-import { flushEffects, mount, textOf } from "../../../test/mini-react";
+import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const patient = signToken(
@@ -37,6 +37,8 @@ const AI = "http://ai.test:8003/assistant/messages";
 const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
 const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא המלצה טיפולית";
 const SEND = "שליחת ההודעה";
+const SAVE = "שמור כסיכום";
+const SAVED = "הסיכום נשמר בדף המטופל/ת, מסומן \"נוצר מתקציר\". הוא פרטי עד שתשתפו אותו.";
 const FAILED =
   'לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר: בדף המטופל/ת לחצו על "הצג תקציר אחרון" ובדקו את התאריך.';
 
@@ -426,28 +428,16 @@ describe("a brief and handbook sources in a reply", () => {
     expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([link, link]);
   });
 
-  // Links only: saving happens on the patient's screens, by the therapist. The assistant writes no note.
   it.each([
-    [
-      "a brief",
-      BRIEF,
-      [
-        ["שמור כסיכום", "/therapist/patients/patient-1/new?from=brief"],
-        ["לדף המטופל/ת", "/therapist/patients/patient-1"],
-      ],
-    ],
-    [
-      "a brief with nothing in it",
-      { ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] },
-      [["לדף המטופל/ת", "/therapist/patients/patient-1"]],
-    ],
-  ])("offers under %s what can be done with it, in a new tab", async (_, brief, expected) => {
+    ["a brief", BRIEF, true],
+    ["a brief with nothing in it", { ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] }, false],
+  ])("offers under %s a link to the patient page, and saving only when it has sentences", async (_, brief, savable) => {
     answer(reply({ patient_id: "patient-1", brief }));
     const screen = open();
     await send(screen, "תקציר לנועה");
     const links = screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
-    expect(links.map((a) => [textOf(a), a.props.href])).toEqual(expected);
-    expect(links.every((a) => a.props.target === "_blank")).toBe(true);
+    expect(links.map((a) => [textOf(a), a.props.href, a.props.target])).toEqual([["לדף המטופל/ת", "/therapist/patients/patient-1", "_blank"]]);
+    expect(Boolean(screen.find(SAVE))).toBe(savable);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -467,6 +457,108 @@ describe("a brief and handbook sources in a reply", () => {
     await send(screen, "שלום");
     expect(screen.nodes().some((n) => n.type === "aside")).toBe(false);
     expect(screen.text()).not.toContain("נוצר ב-");
+  });
+});
+
+// The therapist saves the brief as a summary in the chat, with the summary form of the patient page.
+// The assistant itself writes nothing: the form calls records-service with the therapist's token.
+describe("saving a brief as a summary in the chat", () => {
+  const NOTES = "http://records.test:8002/patients/patient-1/notes";
+  const NOTE = {
+    note_id: NOTE_ID,
+    patient_id: "patient-1",
+    type: "written",
+    status: "approved",
+    text: "x",
+    homework: null,
+    s3_key: null,
+    published: false,
+    created_at: "2026-12-10T09:00:00+00:00",
+    updated_at: "2026-12-10T09:00:00+00:00",
+    appointment_id: null,
+    attempt: null,
+    failed_stage: null,
+    error_code: null,
+    files_deleted_at: null,
+    edited_at: null,
+    from_brief: true,
+  };
+  type Screen = ReturnType<typeof open>;
+  const area = (screen: Screen, at = 0) => screen.nodes().filter((n) => n.type === "textarea")[at];
+  const form = (screen: Screen) => screen.nodes().find((n) => n.type === "form");
+  const submit = async (screen: Screen) => {
+    (form(screen)!.props.onSubmit as (e: object) => void)({ preventDefault() {} });
+    await settle();
+  };
+  const opened = async () => {
+    answer(reply({ patient_id: "patient-1", brief: BRIEF }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    screen.click(SAVE);
+    return screen;
+  };
+  const saveAnswers = (status = 201, body: object = NOTE) =>
+    fetchMock.mockImplementation(async (url: string) => (url === NOTES ? jsonResponse(body, status) : jsonResponse(reply())));
+
+  it("opens the summary form in the chat, filled with the brief's sentences only", async () => {
+    const screen = await opened();
+    // The chat's own box is the last textarea; the form's text is the first.
+    expect(area(screen).props.value).toBe("SENTENCE-ONE");
+    expect(screen.text()).not.toContain(SAVE); // the button gives way to the form
+    expect(messages(screen)).toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // nothing is sent until the therapist saves
+  });
+
+  it("saves what the therapist edited, marked as from a brief, and keeps the chat", async () => {
+    const screen = await opened();
+    (area(screen).props.onChange as (e: object) => void)({ target: { value: "טקסט ערוך" } });
+    saveAnswers();
+    await submit(screen);
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect([init.method, url]).toEqual(["POST", NOTES]);
+    expect(init.headers.Authorization).toBe(`Bearer ${therapist}`);
+    expect(JSON.parse(init.body)).toEqual({ text: "טקסט ערוך", homework: null, from_brief: true });
+    expect(form(screen)).toBeUndefined();
+    expect(statusText(screen)).toContain(SAVED);
+    expect(messages(screen)).toHaveLength(2);
+    expect(screen.text()).toContain("REPLY-ONE");
+    expect(screen.find(SAVE)).toBeUndefined(); // saved once: no second copy by mistake
+  });
+
+  it("closes the form with ביטול and sends nothing", async () => {
+    const screen = await opened();
+    screen.click("ביטול");
+    expect(form(screen)).toBeUndefined();
+    expect(screen.find(SAVE)).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the form and the edited text with a fixed message when saving fails", async () => {
+    const screen = await opened();
+    (area(screen).props.onChange as (e: object) => void)({ target: { value: "טקסט ערוך" } });
+    saveAnswers(500, { detail: "RAW-BODY" });
+    await submit(screen);
+    expect(alertText(screen)).toBe("אירעה שגיאה. נסו שוב.");
+    expect(area(screen).props.value).toBe("טקסט ערוך");
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(statusText(screen)).not.toContain(SAVED);
+  });
+
+  it("does not save an empty text", async () => {
+    const screen = await opened();
+    (area(screen).props.onChange as (e: object) => void)({ target: { value: "  " } });
+    await submit(screen);
+    expect(alertText(screen)).toBe("יש למלא את תוכן הסיכום");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_assistant_has_no_write_tools: the chat sends only role and content to ai-service", async () => {
+    const screen = await opened();
+    saveAnswers();
+    await submit(screen);
+    const toAi = fetchMock.mock.calls.filter(([url]) => url === AI);
+    expect(toAi).toHaveLength(1);
+    expect(Object.keys(JSON.parse(toAi[0][1].body))).toEqual(["messages"]);
   });
 });
 
