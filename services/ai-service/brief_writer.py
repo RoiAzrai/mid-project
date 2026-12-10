@@ -1,6 +1,7 @@
 """The brief writer prompt and its Bedrock Converse call. Nothing here logs."""
 
 import json
+import re
 
 import boto3
 from botocore.config import Config
@@ -67,6 +68,31 @@ TOOL_CONFIG = {
 }
 
 
+# Signs of broken output: an escape left as text ("\\u05dc"), or one letter four times or more.
+_ESCAPE = re.compile(r"\\u[0-9a-fA-F]{4}")
+_REPEATED_LETTER = re.compile(r"([^\W\d_])\1{3,}")
+
+
+def _garbled(text: str) -> bool:
+    return bool(_ESCAPE.search(text) or _REPEATED_LETTER.search(text))
+
+
+def _garbled_response(response: dict) -> bool:
+    """True when a sentence of the tool call is garbled. A response of another shape is not
+    judged here: parse_draft refuses it."""
+    try:
+        blocks = response["output"]["message"]["content"]
+        inputs = [block["toolUse"]["input"] for block in blocks if "toolUse" in block]
+        return any(
+            isinstance(item, dict) and isinstance(item.get("text"), str) and _garbled(item["text"])
+            for tool_input in inputs
+            for name in ("record_sentences", "suggestions")
+            for item in (tool_input.get(name) or [])
+        )
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -108,9 +134,6 @@ class BriefWriter:
             "maxTokens": settings.brief_max_tokens,
             "temperature": settings.brief_temperature,
         }
-        # topK is Nova's own parameter, so Converse takes it apart from the others.
-        self.model_fields = {"inferenceConfig": {"topK": settings.brief_top_k}}
-        self.retry_temperature = settings.brief_retry_temperature
         self.client = None
         if settings.aws_region and self.model_id:
             self.client = client or boto3.client(
@@ -124,29 +147,29 @@ class BriefWriter:
             )
 
     def converse(self, messages: list[dict]) -> dict:
-        """One answer. A ModelErrorException is tried once more; no other error is.
-
-        The retry changes the sampling only: a higher temperature and no topK, so the model can
-        take another path. The prompt, the chunks and the tool are the same, and the answer goes
-        through the same parsing and source check.
+        """One answer. A ModelErrorException or garbled text is tried once more, with the same
+        request: sampling gives another answer. No other error is retried. The retry's answer goes
+        through the same parsing, and parse_draft refuses it if it is garbled too.
         """
         if self.client is None:
             raise NotConfigured()
         try:
-            return self._call(messages, self.inference_config, additionalModelRequestFields=self.model_fields)
+            response = self._call(messages)
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") != "ModelErrorException":
                 raise
-        return self._call(messages, {**self.inference_config, "temperature": self.retry_temperature})
+        else:
+            if not _garbled_response(response):
+                return response
+        return self._call(messages)
 
-    def _call(self, messages: list[dict], inference_config: dict, **extra) -> dict:
+    def _call(self, messages: list[dict]) -> dict:
         return self.client.converse(
             modelId=self.model_id,
             system=[{"text": SYSTEM_PROMPT}],
             messages=messages,
-            inferenceConfig=inference_config,
+            inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
-            **extra,
         )
 
 
@@ -159,6 +182,8 @@ def parse_draft(response: dict) -> tuple[Draft, dict]:
         answer = response["output"]["message"]
         [call] = [block["toolUse"] for block in answer["content"] if "toolUse" in block]
         if call["name"] != TOOL_NAME:
+            raise InvalidOutput()
+        if _garbled_response(response):
             raise InvalidOutput()
         return Draft.model_validate(call["input"]), answer
     except (KeyError, TypeError, ValueError, ValidationError):

@@ -577,6 +577,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 26. **Ready questions on the therapist home screen (owner-approved, 10-12-2026).** Under the assistant box, four buttons: "מה היום שלי?", "מי המטופל הבא?", "אילו סיכומים מהשבוע מחכים לאישור?" and "מה הנוהל לביטול פגישה?". Each opens the assistant screen with a new chat and sends its question once, through the same handoff as the box: kept in `sessionStorage`, cleared when read, never in the URL, so a refresh or the back button sends nothing. The summaries question names the week because `week_appointments` reads a date range, by default the working week. Frontend only: no new tool, and `SYSTEM_PROMPT` is unchanged.
 
+27. **Brief sampling restored, garbled text refused (owner-approved, 10-12-2026).** This supersedes the settings of decision 25. Greedy decoding (temperature 0, topK 1) garbled the brief's Hebrew: broken words, literal `\u05dc` escapes and long runs of one letter. The brief is sampled again at `BRIEF_TEMPERATURE` 0.2, with no `topK`; `BRIEF_TOP_K` and `BRIEF_RETRY_TEMPERATURE` are removed. `BRIEF_MAX_TOKENS` stays 5000. A sentence or suggestion that holds a literal `\uXXXX` escape or one letter four or more times in a row is garbled. Garbled output and `ModelErrorException` share the one retry of decision 25, sent with the same request, since sampling at 0.2 already gives another answer. Garbled output after the retry fails the brief (502) and nothing is saved. The 4xx exception of decision 25 is unchanged.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -705,8 +707,7 @@ Starting values. The threshold is calibrated by hand on the synthetic set (task 
 | `RAG_CHUNK_CHARS`, `RAG_CHUNK_OVERLAP_CHARS` | 800, 100 |
 | `RAG_RECORDS_TOP_K`, `RAG_HANDBOOK_TOP_K` | 8, 3 (total chunks per brief) |
 | `RAG_MIN_SIMILARITY` | 0.30 |
-| `BRIEF_MAX_TOKENS`, `BRIEF_TEMPERATURE` | 5000, 0 (decision 25) |
-| `BRIEF_TOP_K`, `BRIEF_RETRY_TEMPERATURE` | 1, 0.4 (decision 25) |
+| `BRIEF_MAX_TOKENS`, `BRIEF_TEMPERATURE` | 5000, 0.2 (decision 27) |
 | `ASSISTANT_MAX_TOKENS`, `ASSISTANT_TEMPERATURE` | 1000, 0.1 |
 | `ASSISTANT_MAX_TOOL_ROUNDS`, `ASSISTANT_MAX_MESSAGES` | 3, 12 |
 | `SERVICE_TIMEOUT_SECONDS`, `SERVICE_MAX_TRIES` | 10, 2 (calls to records and appointments) |

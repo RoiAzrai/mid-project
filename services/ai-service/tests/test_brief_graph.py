@@ -344,7 +344,11 @@ def test_no_record_sentence_left_is_not_enough_information(tmp_path, record_sent
     assert setup.records.saved == [brief.model_dump()]
 
 
-@pytest.mark.parametrize("text", ["", "   ", "א" * 501], ids=["empty", "blank", "too-long"])
+# Words, not one letter repeated: that would be garbled text.
+LONG = ("שינה " * 100)[:500]
+
+
+@pytest.mark.parametrize("text", ["", "   ", LONG + "א"], ids=["empty", "blank", "too-long"])
 def test_a_sentence_outside_the_length_limit_is_retried_then_dropped(tmp_path, text):
     answer = draft([sentence("טוב", "r1"), sentence(text, "r1")])
     setup = Setup(tmp_path, [note()], answers=(answer,))
@@ -354,9 +358,9 @@ def test_a_sentence_outside_the_length_limit_is_retried_then_dropped(tmp_path, t
 
 
 def test_a_sentence_of_500_characters_is_kept(tmp_path):
-    setup = Setup(tmp_path, [note()], answers=(draft([sentence("א" * 500, "r1")]),))
+    setup = Setup(tmp_path, [note()], answers=(draft([sentence(LONG, "r1")]),))
 
-    assert texts(setup.run()) == ["א" * 500]
+    assert texts(setup.run()) == [LONG]
     assert len(setup.model.calls) == 1
 
 
@@ -472,7 +476,6 @@ def test_the_writer_prompt_is_the_contracts_word_for_word(tmp_path):
 def test_the_writer_forces_the_record_brief_tool(tmp_path, monkeypatch):
     monkeypatch.setenv("BRIEF_MAX_TOKENS", "1234")
     monkeypatch.setenv("BRIEF_TEMPERATURE", "0.5")
-    monkeypatch.setenv("BRIEF_TOP_K", "7")
     setup = Setup(tmp_path, [note()])
 
     setup.run()
@@ -480,7 +483,7 @@ def test_the_writer_forces_the_record_brief_tool(tmp_path, monkeypatch):
     [call] = setup.model.calls
     assert call["modelId"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
     assert call["inferenceConfig"] == {"maxTokens": 1234, "temperature": 0.5}
-    assert call["additionalModelRequestFields"] == {"inferenceConfig": {"topK": 7}}
+    assert "additionalModelRequestFields" not in call
     assert call["toolConfig"]["toolChoice"] == {"tool": {"name": "record_brief"}}
     [tool] = call["toolConfig"]["tools"]
     schema = tool["toolSpec"]["inputSchema"]["json"]
@@ -495,17 +498,17 @@ def bedrock_error(code: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": "synthetic"}}, "Converse")
 
 
-def test_the_writer_uses_greedy_decoding_by_default(tmp_path):
+def test_the_writer_samples_at_02_without_top_k_by_default(tmp_path):
     setup = Setup(tmp_path, [note()])
 
     setup.run()
 
     [call] = setup.model.calls
-    assert call["inferenceConfig"] == {"maxTokens": 5000, "temperature": 0}
-    assert call["additionalModelRequestFields"] == {"inferenceConfig": {"topK": 1}}
+    assert call["inferenceConfig"] == {"maxTokens": 5000, "temperature": 0.2}
+    assert "additionalModelRequestFields" not in call
 
 
-def test_a_model_error_is_tried_once_more_with_sampling_and_nothing_else_changed(tmp_path):
+def test_a_model_error_is_tried_once_more_with_the_same_request(tmp_path):
     good = draft([sentence("משפט", "r1")])
     setup = Setup(tmp_path, [note()], answers=(bedrock_error("ModelErrorException"), good))
 
@@ -513,11 +516,56 @@ def test_a_model_error_is_tried_once_more_with_sampling_and_nothing_else_changed
 
     assert brief.status == "ok"
     first, second = setup.model.calls
-    # Greedy decoding would give the same invalid output again, so the retry samples.
-    assert second["inferenceConfig"] == {"maxTokens": 5000, "temperature": 0.4}
-    assert "additionalModelRequestFields" not in second
-    for key in ("modelId", "system", "messages", "toolConfig"):
-        assert second[key] == first[key]
+    # Sampling at 0.2 gives another answer, so the retry needs no other setting.
+    assert second == first
+
+
+GARBLED = [
+    "המטופל \\u05dc ישן מעט",  # a literal \u05dc in the text
+    "המטופל ישןןןן מעט",  # four identical letters in a row
+    "the patient sleeeeps",
+]
+
+
+@pytest.mark.parametrize("text", GARBLED)
+def test_garbled_text_is_tried_once_more_and_the_clean_answer_is_used(tmp_path, text):
+    bad = draft([sentence(text, "r1")])
+    good = draft([sentence("משפט תקין", "r1")])
+    setup = Setup(tmp_path, [note()], answers=(bad, good))
+
+    brief = setup.run()
+
+    assert [s.text for s in brief.record_sentences] == ["משפט תקין"]
+    first, second = setup.model.calls
+    assert second == first
+
+
+def test_garbled_suggestion_counts_too(tmp_path):
+    bad = draft(suggestions=[sentence("לפי הנוהל אאאא", "h1")])
+    setup = Setup(tmp_path, [note()], answers=(bad, draft()))
+
+    setup.run()
+
+    assert len(setup.model.calls) == 2
+
+
+def test_garbled_text_twice_fails_the_brief_and_saves_nothing(tmp_path):
+    setup = Setup(tmp_path, [note()], answers=(draft([sentence(GARBLED[1], "r1")]),))
+
+    with pytest.raises(InvalidOutput):
+        setup.run()
+
+    assert len(setup.model.calls) == 2
+    assert setup.records.saved == []
+
+
+@pytest.mark.parametrize("text", ["פגישה ב-1000 ש\"ח", "שלוש פעמים: ננ, ממם", "Hebrew \\n line"])
+def test_clean_text_is_not_garbled(tmp_path, text):
+    setup = Setup(tmp_path, [note()], answers=(draft([sentence(text, "r1")]),))
+
+    setup.run()
+
+    assert len(setup.model.calls) == 1
 
 
 def test_a_second_model_error_fails_the_brief_and_saves_nothing(tmp_path):
