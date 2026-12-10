@@ -40,6 +40,7 @@ const NOTE = {
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
 };
 const SLOT = {
   slot_id: "2026-12-10T07:00:00Z",

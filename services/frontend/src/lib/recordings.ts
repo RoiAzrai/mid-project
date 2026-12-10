@@ -3,6 +3,7 @@
 import type { ApiErrorKind } from "./api/client";
 import type { AppointmentConsent, Consents, Note, Slot } from "./api/schemas";
 import { messageFor } from "./messages.he";
+import { IN_FLIGHT } from "./therapist-text";
 
 // By extension, because phones sometimes send no file type (docs/m7-plan.md). records-service
 // accepts exactly these types.
@@ -87,7 +88,7 @@ export const RECORDING_MESSAGES = {
 export const CONSENT_NOT_SAVED = "ההסכמה לא נשמרה. נסו שוב.";
 export const CONSENT_SAVED = { given: "ההסכמה להקלטה נשמרה", withdrawn: "ההסכמה להקלטה בוטלה" } as const;
 export const CONSENT_NOTICE =
-  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
+  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל את ההסכמה. רק המטפל/ת יכול/ה למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה.";
 export const NO_CONSENT: AppointmentConsent = { patient: false, therapist: false, locked: false };
 
 export const consentErrorMessage = (kind: ApiErrorKind) =>
@@ -135,6 +136,8 @@ export type RecordingView = {
   hasAudio: boolean;
   hasTranscript: boolean;
   filesDeleted: boolean;
+  /** Not being processed: the therapist may delete the recording and its summary. */
+  removable: boolean;
 };
 
 export type SessionView = {
@@ -165,6 +168,7 @@ function recordingView(note: Note): RecordingView {
     hasAudio: hasFiles,
     hasTranscript: hasFiles && status !== "transcribing" && (status !== "failed" || note.failed_stage === "summary"),
     filesDeleted,
+    removable: !IN_FLIGHT.includes(status),
   };
 }
 

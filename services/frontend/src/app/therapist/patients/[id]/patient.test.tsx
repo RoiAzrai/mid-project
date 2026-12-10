@@ -47,6 +47,7 @@ const note = (over: object = {}) => ({
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
   ...over,
 });
 const file = (type: "pdf" | "audio") => note({ type, status: "uploaded", text: null, homework: null, s3_key: `${type}/SECRET-KEY` });

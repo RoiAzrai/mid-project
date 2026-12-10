@@ -15,9 +15,45 @@ export const THERAPIST_MESSAGES = {
 /** Shown after an action succeeded. Fixed texts: never any note text. */
 export const THERAPIST_SUCCESS = {
   saved: "הסיכום נשמר בהצלחה",
+  /** An edit of a note the patient can already see. */
+  savedShared: "הסיכום נשמר. המטופל/ת יראה את הטקסט החדש.",
   shared: "הסיכום שותף עם המטופל/ת",
   unshared: "השיתוף בוטל",
+  deleted: "הסיכום נמחק",
 } as const;
+
+/** Edit and delete. A 409 is a note still being processed, or one whose state changed meanwhile. */
+export const NOTE_CHANGE_MESSAGES = {
+  busy: "לא ניתן לשנות את הסיכום כרגע: הוא עדיין מעובד, או שמצבו השתנה. הנתונים עודכנו.",
+  invalid: "הסיכום לא נשמר: בדקו את התוכן ואת אורכו.",
+} as const;
+
+/** The dialog that asks before a delete. Permanent, and says what goes with the note. */
+export const NOTE_DELETE_TEXT = {
+  title: "למחוק את הסיכום?",
+  body: "המחיקה סופית ואי אפשר לבטל אותה. אחרי המחיקה הסיכום לא יוצג למטופל/ת. אם תקציר שמור מבוסס על הסיכום הזה, התקציר יימחק.",
+  confirm: "מחיקה",
+} as const;
+
+export const NOTE_EDIT_TEXT = {
+  sharedNotice: "הסיכום משותף עם המטופל/ת. אחרי השמירה המטופל/ת יראה את הטקסט החדש.",
+  save: "שמירת השינויים",
+  cancel: "ביטול",
+} as const;
+
+/** A note's change (delete or edit) failed: a fixed message, never a response body or note text. */
+export function noteChangeErrorMessage(kind: ApiErrorKind): string {
+  return messageFor(kind, {
+    forbidden: THERAPIST_MESSAGES.patientMissing,
+    "not-found": THERAPIST_MESSAGES.noteMissing,
+    conflict: NOTE_CHANGE_MESSAGES.busy,
+    "invalid-input": NOTE_CHANGE_MESSAGES.invalid,
+    failed: THERAPIST_MESSAGES.generic,
+    timeout: THERAPIST_MESSAGES.generic,
+    unavailable: THERAPIST_MESSAGES.generic,
+    "bad-response": THERAPIST_MESSAGES.generic,
+  });
+}
 
 /** The records service answers 403 for an unknown patient and for another therapist's patient. */
 export function therapistErrorMessage(kind: ApiErrorKind): string {
@@ -76,6 +112,9 @@ const TYPE_TEXT: Record<Note["type"], string> = { written: "כתוב", pdf: "PDF
 // Written notes and PDFs only: a recording has its own section and words (lib/recordings.ts).
 const STATUS_TEXT: Partial<Record<Note["status"], string>> = { uploaded: "הועלה", draft: "טיוטה", approved: "מאושר" };
 
+/** Statuses in which a note is still being handled: it can be neither changed nor deleted. */
+export const IN_FLIGHT: Note["status"][] = ["uploaded", "transcribing", "summarizing"];
+
 /** What the browser gets of a note: no file key. */
 export type NoteView = {
   noteId: string;
@@ -88,6 +127,10 @@ export type NoteView = {
   published: boolean;
   /** An approved written note: the summary can be saved as a PDF. */
   printable: boolean;
+  /** A written note that is not being processed: the therapist may change its text and homework. */
+  editable: boolean;
+  /** Not being processed: the therapist may delete it. */
+  removable: boolean;
   text: string | null;
   homework: string | null;
 };
@@ -113,6 +156,8 @@ export function noteViews(notes: Note[], patientId: string, timeZone: string): N
         written: note.type === "written",
         published: note.published,
         printable: note.type === "written" && note.status === "approved",
+        editable: note.type === "written" && !IN_FLIGHT.includes(note.status),
+        removable: !IN_FLIGHT.includes(note.status),
         text: note.text,
         homework: note.homework?.trim() ? note.homework : null,
       };

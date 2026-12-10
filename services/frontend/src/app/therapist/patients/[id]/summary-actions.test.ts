@@ -34,6 +34,7 @@ const note = (over: object = {}) => ({
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
   ...over,
 });
 

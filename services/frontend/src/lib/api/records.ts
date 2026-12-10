@@ -7,6 +7,7 @@ import {
   AudioUrl,
   Brief,
   Consents,
+  DeletedNote,
   MedicalSource,
   MedicalSourceDownload,
   MedicalSourceUpload,
@@ -66,6 +67,14 @@ export const listPublishedNotes = (token: string, patientId: string) =>
 
 export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null }) =>
   callService("records", `${patient(patientId)}/notes`, { token, method: "POST", body: input, schema: Note });
+
+/** Text and homework of a written note. Both are sent every time: a missing homework is cleared. */
+export const updateNote = (token: string, patientId: string, noteId: string, input: { text: string; homework: string | null }) =>
+  callService("records", note(patientId, noteId), { token, method: "PATCH", body: input, schema: Note });
+
+/** Any note of the therapist's patient. The service answers 409 while it is being processed. */
+export const deleteNote = (token: string, patientId: string, noteId: string) =>
+  callService("records", note(patientId, noteId), { token, method: "DELETE", schema: DeletedNote });
 
 export const publishNote = (token: string, patientId: string, noteId: string, published: boolean) =>
   callService("records", `${note(patientId, noteId)}/publish`, {

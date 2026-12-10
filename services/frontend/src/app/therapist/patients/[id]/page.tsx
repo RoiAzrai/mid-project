@@ -66,7 +66,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <h2 id="brief-title" className={styles.head}>
           תקציר לפני פגישה
         </h2>
-        <BriefSection key={id} patientId={id} saved={loaded.brief} loadFailed={loaded.briefFailed} noteIds={noteIds} />
+        {/* Keyed by the saved brief: a deleted or edited note that it cites removes it, and the card starts again from that. */}
+        <BriefSection
+          key={`${id}-${loaded.brief ? `${loaded.brief.day} ${loaded.brief.time}` : "none"}`}
+          patientId={id}
+          saved={loaded.brief}
+          loadFailed={loaded.briefFailed}
+          noteIds={noteIds}
+        />
       </section>
       <section className={styles.card} aria-labelledby="recordings-title">
         {/* Outside the card's details: a failed load is shown even while the card is closed. */}

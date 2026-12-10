@@ -78,7 +78,13 @@ def test_shipped_handbook_has_the_five_topics():
         "session-preparation",
     }
     assert len({c.chunk_id for c in chunks}) == len(chunks)
-    assert {c.version for c in chunks} == {"1.0"}
+    assert {c.doc_id: c.version for c in chunks} == {
+        "cancellations": "1.0",
+        "documentation": "1.1",
+        "emergency-referral": "1.0",
+        "recording-consent": "1.1",
+        "session-preparation": "1.0",
+    }
     assert all(len(c.text) <= 800 for c in chunks)  # the default RAG_CHUNK_CHARS
 
 
@@ -87,8 +93,16 @@ def test_recording_consent_document_states_the_current_rule():
 
     assert "ההסכמה היא לפגישה זו בלבד" in text
     assert "אפשר לבטל אותה עד שההקלטה מועלית" in text
-    assert "אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה" in text
-    assert "לבקשת מחיקה יש לפנות למטפל/ת" in text
+    assert "אחרי ההעלאה לא ניתן לבטל את ההסכמה" in text
+    assert "רק המטפל/ת יכול/ה למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה" in text
+
+
+def test_documentation_document_says_therapist_edits_and_deletes_written_records():
+    text = document_text("documentation")
+
+    assert "מתעדים פגישה כרשומה כתובה" in text
+    assert "המטפל/ת יכול/ה לערוך את הטקסט ואת המשימות לבית של רשומה כתובה, או למחוק אותה" in text
+    assert "אין עריכה או מחיקה של רשומה" not in text
 
 
 def test_emergency_referral_document_gives_the_emergency_lines():

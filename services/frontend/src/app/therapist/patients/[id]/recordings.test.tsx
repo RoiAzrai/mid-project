@@ -45,6 +45,7 @@ const NOTE = {
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
 };
 const FORM = { url: S3, fields: { key: "k", "Content-Type": "audio/mp4", policy: "p" } };
 const BOTH = { patient: true, therapist: true, locked: false };
@@ -62,6 +63,7 @@ const recording = (over: Partial<RecordingView> = {}): RecordingView => ({
   hasAudio: true,
   hasTranscript: true,
   filesDeleted: false,
+  removable: true,
   ...over,
 });
 const session = (over: Partial<SessionView> = {}): SessionView => ({
@@ -492,5 +494,18 @@ describe("a new recording on the same appointment", () => {
     for (const effect of effects) effect();
     await settle();
     expect(calls().at(-1)).toEqual(["GET", `${RECORDS}/${NEW}/audio-url`]);
+  });
+});
+
+describe("a recording that is gone by the time the page refreshes", () => {
+  it("still says so when its row leaves with it (the appointment is not booked)", async () => {
+    const sessions = [ready({ status: "draft" })];
+    refresh.mockImplementationOnce(() => sessions.splice(0));
+    services(() => jsonResponse({ detail: "RAW-BODY" }, 404));
+    const screen = open(sessions);
+    screen.click(`מחיקת ההקלטה: ${TITLE}`);
+    await click(screen, "מחיקה");
+    expect(screen.find(`מחיקת ההקלטה: ${TITLE}`)).toBeUndefined();
+    expect(alertText(screen)).toBe("הסיכום לא נמצא. הנתונים עודכנו.");
   });
 });

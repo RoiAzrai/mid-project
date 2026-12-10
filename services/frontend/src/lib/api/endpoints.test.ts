@@ -55,6 +55,14 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
     { text: "a", homework: null },
   ],
   [
+    "updateNote",
+    () => records.updateNote("t", P, N, { text: "a", homework: null }),
+    "PATCH",
+    `${R}/patients/${P}/notes/${N}`,
+    { text: "a", homework: null },
+  ],
+  ["deleteNote", () => records.deleteNote("t", P, N), "DELETE", `${R}/patients/${P}/notes/${N}`, undefined],
+  [
     "publishNote",
     () => records.publishNote("t", P, N, true),
     "PUT",

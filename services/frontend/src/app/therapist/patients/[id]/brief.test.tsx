@@ -253,6 +253,7 @@ describe("the saved brief on the patient page", () => {
     failed_stage: null,
     error_code: null,
     files_deleted_at: null,
+    edited_at: null,
   };
   // An approved recording summary is a source too: its row is in the recordings card.
   const RECORDING = { ...NOTE, note_id: OTHER_ID, type: "audio", appointment_id: "2026-11-24T08:00:00Z", attempt: 1 };

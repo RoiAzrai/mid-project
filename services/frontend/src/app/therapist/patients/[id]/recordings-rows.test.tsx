@@ -26,6 +26,7 @@ const recording = (over: Partial<RecordingView> = {}): RecordingView => ({
   hasAudio: true,
   hasTranscript: true,
   filesDeleted: false,
+  removable: true,
   ...over,
 });
 const session = (over: Partial<SessionView> = {}): SessionView => ({
@@ -144,5 +145,20 @@ describe("the count of appointments", () => {
     [3, "3 פגישות"],
   ])("reads %i appointments as %s", (count, words) => {
     expect(appointmentsLabel(count)).toBe(words);
+  });
+});
+
+describe("deleting a recording", () => {
+  const DELETE = 'aria-label="מחיקת ההקלטה: פגישה א, 10:00"';
+
+  it.each(["draft", "approved", "failed", "withdrawn"] as const)("is offered in the open part for a %s recording", (status) => {
+    const html = render([session({ recording: recording({ status, removable: true }) })]);
+    expect(bodies(html)[0]).toContain(DELETE);
+    expect(summaries(html)[0]).not.toContain(DELETE);
+  });
+
+  it.each(["uploaded", "transcribing", "summarizing"] as const)("is not offered while the recording is %s", (status) => {
+    const html = render([session({ recording: recording({ status, removable: false }) })]);
+    expect(html).not.toContain(DELETE);
   });
 });

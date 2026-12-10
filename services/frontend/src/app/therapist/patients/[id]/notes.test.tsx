@@ -36,6 +36,7 @@ const RECORD = {
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
 };
 const view = (over: Partial<NoteView> = {}): NoteView => ({
   noteId: NOTE_ID,
@@ -46,11 +47,19 @@ const view = (over: Partial<NoteView> = {}): NoteView => ({
   written: true,
   published: false,
   printable: false,
+  editable: false,
+  removable: false,
   text: "x",
   homework: null,
   ...over,
 });
 const SHARE = "שיתוף עם המטופל/ת: סיכום א";
+const EDIT = "עריכת הסיכום: סיכום א";
+const DELETE = "מחיקת הסיכום: סיכום א";
+const DELETED_TEXT = "הסיכום נמחק";
+const EDIT_NOTICE = "הסיכום משותף עם המטופל/ת. אחרי השמירה המטופל/ת יראה את הטקסט החדש.";
+const CONFLICT = "לא ניתן לשנות את הסיכום כרגע: הוא עדיין מעובד, או שמצבו השתנה. הנתונים עודכנו.";
+const NOT_FOUND = "הסיכום לא נמצא. הנתונים עודכנו.";
 const UNSHARE = "ביטול השיתוף: סיכום א";
 
 const SAVED = "הסיכום נשמר בהצלחה";
@@ -351,5 +360,141 @@ describe("the success dialog", () => {
   it("uses no timer and no effect", () => {
     const source = readFileSync(new URL("./SuccessDialog.tsx", import.meta.url), "utf8");
     expect(source).not.toMatch(/setTimeout|setInterval|requestAnimationFrame|useEffect|useLayoutEffect/);
+  });
+});
+
+describe("changing a note from the list", () => {
+  const findLabel = (screen: Screen, label: string) => screen.find(label);
+  const sentTo = (call: number) => fetchMock.mock.calls[call] as unknown as [string, { method: string; body?: string }];
+
+  it("offers ערוך on a written note and מחק on any note that is not being processed", () => {
+    const screen = list(view({ editable: true, removable: true }));
+    expect(findLabel(screen, EDIT)).toBeDefined();
+    expect(findLabel(screen, DELETE)).toBeDefined();
+  });
+
+  it("offers no ערוך on a PDF, and neither control while the note is uploading", () => {
+    const pdf = list(view({ written: false, editable: false, removable: true }));
+    expect(findLabel(pdf, EDIT)).toBeUndefined();
+    expect(findLabel(pdf, DELETE)).toBeDefined();
+    const uploading = list(view({ written: false, editable: false, removable: false }));
+    expect(findLabel(uploading, EDIT)).toBeUndefined();
+    expect(findLabel(uploading, DELETE)).toBeUndefined();
+  });
+
+  it("asks before deleting, says the deletion is permanent and cancelling sends nothing", () => {
+    const screen = list(view({ editable: true, removable: true }));
+    screen.click(DELETE);
+    attach(screen);
+    const text = textOf(dialogOf(screen)!);
+    expect(text).toContain("למחוק את הסיכום?");
+    expect(text).toContain("המחיקה סופית");
+    expect(text).toContain("התקציר יימחק");
+    screen.click("חזרה");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes on מחיקה, then says so and refreshes the page", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ note_id: NOTE_ID, deleted: true }));
+    const screen = list(view({ editable: true, removable: true }));
+    screen.click(DELETE);
+    attach(screen);
+    screen.click("מחיקה");
+    await settle();
+    expect(sentTo(0)[1].method).toBe("DELETE");
+    expect(sentTo(0)[0]).toContain(`/notes/${NOTE_ID}`);
+    expect(screen.text()).toContain(DELETED_TEXT);
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it.each([
+    [404, NOT_FOUND],
+    [409, CONFLICT],
+  ])("a %i on delete shows the fixed message and leaves the note", async (status, message) => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, status));
+    const screen = list(view({ editable: true, removable: true }));
+    screen.click(DELETE);
+    attach(screen);
+    screen.click("מחיקה");
+    await settle();
+    expect(screen.text()).toContain(message);
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(screen.text()).not.toContain(DELETED_TEXT);
+  });
+
+  it("starts the edit with the text and the homework, and says so when the note is shared", () => {
+    const screen = list(view({ editable: true, published: true, text: "טקסט ישן", homework: "משימה" }));
+    screen.click(EDIT);
+    expect(areas(screen).map((area) => area.props.value)).toEqual(["טקסט ישן", "משימה"]);
+    expect(screen.text()).toContain(EDIT_NOTICE);
+  });
+
+  it("does not say the patient will see a change of a note that is not shared", () => {
+    const screen = list(view({ editable: true, published: false }));
+    screen.click(EDIT);
+    expect(screen.text()).not.toContain(EDIT_NOTICE);
+  });
+
+  it("saves both fields, with the homework cleared when it is emptied, and says so", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ ...RECORD, text: "חדש" }));
+    const screen = list(view({ editable: true, published: true, text: "ישן", homework: "משימה" }));
+    screen.click(EDIT);
+    type(screen, 0, "חדש");
+    type(screen, 1, "");
+    (screen.nodes().find((n) => n.type === "form")!.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
+    await settle();
+    expect(sentTo(0)[1].method).toBe("PATCH");
+    expect(JSON.parse(sentTo(0)[1].body!)).toEqual({ text: "חדש", homework: null });
+    expect(screen.text()).toContain("הסיכום נשמר. המטופל/ת יראה את הטקסט החדש.");
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("a 409 on edit keeps the typed text and shows the fixed message", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 409));
+    const screen = list(view({ editable: true, text: "ישן" }));
+    screen.click(EDIT);
+    type(screen, 0, "תוכן שנכתב");
+    (screen.nodes().find((n) => n.type === "form")!.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
+    await settle();
+    expect(screen.text()).toContain(CONFLICT);
+    expect(screen.text()).not.toContain("RAW-BODY");
+    expect(areas(screen)[0].props.value).toBe("תוכן שנכתב");
+  });
+
+  it("ביטול leaves the edit without sending anything", () => {
+    const screen = list(view({ editable: true, text: "ישן" }));
+    screen.click(EDIT);
+    screen.click("ביטול");
+    expect(areas(screen)).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("a note that is gone by the time the page refreshes", () => {
+  /** The list as the page holds it: the refresh after the 404 no longer has the note. */
+  const gone = () => {
+    const notes = [view({ editable: true, removable: true })];
+    refresh.mockImplementationOnce(() => notes.splice(0));
+    fetchMock.mockImplementation(async () => jsonResponse({ detail: "RAW-BODY" }, 404));
+    return mount(<PatientNotes patientId="patient-1" notes={notes} />);
+  };
+
+  it("still says so after a delete", async () => {
+    const screen = gone();
+    screen.click(DELETE);
+    attach(screen);
+    screen.click("מחיקה");
+    await settle();
+    expect(screen.find(DELETE)).toBeUndefined();
+    expect(screen.text()).toContain(NOT_FOUND);
+  });
+
+  it("still says so after an edit", async () => {
+    const screen = gone();
+    screen.click(EDIT);
+    (screen.nodes().find((n) => n.type === "form")!.props.onSubmit as (event: object) => void)({ preventDefault: () => {} });
+    await settle();
+    expect(areas(screen)).toHaveLength(0);
+    expect(screen.text()).toContain(NOT_FOUND);
   });
 });

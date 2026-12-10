@@ -41,7 +41,12 @@ export const Note = z.object({
   failed_stage: z.enum(["transcription", "summary"]).nullable(),
   error_code: ErrorCode.nullable(),
   files_deleted_at: z.string().nullable(),
+  // Written notes only: when the therapist last changed the text.
+  edited_at: z.string().nullable(),
 });
+
+/** DELETE {p}/notes/{id}: the note is gone. */
+export const DeletedNote = z.object({ note_id: z.string(), deleted: z.literal(true) });
 
 /** What a patient sees of a note: no file key and no workflow fields. */
 export const PatientNote = z.object({

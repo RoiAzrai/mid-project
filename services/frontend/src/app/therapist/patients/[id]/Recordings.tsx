@@ -7,6 +7,7 @@ import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
 import { Button } from "../../../../components/Button";
 import { ConsentControl } from "../../../../components/ConsentControl";
+import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
 import type { Transcript } from "../../../../lib/api/schemas";
@@ -23,8 +24,8 @@ import {
   type RecordingView,
   type SessionView,
 } from "../../../../lib/recordings";
-import { THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
-import { publishNoteAction, setTherapistConsentAction } from "../../actions";
+import { NOTE_DELETE_TEXT, THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
+import { deleteNoteAction, publishNoteAction, setTherapistConsentAction } from "../../actions";
 import styles from "./patient.module.css";
 import { PATIENT_TITLE_ID } from "./PatientTitle";
 import {
@@ -45,6 +46,7 @@ type Props = { patientId: string; sessions: SessionView[]; refreshMs: number };
 export function Recordings({ patientId, sessions, refreshMs }: Props) {
   const router = useRouter();
   const [success, setSuccess] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const processing = sessions.some((session) => session.recording && isProcessing(session.recording.status));
 
   useEffect(() => {
@@ -60,6 +62,8 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
 
   return (
     <>
+      {/* A deleted recording of an appointment that is not booked takes its row with it, so the card says why. */}
+      {failure && !sessions.some((session) => session.key === failure.key) && <Alert tone="danger">{failure.message}</Alert>}
       {sessions.length === 0 ? (
         <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לפגישה שנקבעה, לאחר שהמטופל/ת והמטפל/ת הסכימו להקלטה.</EmptyState>
       ) : (
@@ -67,7 +71,7 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
           <p className={styles.note}>{CONSENT_NOTICE}</p>
           <ul className={styles.list}>
             {sessions.map((session) => (
-              <SessionRow key={session.key} patientId={patientId} session={session} onSuccess={setSuccess} />
+              <SessionRow key={session.key} patientId={patientId} session={session} onSuccess={setSuccess} onFailure={setFailure} />
             ))}
           </ul>
         </>
@@ -77,13 +81,21 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
   );
 }
 
-type RowProps = { patientId: string; session: SessionView; onSuccess: (text: string) => void };
+type Failure = { key: string; message: string };
 
-function SessionRow({ patientId, session, onSuccess }: RowProps) {
+type RowProps = {
+  patientId: string;
+  session: SessionView;
+  onSuccess: (text: string) => void;
+  onFailure: (failure: Failure) => void;
+};
+
+function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   const router = useRouter();
   // Uncontrolled on purpose: the row keeps its open state across router.refresh(), because its key is the appointment.
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startAction] = useTransition();
   // The audio of one recording: a row that stays open can show another one after an upload, so it is keyed by note.
@@ -139,6 +151,17 @@ function SessionRow({ patientId, session, onSuccess }: RowProps) {
         setUploading(false);
         router.refresh();
       });
+  }
+
+  /** The recording, its transcript and its summary. The service removes the files, then the row. */
+  function removeRecording() {
+    setConfirming(false);
+    if (!recording) return;
+    act(async () => {
+      const result = await deleteNoteAction(patientId, recording.noteId);
+      if (!result.ok) onFailure({ key: session.key, message: result.message });
+      return result;
+    }, THERAPIST_SUCCESS.deleted);
   }
 
   /** A new short-lived link each time: an old one stops working. */
@@ -241,6 +264,23 @@ function SessionRow({ patientId, session, onSuccess }: RowProps) {
               {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
               <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} act={act} />
             </>
+          )}
+          {recording?.removable && (
+            <div className={styles.share}>
+              <Button variant="quiet" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת ההקלטה: ${title}`}>
+                מחק
+              </Button>
+            </div>
+          )}
+          {confirming && (
+            <ConfirmDialog
+              title={NOTE_DELETE_TEXT.title}
+              confirmLabel={NOTE_DELETE_TEXT.confirm}
+              onConfirm={removeRecording}
+              onBack={() => setConfirming(false)}
+            >
+              <p>{NOTE_DELETE_TEXT.body}</p>
+            </ConfirmDialog>
           )}
         </div>
       </details>

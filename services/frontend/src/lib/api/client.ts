@@ -46,7 +46,7 @@ export class ApiError extends Error {
 type Call<S extends z.ZodType> = {
   token: string;
   schema: S;
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
 };
 
