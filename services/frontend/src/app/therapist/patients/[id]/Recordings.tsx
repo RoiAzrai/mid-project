@@ -9,11 +9,14 @@ import { Button } from "../../../../components/Button";
 import { ConsentControl } from "../../../../components/ConsentControl";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
+import { FileField } from "../../../../components/FileField";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
+import { AI_RECORDING_LINE, AI_TRANSCRIPT_LINE } from "../../../../lib/ai-text";
 import type { Transcript } from "../../../../lib/api/schemas";
 import {
   AUDIO_ACCEPT,
   audioContentType,
+  CONSENT_LABEL,
   CONSENT_NOTICE,
   consentState,
   isProcessing,
@@ -36,7 +39,6 @@ import {
   loadTranscriptAction,
 } from "./recording-actions";
 import { SuccessDialog } from "./SuccessDialog";
-import { ConsentIcon, RecordingIcon } from "./SessionIcons";
 import { downloadTherapistSummaryAction } from "./summary-actions";
 import { ShareControl } from "./TherapistNoteList";
 
@@ -69,7 +71,7 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
       ) : (
         <>
           <p className={styles.note}>{CONSENT_NOTICE}</p>
-          <ul className={styles.list}>
+          <ul className={styles.sessions}>
             {sessions.map((session) => (
               <SessionRow key={session.key} patientId={patientId} session={session} onSuccess={setSuccess} onFailure={setFailure} />
             ))}
@@ -92,7 +94,7 @@ type RowProps = {
 
 function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   const router = useRouter();
-  // Uncontrolled on purpose: the row keeps its open state across router.refresh(), because its key is the appointment.
+  // Uncontrolled on purpose: the card keeps its open state across router.refresh(), because its key is the appointment.
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -101,8 +103,11 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   // The audio of one recording: a row that stays open can show another one after an upload, so it is keyed by note.
   const [audio, setAudio] = useState<Audio>({});
   const [, startLoading] = useTransition();
-  const opened = useRef(false);
   const { recording, appointmentId, consent } = session;
+  // Only a draft that waits for approval starts open. Decided once: approving it does not close the card.
+  const [startsOpen] = useState(recording?.status === "draft");
+  const opened = useRef(startsOpen);
+  const ready = recording?.status === "draft" || recording?.status === "approved";
   // For an upload that is not confirmed yet. A confirmed recording does not depend on consent.
   const consented = consent.patient && consent.therapist;
   const title = `${session.day}, ${session.time}`;
@@ -173,7 +178,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
     });
   }
 
-  // An open row that gets another recording (a new upload) plays that one, once it has audio.
+  // A card that starts open loads its audio now. So does an open one that gets another recording, once it has audio.
   useEffect(() => {
     if (opened.current && recording?.hasAudio && audio.noteId !== recording.noteId) loadAudio(recording.noteId);
   }, [recording?.noteId, recording?.hasAudio]);
@@ -190,10 +195,13 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   }
 
   return (
-    <li id={recording ? `note-${recording.noteId}` : undefined} className={styles.item}>
+    <li id={recording ? `note-${recording.noteId}` : undefined} className={styles.sessionCard}>
       <details
         className={styles.session}
+        open={startsOpen}
         onToggle={(event) => {
+          // The browser also fires this for a card that starts open, which loaded on mount.
+          if (event.currentTarget.open === opened.current) return;
           // Loaded on opening only, with a new short-lived link each time.
           opened.current = event.currentTarget.open;
           if (opened.current && recording?.hasAudio) loadAudio(recording.noteId);
@@ -203,15 +211,10 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
           <h3 className={styles.title}>
             {session.day}, <bdi dir="ltr">{session.time}</bdi>
           </h3>
-          <RecordingIcon recorded={recording?.hasAudio ?? false} />
-          <ConsentIcon state={consentState(consent)} />
+          <span role="status">{badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
+          <span className={styles.kind}>{CONSENT_LABEL[consentState(consent)]}</span>
         </summary>
         <div className={styles.sessionBody}>
-          {/* The status is not in the closed row, so it opens with the rest. */}
-          <div className={styles.row}>
-            <span role="status">{badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
-            {recording?.status === "approved" && (recording.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>)}
-          </div>
           {appointmentId && (
             <ConsentControl
               mine={consent.therapist}
@@ -220,6 +223,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
               locked={consent.locked}
               when={title}
               action={(give) => setTherapistConsentAction(patientId, appointmentId, give)}
+              secondary={ready}
             />
           )}
           {recording?.status === "failed" && <p className={styles.note}>{recordingErrorText(recording.errorCode)}</p>}
@@ -241,11 +245,15 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
           )}
           {session.canUpload && appointmentId && (
             <div className={styles.upload}>
-              <label className={styles.field}>
-                <span className={styles.label}>קובץ ההקלטה</span>
-                <input type="file" accept={AUDIO_ACCEPT} disabled={uploading || !consented} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-              </label>
-              <Button onClick={() => upload(appointmentId)} disabled={uploading || !consented} aria-busy={uploading} aria-label={`העלאת ההקלטה: ${title}`}>
+              <FileField label="קובץ ההקלטה" accept={AUDIO_ACCEPT} disabled={uploading || !consented} file={file} onSelect={setFile} />
+              {/* While the therapist's own consent is still to be given, that is the one primary action. */}
+              <Button
+                variant={consent.therapist || consent.locked ? "primary" : "secondary"}
+                onClick={() => upload(appointmentId)}
+                disabled={uploading || !consented}
+                aria-busy={uploading}
+                aria-label={`העלאת ההקלטה: ${title}`}
+              >
                 העלאת ההקלטה
               </Button>
               {uploading && <p role="status">מעלה את הקובץ…</p>}
@@ -337,18 +345,21 @@ function TranscriptView({ patientId, noteId }: { patientId: string; noteId: stri
     );
   }
   return (
-    <ol className={styles.transcript} tabIndex={0} aria-label="תמליל הפגישה">
-      {segments.map((segment, at) => (
-        <li key={at}>
-          <span className={styles.speaker}>
-            דובר/ת {segment.speaker} · <bdi dir="ltr">{clock(segment.start_seconds)}</bdi>
-          </span>
-          <p dir="auto" className={styles.text}>
-            {segment.text}
-          </p>
-        </li>
-      ))}
-    </ol>
+    <>
+      <p className="ai-line">{AI_TRANSCRIPT_LINE}</p>
+      <ol className={styles.transcript} tabIndex={0} aria-label="תמליל הפגישה">
+        {segments.map((segment, at) => (
+          <li key={at}>
+            <span className={styles.speaker}>
+              דובר/ת {segment.speaker} · <bdi dir="ltr">{clock(segment.start_seconds)}</bdi>
+            </span>
+            <p dir="auto" className={styles.text}>
+              {segment.text}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -388,6 +399,7 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
           </p>
         </div>
       )}
+      {(recording.text || recording.homework) && <p className="ai-line">{AI_RECORDING_LINE}</p>}
       {status === "draft" && (
         <div className={styles.share}>
           <Button
@@ -401,13 +413,18 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
         </div>
       )}
       {status === "approved" && (
-        <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} />
-      )}
-      {status === "approved" && (
-        <DownloadSummaryButton
-          ariaLabel={`הורדת הסיכום כ-PDF: ${title}`}
-          load={() => downloadTherapistSummaryAction(patientId, noteId)}
-        />
+        <>
+          <div className={styles.share}>{recording.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}</div>
+          {/* Sharing is the next step until it is done; after that, the file. */}
+          <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} primary />
+          <div className={styles.share}>
+            <DownloadSummaryButton
+              ariaLabel={`הורדת הסיכום כ-PDF: ${title}`}
+              variant={recording.published ? "primary" : "secondary"}
+              load={() => downloadTherapistSummaryAction(patientId, noteId)}
+            />
+          </div>
+        </>
       )}
     </>
   );

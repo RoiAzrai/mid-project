@@ -11,7 +11,7 @@ export default async function Page() {
   await requireSession("therapist");
   return (
     <>
-      <PageHeader title="העוזר האישי" context={ASSISTANT_MESSAGES.unsaved} />
+      <PageHeader title="Togepy" context={ASSISTANT_MESSAGES.unsaved} />
       <AssistantChat maxMessages={getConfig().ASSISTANT_MAX_MESSAGES} />
     </>
   );

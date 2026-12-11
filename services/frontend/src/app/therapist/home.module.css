@@ -1,40 +1,79 @@
 .bounds {
-  margin-block: 0 var(--s4);
-  font-size: var(--text-lg);
-  font-weight: 600;
+  margin-block: var(--s2) 0;
+  color: var(--stone);
+  font-weight: 700;
 }
 
-.card {
-  padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
+.bounds a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap);
+}
+
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin-block-end: var(--s6);
+  padding: var(--s5) var(--s6);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-@media (max-width: 52rem) {
-  .card {
-    padding: var(--s4);
-  }
+.eyebrow {
+  color: var(--clay);
+  font-weight: 700;
+  font-size: var(--text-sm);
+}
+
+/* A patient's name is the sans at 700, never the serif. */
+.nextName {
+  font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+
+.nextAction {
+  text-decoration: none;
 }
 
 .ask {
   display: grid;
-  gap: var(--s2);
-  margin-block-end: var(--s5);
+  gap: var(--s3);
+  margin-block-end: var(--s6);
 }
 
 .askLabel {
-  font-size: var(--text-md);
-  font-weight: 600;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+/* The text and its send button read as one box. */
+.askBox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.askBox:focus-within {
+  border-color: var(--harbor);
 }
 
 .askArea {
-  inline-size: 100%;
+  flex: 1 1 16rem;
   padding-block: var(--s2);
-  padding-inline: var(--s3);
-  border: 1px solid var(--rule);
+  padding-inline: var(--s2);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--surface);
+  background: transparent;
   font: inherit;
   text-align: start;
   resize: vertical;
@@ -44,5 +83,52 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2) var(--s4);
+  gap: var(--s2);
+}
+
+.askActions .chip {
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  background: var(--sidebar);
+}
+
+.card {
+  padding-block: var(--s2);
+  padding-inline: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.card[open] {
+  padding-block-end: var(--s5);
+}
+
+.todayTitle {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.todayTitle::after {
+  content: "▾";
+  margin-inline-start: auto;
+  color: var(--stone);
+}
+
+.card[open] > .todayTitle {
+  margin-block-end: var(--s3);
+}
+
+.card[open] > .todayTitle::after {
+  content: "▴";
+}
+
+@media (max-width: 52rem) {
+  .next,
+  .card {
+    padding-inline: var(--s4);
+  }
 }

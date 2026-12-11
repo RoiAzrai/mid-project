@@ -103,7 +103,9 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false, onSav
               ביטול
             </Button>
           ) : (
-            <Link href={patientPage}>ביטול</Link>
+            <Link href={patientPage} className="tap-link">
+              ביטול
+            </Link>
           )}
         </div>
       </form>

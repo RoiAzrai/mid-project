@@ -2,8 +2,20 @@
   display: grid;
   justify-items: start;
   gap: var(--s3);
+  padding-block: var(--s4);
+  color: var(--stone);
+}
+
+.scene {
+  justify-items: center;
   padding-block: var(--s6);
   padding-inline: var(--s5);
-  border-block: 1px solid var(--rule);
-  color: var(--stone);
+  border-radius: var(--radius-card);
+  background: var(--peach-tint);
+  color: var(--ink);
+  text-align: center;
+}
+
+.art {
+  inline-size: min(13rem, 100%);
 }

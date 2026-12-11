@@ -9,7 +9,10 @@ export function CalendarLinks({ event }: { event: CalendarEvent }) {
         הוסף ליומן Google
       </a>
       <a href={icsDataUrl(event)} download="therabrief-appointment.ics">
-        הורדה כקובץ <bdi>.ics</bdi>
+        {/* One element: the link is a flex box, which would split the text and drop the space. */}
+        <span>
+          הורדה כקובץ <bdi dir="ltr">.ics</bdi>
+        </span>
       </a>
     </span>
   );

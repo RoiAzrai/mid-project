@@ -2,6 +2,7 @@ import { useId } from "react";
 
 import { Button } from "../../../components/Button";
 import { DownloadSummaryButton } from "../../../components/summary/DownloadSummaryButton";
+import { AI_RECORDING_LINE } from "../../../lib/ai-text";
 import type { Summary } from "../../../lib/notes";
 import styles from "./notes.module.css";
 import { downloadPatientSummaryAction } from "./summary-actions";
@@ -44,6 +45,7 @@ export function NoteItem({ summary, open, onToggle }: Props) {
             </p>
           </div>
         )}
+        {summary.ai && <p className="ai-line">{AI_RECORDING_LINE}</p>}
       </div>
     </li>
   );

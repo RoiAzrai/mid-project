@@ -97,10 +97,18 @@ const click = async (screen: Screen, name: string) => {
   screen.click(name);
   await settle();
 };
-/** Opens the appointment row the way the browser does: its toggle event, then the loads it starts. */
-const openRow = async (screen: Screen) => {
+const toggle = (screen: Screen, open: boolean) => {
   const row = screen.nodes().find((n) => n.type === "details")!;
-  (row.props.onToggle as (event: object) => void)({ currentTarget: { open: true } });
+  (row.props.onToggle as (event: object) => void)({ currentTarget: { open } });
+};
+/** Opens the card the way the browser does. A draft starts open, so it loads on mount instead. */
+const openRow = async (screen: Screen) => {
+  if (screen.nodes().find((n) => n.type === "details")!.props.open) {
+    effects = [];
+    screen.nodes();
+    for (const effect of effects) effect();
+  }
+  toggle(screen, true);
   await settle();
 };
 
@@ -366,8 +374,18 @@ describe("the consent of each appointment", () => {
 });
 
 describe("the result view", () => {
-  it("loads nothing until opened, then plays from the short-lived link", async () => {
+  it("loads a draft once, when its card starts open", async () => {
     const screen = open([ready()]);
+    await openRow(screen); // the mount, and the toggle event the browser fires for an open card
+    expect(calls()).toEqual([["GET", `${RECORDS}/${NOTE_ID}/audio-url`]]);
+    toggle(screen, false);
+    toggle(screen, true);
+    await settle();
+    expect(calls()).toHaveLength(2); // a new link each time it is opened again
+  });
+
+  it("loads nothing until opened, then plays from the short-lived link", async () => {
+    const screen = open([ready({ status: "approved" })]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(audioOf(screen)).toBeUndefined();
     await openRow(screen);

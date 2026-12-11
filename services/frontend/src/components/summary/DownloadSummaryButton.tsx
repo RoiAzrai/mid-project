@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { Alert } from "../Alert";
-import { Button } from "../Button";
+import { Button, type ButtonVariant } from "../Button";
 import { renderSummaryPdf, saveBlob } from "../../lib/summary-pdf";
 import type { SummaryDocumentData, SummaryDownload } from "../../lib/summary-print";
 import { SummaryDocument } from "./SummaryDocument";
@@ -12,7 +12,7 @@ import styles from "./DownloadSummaryButton.module.css";
 
 export const DOWNLOAD_MESSAGES = { busy: "מכין קובץ…", failed: "לא הצלחנו ליצור את הקובץ. נסו שוב." } as const;
 
-type Props = { ariaLabel: string; variant?: "secondary" | "quiet"; load: () => Promise<SummaryDownload> };
+type Props = { ariaLabel: string; variant?: ButtonVariant; load: () => Promise<SummaryDownload> };
 
 /**
  * One "הורדה" button. On click it asks the server for the summary, draws it off screen as the print

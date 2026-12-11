@@ -1,46 +1,44 @@
+/* The form on the right, the landscape on the left. */
 .page {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   min-block-size: 100vh;
 }
 
 .main {
-  flex: 1;
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: var(--s6);
   padding-block: var(--s7);
-  padding-inline: var(--s4);
+  padding-inline: var(--s5);
+}
+
+.entry {
+  display: grid;
+  gap: var(--s6);
+  inline-size: min(100%, 22rem);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-family: var(--font-name);
+  font-size: var(--text-2xl);
+  font-weight: 500;
 }
 
 .intro {
   display: grid;
   gap: var(--s2);
-  text-align: center;
-}
-
-/* The one display moment: the name set large in the book face. */
-.wordmark {
-  font-size: 3rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  direction: ltr;
-}
-
-.tagline {
-  font-size: var(--text-lg);
-  color: var(--stone);
-}
-
-.panel {
-  inline-size: min(100%, 24rem);
-  display: grid;
-  gap: var(--s4);
 }
 
 .title {
-  font-size: var(--text-lg);
+  font-size: var(--text-display);
+}
+
+.tagline {
+  color: var(--stone);
 }
 
 .form {
@@ -50,4 +48,48 @@
 
 .form button {
   justify-self: stretch;
+  margin-block-start: var(--s2);
+}
+
+.scene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: var(--s4);
+  border-radius: var(--radius-panel);
+  background: var(--peach-tint);
+}
+
+.headline {
+  max-inline-size: 18em;
+  padding: var(--s7);
+  font-family: var(--font-name);
+  font-size: var(--text-display);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.art {
+  flex: 1;
+  inline-size: 100%;
+  min-block-size: 0;
+  block-size: 100%;
+}
+
+/* Narrow: the landscape is a short band under the form. */
+@media (max-width: 52rem) {
+  .page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .scene {
+    min-block-size: 14rem;
+  }
+
+  .headline {
+    padding: var(--s5);
+    font-size: var(--text-2xl);
+  }
 }

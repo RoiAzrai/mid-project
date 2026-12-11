@@ -41,7 +41,7 @@ describe("the assistant box on the home page", () => {
   it("has a label for screen readers and the hint", () => {
     const screen = mount(<AskAssistant />);
     const label = screen.nodes().find((n) => n.type === "label")!;
-    expect(textOf(label)).toBe("שאל את העוזר האישי");
+    expect(textOf(label)).toBe("שאל את Togepy");
     expect(label.props.htmlFor).toBe(area(screen).props.id);
     expect(area(screen).props["aria-describedby"]).toBe("ask-assistant-hint");
     expect(textOf(screen.nodes().find((n) => n.props.id === "ask-assistant-hint")!)).toBe("Enter לשליחה, Shift+Enter לשורה חדשה");

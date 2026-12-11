@@ -12,9 +12,9 @@
   inline-size: min(24rem, calc(100vw - 2 * var(--s4)));
   padding: var(--s4);
   background: var(--surface);
-  border: 1px solid var(--harbor);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 4px 16px rgb(28 43 51 / 18%);
+  border: 1px solid var(--peach);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
 }
 
 .card p {

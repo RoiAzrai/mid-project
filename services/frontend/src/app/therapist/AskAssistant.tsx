@@ -33,33 +33,35 @@ export function AskAssistant() {
   }
 
   return (
-    <section className={styles.ask} aria-label="שאלה לעוזר האישי">
+    <section className={styles.ask} aria-label="שאלה ל-Togepy">
       <label htmlFor="ask-assistant" className={styles.askLabel}>
-        שאל את העוזר האישי
+        שאל את Togepy
       </label>
-      <textarea
-        id="ask-assistant"
-        className={styles.askArea}
-        dir="auto"
-        rows={2}
-        maxLength={MESSAGE_MAX_CHARS}
-        value={draft}
-        aria-describedby="ask-assistant-hint"
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (!isSendKey(event)) return;
-          event.preventDefault();
-          send();
-        }}
-      />
-      {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
-      <div className={styles.askActions}>
-        <Button onClick={send}>שליחה לעוזר</Button>
-        <SendHint id="ask-assistant-hint" />
+      <div className={styles.askBox}>
+        <textarea
+          id="ask-assistant"
+          className={styles.askArea}
+          dir="auto"
+          rows={2}
+          maxLength={MESSAGE_MAX_CHARS}
+          value={draft}
+          aria-describedby="ask-assistant-hint"
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (!isSendKey(event)) return;
+            event.preventDefault();
+            send();
+          }}
+        />
+        <Button variant="secondary" onClick={send}>
+          שליחה לעוזר
+        </Button>
       </div>
+      <SendHint id="ask-assistant-hint" />
+      {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
       <div role="group" aria-label="שאלות מוכנות" className={styles.askActions}>
         {READY_QUESTIONS.map((question) => (
-          <Button key={question} variant="secondary" onClick={() => ask(question)}>
+          <Button key={question} variant="secondary" className={styles.chip} onClick={() => ask(question)}>
             {question}
           </Button>
         ))}

@@ -2,8 +2,8 @@
 .card {
   inline-size: 100%;
   padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
@@ -38,16 +38,16 @@
   gap: var(--s2); /* a flex box drops the space after the arrow */
   min-block-size: 2.75rem;
   padding-inline: var(--s5);
-  border: 1px solid var(--harbor);
+  border: 1px solid var(--button-line);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--harbor);
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: none;
 }
 
 .navLink:hover {
-  background: var(--paper);
+  background: var(--mist);
 }
 
 .live {
@@ -181,9 +181,9 @@
 }
 
 .mine {
-  border-color: var(--olive);
-  background: var(--olive-bg);
-  color: var(--olive);
+  border-color: var(--peach);
+  background: var(--peach-tint);
+  color: var(--clay);
 }
 
 .mine:not(:disabled) {
@@ -191,14 +191,14 @@
 }
 
 .mine.selected {
-  background: var(--olive);
-  color: var(--olive-bg);
+  background: var(--clay);
+  color: var(--surface);
 }
 
 .badge-mine {
-  border-color: var(--olive);
-  background: var(--olive-bg);
-  color: var(--olive);
+  border-color: var(--peach);
+  background: var(--peach-tint);
+  color: var(--clay);
 }
 
 .none {

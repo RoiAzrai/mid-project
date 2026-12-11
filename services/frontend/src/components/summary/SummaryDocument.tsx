@@ -1,5 +1,6 @@
 // The printed page of one summary. Shared by the therapist's and the patient's print pages.
 import type { SummaryDocumentData } from "../../lib/summary-print";
+import { Logo } from "../Illustrations";
 import styles from "./summary.module.css";
 
 export function SummaryDocument({ doc }: { doc: SummaryDocumentData }) {
@@ -8,12 +9,7 @@ export function SummaryDocument({ doc }: { doc: SummaryDocumentData }) {
       <header className={styles.band}>
         <div className={styles.brand}>
           <span className={styles.brandLeft}>
-            <svg width="40" height="40" viewBox="0 0 48 48" aria-hidden="true">
-              <rect width="48" height="48" rx="12" fill="#FFFFFF" />
-              <path d="M24 37V23" stroke="#24506B" strokeWidth="2.5" strokeLinecap="round" fill="none" />
-              <path d="M24 26c-6.5 0-9-4-9-9 6.5 0 9 4 9 9z" fill="#24506B" />
-              <path d="M24 23c0-5.5 3-9 9-9 0 5.5-3 9-9 9z" fill="#D49A3A" />
-            </svg>
+            <Logo />
             <span className={styles.brandName}>TheraBrief</span>
           </span>
           {doc.badge && <span className={styles.chip}>{doc.badge}</span>}
@@ -57,6 +53,8 @@ export function SummaryDocument({ doc }: { doc: SummaryDocumentData }) {
           </ul>
         </section>
       )}
+
+      {doc.aiLine && <p className={styles.aiLine}>{doc.aiLine}</p>}
 
       {doc.signature && (
         <p className={styles.signature}>

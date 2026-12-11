@@ -127,10 +127,13 @@ class Setup:
 
 # Prompt and model call
 
+def test_the_assistant_says_its_name_is_togepy():
+    assert SYSTEM_PROMPT.endswith("\n13. כששואלים מה שמך או מי אתה, ענה: אני Togepy, העוזר האישי של הקליניקה.")
+
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v9`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v10`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )

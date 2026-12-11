@@ -45,7 +45,7 @@ export default async function Page() {
       {rows === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את ההסכמה. נסו שוב בעוד רגע.</Alert>
       ) : rows.length === 0 ? (
-        <EmptyState>אין לך פגישות שנקבעו.</EmptyState>
+        <EmptyState art>אין לך פגישות שנקבעו.</EmptyState>
       ) : (
         <ul className={styles.list}>
           {rows.map((row) => (

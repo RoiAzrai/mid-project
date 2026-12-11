@@ -192,6 +192,8 @@ describe("calendar links", () => {
     expect(links).toContain("הוסף ליומן Google");
     expect(links).toContain("https://calendar.google.com/calendar/render?");
     expect(links).toContain('download="therabrief-appointment.ics"');
+    // One element: the link is a flex box, which would split the text and drop the space before ".ics".
+    expect(links).toContain('<span>הורדה כקובץ <bdi dir="ltr">.ics</bdi></span>');
     expect(links).toContain("noopener");
   });
 });

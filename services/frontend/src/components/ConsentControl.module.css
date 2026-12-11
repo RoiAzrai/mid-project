@@ -4,3 +4,8 @@
   gap: var(--s3);
   margin-block-start: var(--s3);
 }
+
+/* A time range in the dialog never breaks at its dash. */
+.consent bdi {
+  white-space: nowrap;
+}

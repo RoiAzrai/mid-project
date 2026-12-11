@@ -27,8 +27,9 @@ describe.each(DIALOGS)("%s", (_, file) => {
     expect(rule).toContain("font-size: calc(var(--text-md) * 1.25)");
   });
 
-  it("has larger buttons", () => {
-    expect(css).toContain(".dialog button {\n  min-block-size: calc(2.75rem * 1.25);");
+  // Brand rule: every button is 44-46px high, in a dialog too.
+  it("has buttons 46px high", () => {
+    expect(css).toContain(".dialog button {\n  min-block-size: 2.875rem;");
   });
 
   it("uses logical properties only", () => {

@@ -1,23 +1,56 @@
+/* Text on the right, the landscape on the left. */
 .greeting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  overflow: hidden;
+  margin-block-end: var(--s5);
+  border-radius: var(--radius-panel);
+  background: var(--peach-tint);
+}
+
+.text {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: var(--s1);
-  margin-block-end: var(--s6);
+  padding: var(--s6);
 }
 
 .title {
   margin: 0;
-  font-family: var(--font-name);
-  font-size: var(--text-2xl);
+  font-size: var(--text-display);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .clock {
   margin: 0;
   font-size: var(--text-lg);
-  font-weight: 600;
 }
 
 .lastLogin {
   margin: 0;
   color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.art {
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 13rem;
+}
+
+@media (max-width: 52rem) {
+  .greeting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .text {
+    padding: var(--s5);
+  }
+
+  .art {
+    min-block-size: 0;
+    block-size: 8rem;
+  }
 }

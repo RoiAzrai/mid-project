@@ -49,11 +49,11 @@ const PATIENTS = [patient("patient-1", "נועה דמו"), patient("patient-2", 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (slots: unknown) =>
   fetchMock.mockImplementation(async (url: string) => jsonResponse(url.includes("/slots") ? slots : PATIENTS));
-/** The assistant box is the first thing on the page, and the old card with its link is gone. */
+/** The assistant box comes after the greeting (who and when), and the old card with its link is gone. */
 const expectAssistantBox = (html: string) => {
   expect(html).toContain('for="ask-assistant"');
-  expect(html).toContain("שאל את העוזר האישי");
-  expect(html.indexOf("ask-assistant")).toBeLessThan(html.indexOf("שלום דנה דמו"));
+  expect(html).toContain("שאל את Togepy");
+  expect(html.indexOf("שלום דנה דמו")).toBeLessThan(html.indexOf("ask-assistant"));
   expect(html.match(/href="\/therapist\/assistant"/g)).toBeNull();
   expect(html).not.toContain("assistant-title");
   expect(html).not.toContain("לשיחה עם העוזר");
@@ -84,11 +84,63 @@ describe("the therapist home", () => {
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
-  it("makes no request for the assistant: the page only reads today's slots and the patients", async () => {
+  it("makes no request for the assistant: the page only reads today's slots, the coming ones and the patients", async () => {
     serve([]);
     await render();
     const calls = fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${new URL(url).pathname}`);
-    expect(calls.sort()).toEqual(["GET /patients", "GET /slots"]);
+    expect(calls.sort()).toEqual(["GET /patients", "GET /slots", "GET /slots"]);
+  });
+
+  describe("the next appointment card", () => {
+    const card = (html: string) => html.match(/<section[^>]*aria-labelledby="next-session-name".*?<\/section>/)?.[0];
+    const brief = { status: "ok", generated_at: "2026-12-06T07:30:00Z", prompt_version: "brief-v1", record_sentences: [], suggestions: [] };
+    const withBrief = (slots: unknown, saved: boolean) =>
+      fetchMock.mockImplementation(async (url: string) =>
+        url.endsWith("/brief") ? jsonResponse(saved ? brief : {}, saved ? 200 : 404) : jsonResponse(url.includes("/slots") ? slots : PATIENTS),
+      );
+
+    it("names the earliest booked patient still to come, with the day and time, between the greeting and the assistant", async () => {
+      withBrief(
+        [
+          slot("2026-12-07T05:00:00Z", { patient_id: "patient-2" }), // already started
+          open("2026-12-07T08:00:00Z"),
+          slot("2026-12-09T09:00:00Z", { patient_id: "patient-2" }),
+          slot("2026-12-08T09:00:00Z"),
+        ],
+        false,
+      );
+      const html = await render();
+      expect(card(html)).toContain("<bdi>נועה דמו</bdi>");
+      expect(card(html)).toMatch(/8 בדצמבר, <bdi dir="ltr">11:00<\/bdi>/);
+      expect(card(html)).toMatch(/href="\/therapist\/patients\/patient-1"[^>]*>הכנת תקציר<\/a>/);
+      expect(html.indexOf("שלום")).toBeLessThan(html.indexOf("next-session-name"));
+      expect(html.indexOf("next-session-name")).toBeLessThan(html.indexOf("ask-assistant"));
+      const urls = fetchMock.mock.calls.map(([url]) => decodeURIComponent(url));
+      expect(urls).toContain("http://appointments.test:8001/slots?from=2026-12-07T06:00:00Z");
+    });
+
+    it("offers to show the brief when one is saved", async () => {
+      withBrief([slot("2026-12-08T09:00:00Z")], true);
+      expect(card(await render())).toContain(">הצגת התקציר</a>");
+    });
+
+    it("is left out when nobody is booked, or the patient is unknown", async () => {
+      withBrief([open("2026-12-08T09:00:00Z")], false);
+      expect(card(await render())).toBeUndefined();
+      withBrief([slot("2026-12-08T09:00:00Z", { patient_id: "gone" })], false);
+      expect(card(await render())).toBeUndefined();
+    });
+
+    it("is left out when the coming appointments cannot be read, and today is still shown", async () => {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.includes("/patients")) return jsonResponse(PATIENTS);
+        return url.includes("to=") ? jsonResponse([]) : jsonResponse({ detail: "RAW-BODY" }, 500);
+      });
+      const html = await render();
+      expect(card(html)).toBeUndefined();
+      expect(html).toContain(NONE_PLANNED);
+      expect(html).not.toContain("RAW-BODY");
+    });
   });
 
   it("shows a day with appointments: greeting, bounds, one column, the patients in time order, the card", async () => {

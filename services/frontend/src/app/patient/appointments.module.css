@@ -1,16 +1,23 @@
 .list {
   display: grid;
+  gap: var(--s3);
   margin: 0;
   padding: 0;
   list-style: none;
-  border-block-start: 1px solid var(--rule);
 }
 
 .item {
   display: grid;
   gap: var(--s2);
-  padding-block: var(--s4);
-  border-block-end: 1px solid var(--rule);
+  padding: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+/* The next one floats a little above the rest. */
+.item:first-child {
+  box-shadow: var(--shadow);
 }
 
 .when {
@@ -22,12 +29,13 @@
 
 .day {
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .range {
+  color: var(--clay);
   font-size: var(--text-time);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .tools {

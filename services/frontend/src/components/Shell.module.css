@@ -9,12 +9,14 @@
   inset-block-start: var(--s2);
   inset-inline-start: var(--s2);
   z-index: 2;
-  padding-block: var(--s2);
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap);
   padding-inline: var(--s4);
   border: 1px solid var(--harbor);
   border-radius: var(--radius-control);
   background: var(--surface);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .skip:not(:focus) {
@@ -24,7 +26,7 @@
 .frame {
   flex: 1;
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr); /* RTL: the first column is on the right */
+  grid-template-columns: 15.5rem minmax(0, 1fr); /* 248px. RTL: the first column is on the right */
 }
 
 .sidebar {
@@ -33,7 +35,7 @@
   gap: var(--s5);
   padding-block: var(--s5);
   padding-inline: var(--s4);
-  background: var(--surface);
+  background: var(--sidebar);
   border-inline-end: 1px solid var(--rule);
 }
 
@@ -48,49 +50,60 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s4);
-  padding-block: var(--s2);
-  padding-inline: var(--s5);
-  background: var(--surface);
+  padding-block: var(--s3);
+  padding-inline: var(--s6);
   border-block-end: 1px solid var(--rule);
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding-inline: var(--s2);
   font-family: var(--font-name);
-  font-size: var(--text-lg);
-  font-weight: 700;
+  font-size: var(--text-2xl);
+  font-weight: 500;
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--s2);
+}
+
+.group + .group {
+  margin-block-start: var(--s2);
+}
+
+.section,
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-block-size: 3rem;
+  padding-inline: var(--s3);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .section {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  margin-block: var(--s3) 0;
-  padding-block: var(--s1);
-  padding-inline: var(--s3);
+  justify-content: flex-start;
   border: 0;
-  border-radius: var(--radius-control);
   background: none;
-  color: var(--stone);
   font: inherit;
-  font-size: inherit; /* the same size and line height as the links under it */
-  line-height: inherit;
-  font-weight: 600;
+  font-weight: 700;
   text-align: start;
   cursor: pointer;
 }
 
-.section:hover {
-  color: var(--ink);
+.section:hover,
+.link:hover {
+  background: var(--mist);
 }
 
-.section:focus-visible {
+.section:focus-visible,
+.link:focus-visible {
   outline: var(--focus);
   outline-offset: var(--focus-offset);
 }
@@ -99,6 +112,7 @@
   flex: none;
   inline-size: 0.75rem;
   block-size: 0.75rem;
+  margin-inline-start: auto;
   transition: transform 150ms ease;
 }
 
@@ -116,50 +130,95 @@
 .links {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--s2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .link {
-  display: block;
-  color: var(--ink);
-  font-weight: 600;
   text-decoration: none;
-  padding-block: var(--s2);
-  padding-inline: var(--s3);
-  border-inline-start: 3px solid transparent;
-  border-radius: var(--radius-control);
-}
-
-.link:hover {
-  color: var(--harbor);
-}
-
-.link:focus-visible {
-  outline: var(--focus);
-  outline-offset: var(--focus-offset);
 }
 
 .link[aria-current="page"] {
-  color: var(--harbor);
-  background: var(--paper);
-  border-inline-start-color: var(--harbor);
+  color: var(--on-harbor);
+  background: var(--harbor);
+}
+
+/* One line icon per destination, drawn with the text's colour. Items without one are indented to match. */
+.link::before,
+.section::before {
+  content: "";
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  background: var(--icon, transparent);
+  mask: var(--shape, none) center / contain no-repeat;
+}
+
+.link[href="/therapist"],
+.link[href="/patient"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7v9H4z'/%3E%3C/svg%3E");
+}
+
+.link[href="/therapist/schedule"],
+.link[href="/patient/booking"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='4' y='6' width='16' height='14' rx='2'/%3E%3Cpath d='M4 11h16M9 4v4M15 4v4'/%3E%3C/svg%3E");
+}
+
+.link[href="/therapist/patients"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='9' cy='9' r='3.5'/%3E%3Cpath d='M3 20c0-4 2.7-6 6-6s6 2 6 6M15.5 6a3.5 3.5 0 0 1 0 6.5M17 14.5c2.5.7 4 2.6 4 5.5'/%3E%3C/svg%3E");
+}
+
+.link[href="/therapist/assistant"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 0 1-11.5 7.2L4 20l1-4.2A8 8 0 1 1 20 12zM9 10.5h6M9 14h4'/%3E%3C/svg%3E");
+}
+
+.link[href="/patient/notes"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5'/%3E%3C/svg%3E");
+}
+
+.link[href="/patient/consent"] {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E");
+}
+
+.section::before {
+  --icon: currentColor;
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 8h9M17 8h3M4 16h3M11 16h9'/%3E%3Ccircle cx='15' cy='8' r='2'/%3E%3Ccircle cx='9' cy='16' r='2'/%3E%3C/svg%3E");
 }
 
 .user {
-  color: var(--stone);
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-weight: 700;
+}
+
+.initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border-radius: 50%;
+  background: var(--olive-bg);
+  color: var(--olive);
+  font-size: var(--text-sm);
 }
 
 .main {
   flex: 1;
   inline-size: 100%;
-  max-inline-size: 60rem;
+  max-inline-size: calc(67.5rem + 2 * var(--s6)); /* content up to 1080px */
   margin-inline: auto;
-  padding-block: var(--s6);
-  padding-inline: var(--s5);
+  padding-block: var(--s6) var(--s7);
+  padding-inline: var(--s6);
 }
 
 .footer {
@@ -168,6 +227,13 @@
   border-block-start: 1px solid var(--rule);
   color: var(--stone);
   text-align: center;
+}
+
+/* The emergency numbers get a 44px hit area without moving the text around them. */
+.footer a {
+  display: inline-block;
+  margin: calc(-1 * var(--s3));
+  padding: var(--s3);
 }
 
 /* Narrow screens: the sidebar becomes a top bar. */
@@ -192,13 +258,14 @@
     flex-wrap: wrap;
   }
 
-  .link {
-    border-inline-start: 0;
-    border-block-end: 3px solid transparent;
+  .link,
+  .section {
+    min-block-size: var(--tap);
+    gap: var(--s2);
   }
 
-  .link[aria-current="page"] {
-    border-block-end-color: var(--harbor);
+  .bar {
+    padding-inline: var(--s4);
   }
 
   .main {

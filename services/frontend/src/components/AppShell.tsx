@@ -3,8 +3,10 @@ import type { ReactNode } from "react";
 import { logout } from "../app/login/actions";
 import type { NavItem } from "../lib/nav";
 import { Button } from "./Button";
+import { Logo } from "./Illustrations";
 import { TestTag } from "./TestTag";
 import { NavLinks } from "./NavLinks";
+import { initials } from "./PatientAvatar";
 import styles from "./Shell.module.css";
 
 type Props = {
@@ -26,12 +28,20 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
       <TestTag />
       <div className={styles.frame}>
         <div className={styles.sidebar}>
-          <span className={styles.brand}>TheraBrief</span>
+          <span className={styles.brand}>
+            <Logo />
+            <bdi dir="ltr">TheraBrief</bdi>
+          </span>
           <NavLinks label={label} links={links} />
         </div>
         <div className={styles.content}>
           <header className={styles.bar}>
-            <span className={styles.user}>{displayName}</span>
+            <span className={styles.user}>
+              <span className={styles.initials} aria-hidden="true">
+                {initials(displayName)}
+              </span>
+              {displayName}
+            </span>
             <form action={logout}>
               <Button type="submit" variant="quiet">
                 יציאה

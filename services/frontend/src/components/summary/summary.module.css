@@ -1,27 +1,20 @@
-/* Colours and Heebo follow scripts/clinic-pdf/template.html. Logical properties only (RTL). */
-@font-face {
-  font-family: "Heebo";
-  src: url("/fonts/Heebo-Variable.ttf") format("truetype");
-  font-weight: 100 900;
-  font-display: swap;
-}
-
+/* The brand on paper: the fonts of the app (globals.css). Logical properties only (RTL). */
 .doc {
   max-inline-size: 180mm;
   margin-inline: auto;
   padding-block-end: 6mm;
-  font-family: "Heebo", "Assistant", Arial, sans-serif;
+  font-family: "Assistant", Arial, sans-serif;
   font-size: 15px;
   line-height: 1.6;
-  color: #1b2a33;
+  color: #1f3540;
   background: #ffffff;
 }
 
 .band {
   padding-block: 9mm 7mm;
   padding-inline: 12mm;
-  color: #ffffff;
-  background: #24506b;
+  border-radius: 24px;
+  background: #fce8d8;
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
 }
@@ -39,8 +32,9 @@
 }
 
 .brandName {
-  font-size: 15px;
-  font-weight: 700;
+  font-family: "Frank Ruhl Libre", "David", serif;
+  font-size: 20px;
+  font-weight: 500;
   direction: ltr;
 }
 
@@ -49,15 +43,16 @@
   font-weight: 700;
   padding-block: 2px;
   padding-inline: 14px;
-  border: 1.5px solid #ffffff;
+  color: #3f6b5e;
+  background: #e6efea;
   border-radius: 999px;
 }
 
 .title {
-  font-family: "Heebo", "Assistant", Arial, sans-serif;
+  font-family: "Frank Ruhl Libre", "David", serif;
   margin-block: 14px 0;
-  font-size: 30px;
-  font-weight: 700;
+  font-size: 32px;
+  font-weight: 500;
   line-height: 1.2;
 }
 
@@ -67,9 +62,9 @@
   gap: 0;
   margin-block: 6mm 0;
   margin-inline: 12mm;
-  border: 1px solid #c9d3d8;
-  border-radius: 8px;
-  background: #f3f6f7;
+  border: 1px solid #eadfcf;
+  border-radius: 16px;
+  background: #fbf5ec;
   break-inside: avoid;
 }
 
@@ -79,16 +74,16 @@
 }
 
 .details > div:nth-child(even) {
-  border-inline-start: 1px solid #c9d3d8;
+  border-inline-start: 1px solid #eadfcf;
 }
 
 .details > div:nth-child(n + 3) {
-  border-block-start: 1px solid #c9d3d8;
+  border-block-start: 1px solid #eadfcf;
 }
 
 .details dt {
   font-size: 12px;
-  color: #5f6b73;
+  color: #5b6a70;
   line-height: 1.3;
 }
 
@@ -103,14 +98,13 @@
 }
 
 .section h2 {
-  font-family: "Heebo", "Assistant", Arial, sans-serif;
   margin: 0 0 8px 0;
   padding-block-end: 5px;
   font-size: 19px;
   line-height: 1.3;
   font-weight: 700;
-  color: #24506b;
-  border-block-end: 1px solid #c9d3d8;
+  color: #2e5363;
+  border-block-end: 1px solid #eadfcf;
   break-after: avoid;
 }
 
@@ -131,11 +125,18 @@
   text-align: start;
 }
 
+.aiLine {
+  margin-block: 4mm 0;
+  margin-inline: 12mm;
+  font-size: 12px;
+  color: #5b6a70;
+}
+
 .signature {
   margin-block: 10mm 0;
   margin-inline: 12mm;
   font-weight: 700;
-  color: #24506b;
+  color: #2e5363;
   break-inside: avoid;
 }
 
@@ -143,8 +144,8 @@
   margin-block: 8mm 0;
   margin-inline: 12mm;
   padding-block-start: 6px;
-  border-block-start: 1px solid #c9d3d8;
+  border-block-start: 1px solid #eadfcf;
   font-size: 12px;
-  color: #5f6b73;
+  color: #5b6a70;
   text-align: center;
 }

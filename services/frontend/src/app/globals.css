@@ -1,4 +1,4 @@
-/* TheraBrief design tokens (docs/m4.5-design.md, section 2).
+/* TheraBrief brand tokens: warm paper, tide blue, clay and sage.
    Right-to-left first: logical properties only (inline/block), never left/right. */
 
 /* Self-hosted, SIL Open Font License (public/fonts/OFL-*.txt). No font is fetched at build time. */
@@ -16,31 +16,39 @@
 }
 
 :root {
-  --ink: #1c2b33;
-  --paper: #f5f7f6;
-  --surface: #ffffff;
-  --stone: #5a6872;
-  --rule: #d3dad8;
-  --harbor: #24506b;
-  --harbor-deep: #1b3d52;
-  --on-harbor: #ffffff;
-  --ochre: #8a5508;
-  --ochre-bg: #fbf1de;
-  --olive: #3e6b3a;
-  --olive-bg: #eaf2e8;
-  --danger: #a8261b;
-  --danger-bg: #fdecea;
+  --paper: #fbf5ec; /* app background */
+  --surface: #fffdf9; /* cards, inputs */
+  --rule: #eadfcf; /* borders, dividers */
+  --sidebar: #f5ede1;
+  --harbor: #2e5363; /* primary: buttons, active nav */
+  --harbor-deep: #1f3540;
+  --on-harbor: #fffdf9;
+  --ink: #1f3540;
+  --stone: #5b6a70; /* muted text */
+  --mist: #dce7ea; /* selected, info */
+  --button-line: #c9d7dc;
+  --peach: #f4c7a6;
+  --peach-tint: #fce8d8; /* upcoming, pending */
+  --clay: #a9542f; /* accent text, errors (always with an icon) */
+  --sage: #8db0a3;
+  --olive: #3f6b5e; /* sage deep: approved, done */
+  --olive-bg: #e6efea; /* sage tint */
+  --ochre: var(--clay);
+  --ochre-bg: var(--peach-tint);
+  --danger: var(--clay);
+  --danger-bg: var(--peach-tint);
 
-  /* Calibri is Microsoft's font and is not hosted by the app: machines without it fall back to the former fonts. */
-  --font-ui: Calibri, "Assistant", Arial, sans-serif;
-  --font-name: Calibri, "Frank Ruhl Libre", "David", serif;
+  --font-ui: "Assistant", Arial, sans-serif;
+  /* The serif is for greetings and display text only. Patient names use the sans at 700. */
+  --font-name: "Frank Ruhl Libre", "David", serif;
   --text-sm: 0.8125rem;
-  --text-md: 1.0625rem;
+  --text-md: 1rem;
   --text-lg: 1.25rem;
-  --text-xl: 1.5625rem;
-  --text-2xl: 2rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.75rem;
+  --text-display: 2.5rem;
   --text-time: 1.5rem;
-  --leading: 1.65;
+  --leading: 1.625;
   --measure: 68ch;
 
   --s1: 4px;
@@ -51,8 +59,13 @@
   --s6: 32px;
   --s7: 48px;
 
-  --radius-control: 4px;
-  --radius-panel: 10px;
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-panel: 24px;
+  --radius-pill: 999px;
+  /* One soft shadow, only for things that float: dialogs, the reminder, the next-session card. */
+  --shadow: 0 8px 28px rgb(31 53 64 / 10%);
+  --tap: 2.75rem; /* the smallest click target: 44px */
 
   --focus: 3px solid var(--harbor);
   --focus-offset: 2px;
@@ -90,11 +103,12 @@ h3 {
 h1 {
   font-family: var(--font-name);
   font-size: var(--text-2xl);
-  font-weight: 700;
+  font-weight: 500;
 }
 
 h2 {
   font-size: var(--text-xl);
+  font-weight: 700;
 }
 
 p {
@@ -114,6 +128,27 @@ button {
   color: inherit;
 }
 
+input:not([type="checkbox"], [type="radio"]),
+select,
+summary {
+  min-block-size: var(--tap);
+}
+
+input[type="file"] {
+  padding-block: var(--s2);
+}
+
+input::file-selector-button {
+  min-block-size: var(--tap);
+  margin-inline-end: var(--s3);
+  padding-inline: var(--s4);
+  border: 1px solid var(--button-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+
 :focus-visible {
   outline: var(--focus);
   outline-offset: var(--focus-offset);
@@ -123,6 +158,24 @@ button {
 .ltr {
   direction: ltr;
   unicode-bidi: isolate;
+}
+
+/* A text link that stands on its own line: tall enough to press. */
+.tap-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
+  font-weight: 700;
+}
+
+/* The line under every AI-written text, next to its sources. */
+.ai-line {
+  margin-block: var(--s2) var(--s3);
+  color: var(--stone);
+  font-size: var(--text-sm);
 }
 
 .visually-hidden {

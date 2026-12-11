@@ -7,11 +7,11 @@
   z-index: 1;
   margin: 0;
   padding-block: var(--s1);
-  padding-inline: var(--s2);
-  border: 1px solid var(--ochre);
-  border-radius: var(--radius-control);
-  background: var(--ochre-bg);
-  color: var(--ochre);
+  padding-inline: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--clay);
   font-size: var(--text-sm);
   font-weight: 700;
   line-height: 1.2;

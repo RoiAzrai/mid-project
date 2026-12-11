@@ -1,5 +1,6 @@
 // A summary as the printed PDF shows it. Only what the note holds: nothing is added.
 // Patient text: never logged, never put in a URL or the document title.
+import { AI_FROM_BRIEF_LINE, AI_RECORDING_LINE } from "./ai-text";
 import type { Note, PatientNote } from "./api/schemas";
 
 /** What the shared print view draws. A row or line with no data is left out, never filled in. */
@@ -12,6 +13,8 @@ export type SummaryDocumentData = {
   paragraphs: string[];
   tasks: string[];
   signature: string | null;
+  /** Says the text was written by the model, and from what. Absent on a text a person wrote. */
+  aiLine?: string;
 };
 
 /** What a download action returns: the document and its file name, or a fixed Hebrew refusal. */
@@ -49,6 +52,7 @@ export function summaryPrint(
     paragraphs: lines(note.text),
     tasks: lines(note.homework),
     signature: therapistName,
+    ...(note.type === "audio" ? { aiLine: AI_RECORDING_LINE } : note.from_brief ? { aiLine: AI_FROM_BRIEF_LINE } : {}),
   };
 }
 
@@ -71,5 +75,6 @@ export function patientSummaryPrint(
     paragraphs: lines(note.text),
     tasks: lines(note.homework),
     signature: therapistName,
+    ...(note.type === "audio" ? { aiLine: AI_RECORDING_LINE } : {}),
   };
 }

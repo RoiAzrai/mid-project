@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { Alert } from "../../../../components/Alert";
 import buttonStyles from "../../../../components/Button.module.css";
+import { Sprout } from "../../../../components/Illustrations";
 import { listSlots } from "../../../../lib/api/appointments";
 import { ApiError } from "../../../../lib/api/client";
 import { getBrief, getConsents, getPatient, listNotes } from "../../../../lib/api/records";
@@ -60,46 +61,45 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
   return (
     <div className={styles.page}>
-      <Link href="/therapist/patients">חזרה לרשימת המטופלים</Link>
+      <Link href="/therapist/patients" className={`tap-link ${styles.back}`}>
+        חזרה לרשימת המטופלים
+      </Link>
       <PatientTitle name={loaded.name} gender={loaded.gender} />
-      <section className={styles.card} aria-labelledby="brief-title">
-        <h2 id="brief-title" className={styles.head}>
-          תקציר לפני פגישה
-        </h2>
-        {/* Keyed by patient: another patient's brief starts closed. */}
-        <BriefSection
-          key={id}
-          patientId={id}
-          saved={loaded.brief}
-          loadFailed={loaded.briefFailed}
-          noteIds={noteIds}
-        />
+      {/* What to do now. The rest of the page follows. */}
+      <section className={styles.briefPanel} aria-labelledby="brief-title">
+        <div className={styles.briefMain}>
+          <h2 id="brief-title" className={styles.briefTitle}>
+            תקציר לפני פגישה
+          </h2>
+          {/* Keyed by patient: another patient's brief starts closed. */}
+          <BriefSection
+            key={id}
+            patientId={id}
+            saved={loaded.brief}
+            loadFailed={loaded.briefFailed}
+            noteIds={noteIds}
+          />
+        </div>
+        <Sprout className={styles.sprout} />
       </section>
-      <section className={styles.card} aria-labelledby="recordings-title">
-        {/* Outside the card's details: a failed load is shown even while the card is closed. */}
-        {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
-        {/* Closed until opened: the appointments are listed in the summary's count, the rows open one by one. */}
-        <details className={styles.collapsible}>
-          <summary>
-            <h2 id="recordings-title" className={styles.head}>
-              <span>פגישות והקלטות</span>
-              <span className={styles.kind}>{appointmentsLabel(loaded.sessions.length)}</span>
-            </h2>
-          </summary>
-          <div className={styles.collapsibleBody}>
-            <Recordings key={id} patientId={id} sessions={loaded.sessions} refreshMs={refreshSeconds * 1000} />
-          </div>
-        </details>
-      </section>
-      <section className={styles.card} aria-labelledby="notes-title">
+      <section className={styles.summaries} aria-labelledby="notes-title">
         <div className={styles.head}>
           <h2 id="notes-title">סיכומים</h2>
-          <Link href={`/therapist/patients/${id}/new`} className={`${buttonStyles.button} ${buttonStyles.primary} ${styles.create}`}>
+          <Link href={`/therapist/patients/${id}/new`} className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.create}`}>
             צור סיכום
           </Link>
         </div>
         {/* Keyed by patient: another patient's list starts collapsed, with no dialog. */}
         <PatientNotes key={id} patientId={id} notes={loaded.notes} />
+      </section>
+      <section aria-labelledby="recordings-title">
+        <h2 id="recordings-title" className={styles.head}>
+          <span>פגישות והקלטות</span>
+          <span className={styles.kind}>{appointmentsLabel(loaded.sessions.length)}</span>
+        </h2>
+        {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
+        {/* A card per appointment, closed until opened, except a draft that waits for approval. */}
+        <Recordings key={id} patientId={id} sessions={loaded.sessions} refreshMs={refreshSeconds * 1000} />
       </section>
     </div>
   );

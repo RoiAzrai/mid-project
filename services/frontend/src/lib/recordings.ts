@@ -59,8 +59,6 @@ export const CONSENT_LABEL: Record<ConsentState, string> = {
   both: "הסכמה משני הצדדים",
 };
 
-export const RECORDING_LABEL = { yes: "יש הקלטה", no: "אין הקלטה" } as const;
-
 export const appointmentsLabel = (count: number) => (count === 1 ? "פגישה אחת" : `${count} פגישות`);
 
 const ERROR_TEXT: Record<NonNullable<Note["error_code"]>, string> = {

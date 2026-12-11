@@ -67,15 +67,16 @@
 
 .box {
   padding: var(--s1);
-  border: 2px solid;
+  border: 1px solid;
   border-radius: var(--radius-control);
   text-decoration: none;
 }
 
+/* Upcoming: peach. Done: sage. */
 .booked {
-  border-color: var(--olive);
-  background: var(--olive-bg);
-  color: var(--olive);
+  border-color: var(--peach);
+  background: var(--peach-tint);
+  color: var(--clay);
 }
 
 a.booked:hover {
@@ -96,17 +97,17 @@ a.booked:focus-visible {
 /* A hidden slot, in the editor only: dashed and named, so it is not told by colour alone. */
 .hidden {
   border-style: dashed;
-  border-color: var(--ochre);
-  background: var(--ochre-bg);
-  color: var(--ochre);
+  border-color: var(--stone);
+  background: var(--sidebar);
+  color: var(--stone);
 }
 
-/* An ended appointment: grey and dashed, so it is not told by colour alone. */
+/* An ended appointment: sage and dashed, so it is not told by colour alone. */
 .booked.past {
   border-style: dashed;
-  border-color: var(--stone);
-  background: var(--paper);
-  color: var(--stone);
+  border-color: var(--sage);
+  background: var(--olive-bg);
+  color: var(--olive);
 }
 
 .time {

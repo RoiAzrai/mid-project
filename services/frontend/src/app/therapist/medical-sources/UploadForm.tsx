@@ -6,6 +6,7 @@ import { useState, useTransition } from "react";
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { Field } from "../../../components/Field";
+import { FileField } from "../../../components/FileField";
 import { newSourceProblem, SOURCE_ACCEPT, SOURCE_HINT, SOURCE_MESSAGES, SOURCE_TEXT, sourceTooLarge } from "../../../lib/medical-sources";
 import { createMedicalSourceAction, finishMedicalSourceAction } from "./actions";
 import styles from "./medical-sources.module.css";
@@ -61,15 +62,7 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
         העלאת מסמך חדש
       </h2>
       <div className={styles.uploadGrid}>
-        <label className={styles.fileField}>
-          <span className={styles.label}>{SOURCE_TEXT.file}</span>
-          <input
-            type="file"
-            accept={SOURCE_ACCEPT}
-            disabled={pending}
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-          />
-        </label>
+        <FileField label={SOURCE_TEXT.file} accept={SOURCE_ACCEPT} disabled={pending} file={file} onSelect={setFile} />
         <Field id="medical-source-title" label={SOURCE_TEXT.title} value={title} disabled={pending} onChange={(event) => setTitle(event.target.value)} />
         <Field id="medical-source-version" label={SOURCE_TEXT.version} value={version} disabled={pending} onChange={(event) => setVersion(event.target.value)} />
       </div>

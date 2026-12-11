@@ -3,3 +3,9 @@
   flex-wrap: wrap;
   gap: var(--s2) var(--s4);
 }
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap);
+}
