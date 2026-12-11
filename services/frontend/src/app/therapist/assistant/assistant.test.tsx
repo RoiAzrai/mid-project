@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
+import { takeBriefRequest } from "../../../lib/reminder";
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
 import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
@@ -524,6 +525,69 @@ describe("a brief and handbook sources in a reply", () => {
     await send(screen, "שלום");
     expect(screen.nodes().some((n) => n.type === "aside")).toBe(false);
     expect(screen.text()).not.toContain("נוצר ב-");
+  });
+});
+
+describe("next actions for the patients a reply is about", () => {
+  const NOA = { patient_id: "patient-1", display_name: "נועה דמו" };
+  const ITAI = { patient_id: "patient-2", display_name: "איתי דמו" };
+  const PREPARE = "הכנת תקציר";
+  const anchors = (screen: Screen) => screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
+  const shown = (screen: Screen) => anchors(screen).map((a) => [textOf(a), a.props.href, a.props.target, a.props.rel]);
+  const actions = (id: string, name: string) => [
+    [`לדף של ${name}`, `/therapist/patients/${id}`, "_blank", "noopener"],
+    [PREPARE, `/therapist/patients/${id}`, "_blank", "noopener"],
+  ];
+  const click = (node: ReturnType<Screen["nodes"]>[number]) => (node.props.onClick as (() => void) | undefined)?.();
+  const ask = async (over: object) => {
+    answer(reply(over));
+    const screen = open();
+    await send(screen, "מי הבא?");
+    return screen;
+  };
+
+  beforeEach(() => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    });
+  });
+
+  it("offers each patient's page and a brief, in a new tab, in the order given", async () => {
+    const screen = await ask({ patients: [NOA, ITAI] });
+    expect(shown(screen)).toEqual([...actions("patient-1", "נועה דמו"), ...actions("patient-2", "איתי דמו")]);
+  });
+
+  // Named: nothing is created until the therapist asks for it.
+  it("asks the patient page for a brief only when the brief action is clicked", async () => {
+    const screen = await ask({ patients: [NOA] });
+    const [page, prepare] = anchors(screen);
+    click(page);
+    expect(takeBriefRequest("patient-1")).toBeNull();
+    click(prepare);
+    expect(takeBriefRequest("patient-1")).toBe("create");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers nothing for the patient whose brief is attached to the reply", async () => {
+    const screen = await ask({ patient_id: "patient-1", brief: BRIEF, patients: [NOA, ITAI] });
+    expect(shown(screen).map(([text]) => text)).toEqual(["לדף המטופל/ת", "לדף של איתי דמו", PREPARE]);
+  });
+
+  it.each([
+    ["an empty list", { patients: [] }],
+    ["no list", {}],
+  ])("offers nothing for a reply with %s", async (_, over) => {
+    const screen = await ask(over);
+    expect(textOf(messages(screen)[1])).toContain("REPLY-ONE");
+    expect(anchors(screen)).toEqual([]);
+  });
+
+  it("refuses a patient id that could change the link", async () => {
+    answer(reply({ patients: [{ patient_id: "../login", display_name: "נועה דמו" }] }));
+    expect(await sendMessageAction([{ role: "user", content: "שאלה" }])).toMatchObject({ ok: false });
   });
 });
 

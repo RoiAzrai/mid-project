@@ -12,6 +12,11 @@
   margin-block-start: var(--s4);
 }
 
+/* The actions for one patient named in a reply. */
+.next {
+  margin-block-start: var(--s3);
+}
+
 /* The summary form, opened under the brief it was filled from. */
 .saveForm {
   margin-block-start: var(--s3);

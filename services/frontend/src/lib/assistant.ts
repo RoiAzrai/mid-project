@@ -16,6 +16,8 @@ export type AssistantAnswer = {
   patientId: string | null;
   brief: BriefView | null;
   handbookSources: string[];
+  /** The patients the reply is about, for the actions under it. */
+  patients: { patientId: string; name: string }[];
 };
 
 /** The last `max` messages, as the server takes them: role and content only, each within the limit. */

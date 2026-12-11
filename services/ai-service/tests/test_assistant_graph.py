@@ -130,7 +130,7 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v8`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v9`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -331,7 +331,7 @@ def test_a_question_about_the_date_is_answered_without_a_tool(tmp_path):
     reply = setup.run("איזה יום היום?")
     assert reply.reply == "היום יום שלישי, 8.12.2026, והשעה 11:00. מחר יום רביעי, 9.12.2026."
     assert len(setup.model.calls) == 1
-    assert setup.services.calls() == []
+    assert setup.services.calls() == ["GET /patients"]  # for the names in the reply, after it
 
 
 def test_a_date_that_was_not_given_is_still_refused(tmp_path):
@@ -354,7 +354,7 @@ def test_an_answer_without_tools(tmp_path):
         brief=None,
         handbook_sources=[],
     )
-    assert setup.services.calls() == []
+    assert setup.services.calls() == ["GET /patients"]  # for the names in the reply, after it
 
 
 @pytest.mark.parametrize(
@@ -534,7 +534,8 @@ def test_several_matches_are_never_resolved_by_the_model(tmp_path, second):
     setup = Setup(tmp_path, calls(brief_of("דנה")), calls(brief_of(second)), says("למי הכוונה?"))
     reply = setup.run("תקציר לדנה")
     assert (reply.patient_id, reply.brief) == (None, None)
-    assert setup.services.calls() == ["GET /patients"]
+    # One for the brief tool, one for the names in the reply: no note is read.
+    assert setup.services.calls() == ["GET /patients", "GET /patients"]
     assert setup.writer.calls == []
     assert "not_run" in setup.results()[1]
 
@@ -1085,3 +1086,115 @@ def test_without_the_handbook_index_no_version_passes(tmp_path):
     setup = Setup(tmp_path, says("גרסה 2.1."), says("גרסה 2.1."))
     setup.embedder.error = EmbeddingError("embedding failed")
     assert setup.run().reply == NUMBERS_MESSAGE
+
+
+# The patients a reply is about, found by code for the actions under it
+
+
+def named(reply: AssistantReply) -> list[tuple[str, str]]:
+    return [(p.patient_id, p.display_name) for p in reply.patients]
+
+
+@pytest.mark.parametrize(
+    "question,answer",
+    [("מה שלום כולם?", f"הפגישה הבאה היא עם {YOAV}."), (f"מה עם {YOAV}?", "אין לי מידע.")],
+    ids=["in the reply", "in the last user message"],
+)
+def test_a_patient_named_in_the_reply_or_the_question_is_returned(tmp_path, question, answer):
+    reply = Setup(tmp_path, says(answer)).run(question)
+    assert named(reply) == [("P3", YOAV)]
+
+
+def test_an_earlier_message_does_not_name_a_patient(tmp_path):
+    setup = Setup(tmp_path, says("אין לי מידע."))
+    assert setup.run(f"מה עם {YOAV}?", f"{DANA_LEVI} ברשימה.", "ומה עוד?").patients == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"ד{YOAV}",
+        f"ולש{YOAV}",
+        f"דל{YOAV}",
+        f"3ל{YOAV}",
+        f"{YOAV}ת",
+        f"ל{YOAV}ת",
+        YOAV.replace(" ", " ל"),
+        YOAV.split()[0],
+        "יואב  אחר דמיוני",
+    ],
+    ids=[
+        "another letter",
+        "three prefix letters",
+        "a letter before a prefix",
+        "a digit before a prefix",
+        "a suffix",
+        "a prefix and a suffix",
+        "a prefix on the second word",
+        "the first name only",
+        "another word between",
+    ],
+)
+def test_only_a_full_name_in_whole_words_counts(tmp_path, text):
+    assert Setup(tmp_path, says(f"נמצא {text} ברשימה.")).run().patients == []
+
+
+@pytest.mark.parametrize("prefix", ["ו", "ה", "ל", "ב", "מ", "ש", "כ", "ול", "מה", "של"])
+def test_one_or_two_hebrew_prefix_letters_do_not_hide_a_name(tmp_path, prefix):
+    reply = Setup(tmp_path, says("אין לי מידע.")).run(f"תקציר {prefix}{YOAV} בבקשה")
+    assert named(reply) == [("P3", YOAV)]
+
+
+@pytest.mark.parametrize("text", [f"({YOAV})", f"ל-{YOAV}.", YOAV.replace(" ", "\n")])
+def test_punctuation_and_line_breaks_do_not_hide_a_name(tmp_path, text):
+    assert named(Setup(tmp_path, says(text)).run()) == [("P3", YOAV)]
+
+
+def test_patients_come_in_order_of_appearance_without_duplicates(tmp_path):
+    # The reply is read first, then the question: DANA_LEVI is only in the question.
+    answer = f"{YOAV}, אחר כך {DANA_COHEN}, ושוב {YOAV}."
+    reply = Setup(tmp_path, says(answer)).run(f"{DANA_LEVI} או {DANA_COHEN}?")
+    assert named(reply) == [("P3", YOAV), ("P2", DANA_COHEN), ("P1", DANA_LEVI)]
+
+
+def test_at_most_three_patients_are_returned(tmp_path):
+    names = ["אורי בדוי", "גל בדוי", "טל בדוי", "רון בדוי"]
+    services = Services(patients={"dev-t1": {f"P{n}": name for n, name in enumerate(names)}})
+    reply = Setup(tmp_path, says(", ".join(names)), services=services).run()
+    assert [p.display_name for p in reply.patients] == names[:3]
+
+
+def test_another_therapists_patient_is_never_returned(tmp_path):
+    setup = Setup(tmp_path, says(f"{NOAM} לא ברשימה."))
+    assert setup.run(f"מה עם {NOAM}?").patients == []
+    assert [r.headers["authorization"] for r in setup.services.requests] == [f"Bearer {TOKEN}"]
+
+
+def test_the_model_cannot_add_a_patient(tmp_path):
+    # Ids and made-up names in the model's text are not names of the therapist's patients.
+    assert Setup(tmp_path, says("patient_id P1, מטופל בשם אבי בדוי.")).run().patients == []
+
+
+@pytest.mark.parametrize(
+    "outcome", [401, 403, 500, httpx.ConnectError("down")], ids=["401", "403", "500", "no answer"]
+)
+def test_a_failed_patient_list_keeps_the_reply_and_logs_no_name(tmp_path, caplog, outcome):
+    caplog.set_level(logging.DEBUG)
+    setup = Setup(tmp_path, says(f"הפגישה הבאה היא עם {YOAV}."))
+    setup.services.fail["GET /patients"] = outcome
+
+    reply = setup.run()
+
+    assert reply.reply == f"הפגישה הבאה היא עם {YOAV}."
+    assert reply.patients == []
+    assert YOAV not in caplog.text
+
+
+def test_patient_names_are_hidden_in_repr(tmp_path):
+    reply = Setup(tmp_path, says(YOAV)).run()
+    assert reply.patients and YOAV not in repr(reply)
+
+
+def test_the_prompt_asks_for_neutral_hebrew_without_slash_forms():
+    assert 'בלי צורות עם לוכסן כמו "המטופל/ת" או "הוא/היא"' in SYSTEM_PROMPT
+    assert '"הפגישה הבאה היא עם <שם המטופל>"' in SYSTEM_PROMPT

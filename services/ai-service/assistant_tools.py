@@ -18,7 +18,7 @@ from config import Settings
 from handbook_loader import HandbookChunk
 from rag_index import HandbookIndex
 from records_client import PatientName, RecordedNote, RecordsClient, RecordsError
-from schemas import Brief
+from schemas import MAX_NAMED_PATIENTS, Brief
 
 # The two refusals the assistant prompt names.
 NOT_FOUND = "לא נמצא"
@@ -40,6 +40,8 @@ SUMMARY_OF_STATUS = {
     "approved": "approved",
 }
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Up to two Hebrew prefix letters written as part of the next word, as in "ולדנה".
+NAME_PREFIX = "[והלבמשכ]{0,2}"
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,26 @@ class AssistantTools:
                 return Refusal(NO_ACCESS)
             raise
         return PatientBrief(patient_id, matches[0].display_name, brief)
+
+    def patients_named(self, token: str, *texts: str) -> list[PatientName]:
+        """The caller's patients whose full name is in `texts`, as whole words, the first one
+        possibly after NAME_PREFIX: at most MAX_NAMED_PATIENTS, in order of appearance. Not a
+        tool of the model. If the list cannot be fetched there are none: the reply does not
+        depend on it."""
+        try:
+            patients = self._records.list_patients(token)
+        except RecordsError:
+            return []
+        # One space between words, in the texts and the names, and a line between the texts.
+        text = "\n".join(" ".join(t.split()) for t in texts)
+        found = []
+        for patient in patients:
+            name = " ".join(patient.display_name.split())
+            match = name and re.search(rf"(?<!\w){NAME_PREFIX}{re.escape(name)}(?!\w)", text)
+            if match:
+                found.append((match.start(), patient))
+        found.sort(key=lambda item: item[0])
+        return [patient for _, patient in found[:MAX_NAMED_PATIENTS]]
 
     def handbook_versions(self) -> frozenset[str]:
         """The versions of the handbook documents: numbers a reply may give (see the graph's check)."""

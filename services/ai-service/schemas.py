@@ -87,9 +87,19 @@ class AssistantRequest(_Strict):
         return messages
 
 
+MAX_NAMED_PATIENTS = 3
+
+
+class NamedPatient(_Strict):
+    patient_id: str
+    display_name: str = Field(repr=False)  # never in a log or a traceback
+
+
 class AssistantReply(_Strict):
     reply: str = Field(repr=False)
     # Set only when a brief was made. The brief is the saved one, never the model's wording.
     patient_id: str | None
     brief: Brief | None = Field(repr=False)
     handbook_sources: list[HandbookSource]
+    # The therapist's patients named in the reply or the question. Code fills it, never the model.
+    patients: list[NamedPatient] = Field(default_factory=list, max_length=MAX_NAMED_PATIENTS)

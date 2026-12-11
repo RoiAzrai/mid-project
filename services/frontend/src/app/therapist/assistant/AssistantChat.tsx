@@ -5,6 +5,7 @@ import { startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
+import buttonStyles from "../../../components/Button.module.css";
 import { EmptyState } from "../../../components/EmptyState";
 import { SendHint } from "../../../components/SendHint";
 import { Thinking } from "../../../components/Thinking";
@@ -18,10 +19,12 @@ import {
 import { takeHandoff } from "../../../lib/assistant-handoff";
 import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
+import { putBriefRequest } from "../../../lib/reminder";
 import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
 import { NoteForm } from "../patients/[id]/new/NoteForm";
 import shared from "../patients/[id]/patient.module.css";
+import reminderStyles from "../reminder.module.css";
 import { sendMessageAction } from "./actions";
 import styles from "./assistant.module.css";
 
@@ -143,9 +146,11 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   );
 }
 
-/** What came with a reply: the saved brief and the handbook sources. */
+/** What came with a reply: the saved brief, the handbook sources and the next actions. */
 function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
-  const { brief, patientId, handbookSources } = answer;
+  const { brief, patientId, handbookSources, patients } = answer;
+  // The attached brief has its own link and actions.
+  const others = patients.filter((patient) => !(brief && patient.patientId === patientId));
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
   const formTitle = `save-brief-${at}`;
@@ -206,6 +211,31 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
           </div>
         </aside>
       )}
+      {others.map((patient) => (
+        <NextActions key={patient.patientId} {...patient} />
+      ))}
     </>
+  );
+}
+
+/** A patient's page, or the same page asked to prepare a brief. New tabs, to keep the conversation. */
+function NextActions({ patientId, name }: { patientId: string; name: string }) {
+  const href = `/therapist/patients/${patientId}`;
+  return (
+    <div className={`${shared.actions} ${styles.next}`}>
+      <a href={href} target="_blank" rel="noopener">
+        לדף של {name}
+      </a>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener"
+        className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open}`}
+        aria-label={`הכנת תקציר ל${name}`}
+        onClick={() => putBriefRequest(patientId, "create")}
+      >
+        הכנת תקציר
+      </a>
+    </div>
   );
 }

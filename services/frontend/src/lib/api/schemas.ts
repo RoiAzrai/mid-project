@@ -127,6 +127,8 @@ export const AssistantReply = z.object({
   patient_id: z.string().refine(isPatientId).nullable(),
   brief: Brief.nullable(),
   handbook_sources: z.array(HandbookSource),
+  // The patients the reply is about. Missing from an older ai-service.
+  patients: z.array(z.object({ patient_id: z.string().refine(isPatientId), display_name: z.string().min(1) })).default([]),
 });
 
 /** What a patient sees of a slot: times only. */

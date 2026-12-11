@@ -24,6 +24,7 @@ export async function sendMessageAction(messages: ChatMessage[]): Promise<Result
           patientId: result.patient_id,
           brief: result.brief && briefView(result.brief, APP_TIME_ZONE),
           handbookSources: result.handbook_sources.map(handbookSourceText),
+          patients: result.patients.map((p) => ({ patientId: p.patient_id, name: p.display_name })),
         },
       };
     } catch (error) {

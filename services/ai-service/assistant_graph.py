@@ -27,7 +27,7 @@ from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from embedder import EmbeddingError
 from handbook_loader import HandbookError
-from schemas import AssistantReply, ChatMessage, HandbookSource
+from schemas import AssistantReply, ChatMessage, HandbookSource, NamedPatient
 from summarizer import InvalidOutput
 
 ROUND_CAP_MESSAGE = "לא הצלחתי להשלים את הבקשה בכמות הצעדים המותרת. נסו לשאול שאלה ממוקדת יותר."
@@ -247,7 +247,11 @@ class AssistantGraph:
             except (EmbeddingError, HandbookError):
                 # A fixed text, and the model is not asked to answer from the history alone.
                 return AssistantReply(
-                    reply=HANDBOOK_UNAVAILABLE, patient_id=None, brief=None, handbook_sources=[]
+                    reply=HANDBOOK_UNAVAILABLE,
+                    patient_id=None,
+                    brief=None,
+                    handbook_sources=[],
+                    patients=self._patients(token, HANDBOOK_UNAVAILABLE, messages),
                 )
             state = self._graph.invoke(
                 {"messages": [*_history(messages), *first_search], "rounds": 0},
@@ -263,7 +267,15 @@ class AssistantGraph:
             patient_id=patient.patient_id if patient else None,
             brief=patient.brief if patient else None,
             handbook_sources=request.handbook_sources,
+            patients=self._patients(token, reply, messages),
         )
+
+    def _patients(self, token: str, reply: str, messages: list[ChatMessage]) -> list[NamedPatient]:
+        """Who the reply is about: those named in it, then those named only in the question."""
+        return [
+            NamedPatient(patient_id=p.patient_id, display_name=p.display_name)
+            for p in self._tools.patients_named(token, reply, messages[-1].content)
+        ]
 
     def _build(self):
         graph = StateGraph(_State, context_schema=_Request)

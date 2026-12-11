@@ -589,6 +589,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 32. **Pre-session reminder card for the therapist (owner-approved, 11-12-2026).** Frontend only: no new route or contract, and no model call to decide when. (a) On every therapist screen, once a minute, the Next server takes the earliest booked slot that starts after now and within 60 minutes (`GET /slots`), and reads that patient's saved brief. A small non-blocking card in a screen corner shows the time left and the start time, from 60 minutes before and again from 10 minutes before, also while another session is running. (b) The patient's name is never read for the card and never sent to the browser by it; the browser gets the slot id, the patient id, the start time and whether a brief was created today. (c) The 60-minute card has "הכנת תקציר", "תזכיר לי 10 דקות לפני" and "סגירה" (closed for this appointment); the 10-minute card has "הכנת תקציר" and "סגירה". The choice is kept per appointment in `localStorage`, across navigation and reload. (d) "הכנת תקציר" opens the patient page in a new tab, which creates the brief once: the request is kept in `localStorage`, not in the URL, is read once and expires after 2 minutes. If a brief was already created today, the button is "הצגת התקציר" and only shows it. (e) A failed check shows nothing and is tried again a minute later. With an expired or unauthorized session the check never redirects or reloads: the card is hidden, and the user goes to the login screen only on their own next action, as before. No browser notifications.
 
+33. **Next actions under an assistant reply, and `assistant-v9` (owner-approved, 11-12-2026).** (a) `AssistantReply` gains `patients`: a list of `{patient_id, display_name}`, at most 3. Code fills it, never the model: after the reply is ready, ai-service reads the therapist's own patients (`GET /patients` with the caller's token) and takes those whose full display name appears, as whole words, in the reply or in the last user message. The order is that of appearance, in the reply first and then in the message, with no duplicates. The first word of the name may have one or two attached Hebrew prefix letters (ו, ה, ל, ב, מ, ש, כ), as in "לדנה לוי" or "ולדנה לוי"; nothing else may precede or follow the name inside a word. If the list cannot be fetched, for any status, `patients` is empty and the reply is still returned. Names are in no log or trace. (b) Under such a reply the chat shows, per patient, the link "לדף של <name>" and the button "הכנת תקציר". Both open the patient page in a new tab; the button also leaves the one-time brief request of decision 32(d) with "create". Neither is shown for a patient whose brief is attached to that reply. No brief is created without a click, and the assistant still writes nothing new. (c) `SYSTEM_PROMPT` gains rule 12: neutral Hebrew without slash forms such as "המטופל/ת" or "הוא/היא", and the next appointment phrased as "הפגישה הבאה היא עם <שם המטופל>". `prompt_version` is `assistant-v9`.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -750,7 +752,7 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v8`:
+Assistant, `assistant-v9`:
 
 ```text
 אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
@@ -767,6 +769,7 @@ Assistant, `assistant-v8`:
 9. כשהתשובה עוסקת במטופל/ת, ציין/י את השם המלא כפי שהוחזר מהכלי.
 10. כשמבקשים כמות פגישות בשבוע או מצב סיכומים, הפעל את week_appointments; הכמויות ומצב הסיכום מגיעים מהכלי בלבד.
 11. כששואלים מי המטופל/ת הבא/ה או מתי הפגישה הבאה, הפעל את next_appointment, ולא את todays_appointments או week_appointments.
+12. כתוב בעברית ניטרלית, בלי צורות עם לוכסן כמו "המטופל/ת" או "הוא/היא". את הפגישה הבאה נסח כך: "הפגישה הבאה היא עם <שם המטופל>".
 ```
 
 Brief writer, `brief-v1`:
