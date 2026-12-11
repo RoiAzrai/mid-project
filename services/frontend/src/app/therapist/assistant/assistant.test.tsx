@@ -193,7 +193,7 @@ describe("sending a message", () => {
     const status = screen.nodes().filter((n) => n.props.role === "status");
     expect(status).toHaveLength(1);
     expect(status[0].props["aria-label"]).toBe("העוזר חושב. זה יכול להימשך עד שתי דקות.");
-    // The dots are decoration only (the row arrows are svg, also hidden).
+    // The spinner is decoration only (the row arrows are svg, also hidden).
     expect(screen.nodes().filter((n) => n.type !== "svg" && n.props["aria-hidden"] === "true")).toHaveLength(1);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
@@ -202,8 +202,10 @@ describe("sending a message", () => {
   });
 
   it("stops the animation for prefers-reduced-motion and keeps the logical, RTL-safe styles", () => {
+    // The turning is the shared spinner's: with reduced motion its bars stand still (the dots are gone).
+    const spinner = readFileSync(new URL("../../../components/Spinner.module.css", import.meta.url), "utf8");
+    expect(spinner).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*animation: none/);
     const css = readFileSync(new URL("../../../components/Thinking.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*display: none/);
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 

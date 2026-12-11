@@ -47,7 +47,7 @@ export function DownloadSummaryButton({ ariaLabel, variant = "secondary", load }
 
   return (
     <>
-      <Button variant={variant} onClick={download} disabled={busy} aria-busy={busy} aria-label={ariaLabel}>
+      <Button variant={variant} onClick={download} busy={busy} aria-label={ariaLabel}>
         {busy ? DOWNLOAD_MESSAGES.busy : "הורדה"}
       </Button>
       {error && <Alert>{error}</Alert>}

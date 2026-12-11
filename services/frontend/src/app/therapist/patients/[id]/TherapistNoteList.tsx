@@ -70,11 +70,14 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // Which write is the delete: the spinner turns on its own button, the card's other buttons are only disabled.
+  const [removing, setRemoving] = useState(false);
   const bodyId = `note-body-${note.noteId}`;
 
   function remove() {
     setConfirming(false);
     setError(null);
+    setRemoving(true);
     startTransition(async () => {
       const result = await deleteNoteAction(patientId, note.noteId);
       if (result.ok) onSuccess(THERAPIST_SUCCESS.deleted);
@@ -83,6 +86,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
         onFailure({ noteId: note.noteId, message: result.message });
       }
       router.refresh(); // the note leaves the list, and a brief that cited it is removed
+      setRemoving(false);
     });
   }
 
@@ -157,6 +161,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
                 title={note.title}
                 published={note.published}
                 pending={pending}
+                working={pending && !removing}
                 asking={asking}
                 setAsking={setAsking}
                 publish={publish}
@@ -170,7 +175,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
                   </Button>
                 )}
                 {note.removable && (
-                  <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת הסיכום: ${note.title}`}>
+                  <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} busy={pending && removing} aria-label={`מחיקת הסיכום: ${note.title}`}>
                     מחק
                   </Button>
                 )}
@@ -256,7 +261,7 @@ function EditNote({
         />
       </label>
       <div className={styles.actions}>
-        <Button type="submit" disabled={pending} aria-busy={pending}>
+        <Button type="submit" busy={pending}>
           {NOTE_EDIT_TEXT.save}
         </Button>
         <Button variant="quiet" onClick={onCancel} disabled={pending}>
@@ -271,6 +276,8 @@ type ShareProps = {
   title: string;
   published: boolean;
   pending: boolean;
+  /** The spinner: this control's own write. `pending` also holds the card's other writes, which only disable it. */
+  working?: boolean;
   asking: boolean;
   setAsking: (asking: boolean) => void;
   publish: (published: boolean) => void;
@@ -279,17 +286,17 @@ type ShareProps = {
 };
 
 /** Share with the patient (asks first) or stop sharing. Also used for an approved recording summary. */
-export function ShareControl({ title, published, pending, asking, setAsking, publish, primary = false }: ShareProps) {
+export function ShareControl({ title, published, pending, working = pending, asking, setAsking, publish, primary = false }: ShareProps) {
   return (
     <div className={styles.share}>
       {published ? (
-        <Button variant="quiet" onClick={() => publish(false)} disabled={pending} aria-busy={pending} aria-label={`ביטול השיתוף: ${title}`}>
+        <Button variant="quiet" onClick={() => publish(false)} disabled={pending} busy={working} aria-label={`ביטול השיתוף: ${title}`}>
           ביטול השיתוף
         </Button>
       ) : asking ? (
         <div role="group" aria-label={`אישור שיתוף: ${title}`} className={styles.confirm}>
           <p>לשתף עם המטופל/ת?</p>
-          <Button onClick={() => publish(true)} disabled={pending} aria-busy={pending}>
+          <Button onClick={() => publish(true)} disabled={pending} busy={working}>
             אישור
           </Button>
           <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>

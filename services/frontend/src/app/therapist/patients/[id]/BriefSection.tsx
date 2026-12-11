@@ -114,7 +114,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
             </span>
           </Button>
         )}
-        <Button variant={current && !creating ? "quiet" : "primary"} onClick={create} disabled={creating || deleting} aria-busy={creating}>
+        <Button variant={current && !creating ? "quiet" : "primary"} onClick={create} disabled={deleting} busy={creating}>
           {brief ? "צור מחדש" : "צור תקציר"}
         </Button>
         {brief && (
@@ -127,7 +127,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
             <Button variant="secondary" onClick={close} disabled={deleting}>
               סגור
             </Button>
-            <Button variant="danger" onClick={() => setConfirming(true)} disabled={deleting} aria-busy={deleting}>
+            <Button variant="danger" onClick={() => setConfirming(true)} busy={deleting}>
               מחק
             </Button>
           </>

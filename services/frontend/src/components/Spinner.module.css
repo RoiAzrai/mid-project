@@ -1,0 +1,79 @@
+/* The loading.io "spinner": twelve bars in a 80px box, turned 30deg apart, each fading from 1 to 0 in 1.2s.
+   Drawn at 80px and scaled to 18, 32 or 64px. It reads the same both ways round, so its direction
+   is fixed here and the page's direction cannot move a bar. */
+.root {
+  --spinner-size: 32px;
+  --scale: 0.4;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  inline-size: var(--spinner-size);
+  block-size: var(--spinner-size);
+  color: var(--spinner-color, var(--harbor));
+  direction: ltr;
+  vertical-align: middle;
+}
+
+.sm {
+  --spinner-size: 18px;
+  --scale: 0.225;
+}
+
+.md {
+  --spinner-size: 32px;
+  --scale: 0.4;
+}
+
+.lg {
+  --spinner-size: 64px;
+  --scale: 0.8;
+}
+
+.bars {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  inline-size: 80px;
+  block-size: 80px;
+  margin-block-start: -40px;
+  margin-inline-start: -40px;
+  transform: scale(var(--scale));
+}
+
+.bar {
+  position: absolute;
+  inset: 0;
+  transform: rotate(calc(var(--i) * 30deg));
+  transform-origin: 40px 40px;
+  animation: spinner 1.2s linear infinite;
+  animation-delay: calc(-1.1s + var(--i) * 0.1s);
+}
+
+.bar::after {
+  content: " ";
+  position: absolute;
+  inset-block-start: 3.2px;
+  inset-inline-start: 36.8px;
+  inline-size: 6.4px;
+  block-size: 17.6px;
+  border-radius: 20%;
+  background: currentColor;
+}
+
+@keyframes spinner {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* No motion: the page's own rule already stops every animation, which would leave twelve equal bars. Each bar
+   keeps the opacity it has in one frame of the turn, so it still reads as a spinner, standing still. */
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+    opacity: calc(1 - var(--i) * 0.075);
+  }
+}

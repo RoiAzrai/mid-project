@@ -33,7 +33,7 @@ export function CancelControl({ slotId, when, onDone }: Props) {
       {asking ? (
         <div role="group" aria-label={`אישור ביטול התור: ${when}`} className={styles.confirm}>
           <p>לבטל את התור?</p>
-          <Button variant="secondary" onClick={cancel} disabled={pending} aria-busy={pending}>
+          <Button variant="secondary" onClick={cancel} busy={pending}>
             כן, לבטל את התור
           </Button>
           <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>

@@ -49,6 +49,7 @@
   --radius-card: 16px;
   --radius-panel: 24px;
   --radius-pill: 999px;
+  --radius-badge: 8px; /* status badges: rectangular, not a pill */
   /* One soft shadow, only for things that float: dialogs, the reminder, the next-session card. */
   --shadow: 0 8px 28px rgb(31 53 64 / 10%);
   --tap: 2.75rem; /* the smallest click target: 44px */
