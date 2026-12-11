@@ -30,13 +30,13 @@ export const isAudioContentType = (value: unknown): value is string =>
   typeof value === "string" && Object.values(AUDIO_TYPES).includes(value);
 
 type Status = Note["status"];
-type Tone = "neutral" | "success" | "warning" | "danger";
+type Tone = "neutral" | "success" | "pending" | "warning" | "danger";
 
 const STATUS: Record<Status, { text: string; tone: Tone }> = {
   uploaded: { text: "ההעלאה לא הושלמה", tone: "warning" },
   transcribing: { text: "בתמלול", tone: "neutral" },
   summarizing: { text: "בסיכום", tone: "neutral" },
-  draft: { text: "מוכן לעיון", tone: "success" }, // M7 decision: the API says draft
+  draft: { text: "מוכן לעיון", tone: "pending" }, // M7 decision: the API says draft
   approved: { text: "מאושר", tone: "success" },
   failed: { text: "העיבוד נכשל", tone: "danger" },
   withdrawn: { text: "בוטל", tone: "warning" },

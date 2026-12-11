@@ -76,7 +76,6 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
               <tr>
                 <th scope="col">שם הקובץ</th>
                 <th scope="col">כותרת</th>
-                <th scope="col">גרסה</th>
                 <th scope="col">גודל</th>
                 <th scope="col">הועלה בתאריך</th>
                 <th scope="col">הועלה על ידי</th>
@@ -89,24 +88,23 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td>
+                  <td className={styles.cellName}>
                     <bdi dir="ltr">{row.name}</bdi>
                   </td>
-                  <td>{row.title}</td>
-                  <td>{row.version}</td>
-                  <td>{row.sizeText}</td>
-                  <td>{row.uploadedText}</td>
-                  <td>{row.byText}</td>
-                  <td>
+                  <td className={styles.cellTitle}>{row.title}</td>
+                  <td className={styles.cellExtra}>{row.sizeText}</td>
+                  <td className={styles.cellDate}>{row.uploadedText}</td>
+                  <td className={styles.cellExtra}>{row.byText}</td>
+                  <td className={styles.cellExtra}>
                     <Badge tone="success">{SOURCE_TEXT.inIndex}</Badge>
                   </td>
-                  <td>
+                  <td className={styles.cellActions}>
                     {/* The flex box is inside the cell: a flex cell no longer lines up with its row. */}
                     <div className={styles.rowActions}>
                       <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
                         הורדה
                       </Button>
-                      <Button variant="quiet" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
+                      <Button variant="danger" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
                         מחיקה
                       </Button>
                     </div>

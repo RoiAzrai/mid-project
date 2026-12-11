@@ -4,6 +4,15 @@
   padding-inline: var(--s4);
 }
 
+/* A new answer is scrolled to the top of the view and takes the focus; the focus ring would only frame text. */
+.assistant {
+  scroll-margin-block-start: var(--s4);
+}
+
+.assistant:focus {
+  outline: none;
+}
+
 /* The shared list has a line above it; in the chat that is a stray line over the first message. */
 ol.turns {
   border-block-start: 0;
@@ -18,9 +27,18 @@ ol.turns {
   margin-block-start: var(--s4);
 }
 
-/* The actions for one patient named in a reply. */
+/* The actions for one patient named in a reply: equal-width buttons side by side, wrapping when they do not fit. */
 .next {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: var(--s3);
   margin-block-start: var(--s3);
+}
+
+.next > a {
+  justify-content: center;
+  padding-inline: var(--s3);
+  text-align: center;
 }
 
 /* The summary form, opened under the brief it was filled from. */
@@ -37,16 +55,4 @@ ol.turns {
   gap: var(--s2);
   justify-items: start;
   margin-block-start: var(--s4);
-}
-
-.ready {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.ready .chip {
-  border-color: transparent;
-  border-radius: var(--radius-pill);
-  background: var(--sidebar);
 }

@@ -120,6 +120,12 @@ describe("uploading a file", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("does not show the version in the table or ask for it in the form", () => {
+    const text = screen().text();
+    expect(text).not.toContain("גרסה");
+    expect(text).not.toContain("2.1");
+  });
+
   it("shows the empty state with its invitation when there are no files", () => {
     const view = screen([]);
     expect(view.text()).toContain(SOURCE_TEXT.empty);

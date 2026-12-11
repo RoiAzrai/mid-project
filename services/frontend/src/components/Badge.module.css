@@ -30,6 +30,12 @@
   background: var(--olive-bg);
 }
 
+/* Waiting for the therapist: peach tint, clay text, no mark (not a problem, not done). */
+.pending {
+  color: var(--clay);
+  background: var(--peach-tint);
+}
+
 .warning {
   color: var(--ochre);
   background: var(--ochre-bg);

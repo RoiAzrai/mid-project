@@ -236,8 +236,13 @@
   padding: var(--s3);
 }
 
-/* Narrow screens: the sidebar becomes a top bar. */
-@media (max-width: 48rem) {
+/* The menu button exists only on narrow screens. */
+.menuButton {
+  display: none;
+}
+
+/* Narrow screens (below 52rem): the sidebar becomes a top bar, and the links a panel behind "תפריט". */
+@media (max-width: 52rem) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr; /* on a short page the free height goes to the content, not the top bar */
@@ -253,9 +258,36 @@
     border-block-end: 1px solid var(--rule);
   }
 
-  .links {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .sidebar .brand {
+    flex: 1;
+  }
+
+  .menuButton {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    min-block-size: var(--tap);
+    padding-inline: var(--s4);
+    border: 1px solid var(--button-line);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--harbor);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .menuButton:focus-visible {
+    outline: var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .panel {
+    flex-basis: 100%;
+  }
+
+  .panel[data-open="false"] {
+    display: none;
   }
 
   .link,

@@ -170,7 +170,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
                   </Button>
                 )}
                 {note.removable && (
-                  <Button variant="quiet" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת הסיכום: ${note.title}`}>
+                  <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת הסיכום: ${note.title}`}>
                     מחק
                   </Button>
                 )}

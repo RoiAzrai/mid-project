@@ -11,7 +11,7 @@ import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
 import { FileField } from "../../../../components/FileField";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
-import { AI_RECORDING_LINE, AI_TRANSCRIPT_LINE } from "../../../../lib/ai-text";
+import { AI_RECORDING_LINE } from "../../../../lib/ai-text";
 import type { Transcript } from "../../../../lib/api/schemas";
 import {
   AUDIO_ACCEPT,
@@ -275,7 +275,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
           )}
           {recording?.removable && (
             <div className={styles.share}>
-              <Button variant="quiet" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת ההקלטה: ${title}`}>
+              <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת ההקלטה: ${title}`}>
                 מחק
               </Button>
             </div>
@@ -346,7 +346,6 @@ function TranscriptView({ patientId, noteId }: { patientId: string; noteId: stri
   }
   return (
     <>
-      <p className="ai-line">{AI_TRANSCRIPT_LINE}</p>
       <ol className={styles.transcript} tabIndex={0} aria-label="תמליל הפגישה">
         {segments.map((segment, at) => (
           <li key={at}>

@@ -331,6 +331,11 @@ a.marker:hover {
   margin-block-start: var(--s4);
 }
 
+/* "ערוך" and "מחק" side by side: 12px apart, so a thumb aimed at one does not hit the other. */
+.share > button + button {
+  margin-inline-start: var(--s3);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

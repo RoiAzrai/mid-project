@@ -1,11 +1,11 @@
-// Named rule: every AI-written text says so, next to its sources. A text a person wrote never does.
+// Named rule (owner decision 11-12-2026): no screen or export says "made by AI". The source line stays.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { BriefText } from "../app/therapist/patients/[id]/BriefSection";
 import { NoteItem } from "../app/patient/notes/NoteItem";
 import { SummaryDocument } from "../components/summary/SummaryDocument";
-import { AI_FROM_BRIEF_LINE, AI_LINE, AI_RECORDING_LINE } from "./ai-text";
+import { AI_FROM_BRIEF_LINE, AI_RECORDING_LINE } from "./ai-text";
 import type { Note, PatientNote } from "./api/schemas";
 import { briefView } from "./brief";
 import { patientSummaries } from "./notes";
@@ -45,8 +45,8 @@ const patientNote = (type: PatientNote["type"]): PatientNote => ({
 });
 const therapistPdf = (over: Partial<Note>) => summaryPrint(note(over), { patientName: "נועה דמו", therapistName: "דנה דמו", timeZone: TZ });
 
-describe("the AI line", () => {
-  it("is under a brief, after its list of sources", () => {
+describe("the source line", () => {
+  it("under a brief has the list of sources and no AI label", () => {
     const brief = briefView(
       {
         status: "ok",
@@ -58,8 +58,8 @@ describe("the AI line", () => {
       TZ,
     );
     const html = renderToStaticMarkup(<BriefText brief={brief} noteIds={[NOTE_ID]} />);
-    expect(html).toContain(AI_LINE);
-    expect(html.indexOf('aria-label="מקורות"')).toBeLessThan(html.indexOf(AI_LINE));
+    expect(html).toContain('aria-label="מקורות"');
+    expect(html).not.toContain("בינה מלאכותית");
   });
 
   it.each([
@@ -69,6 +69,7 @@ describe("the AI line", () => {
     const [summary] = patientSummaries([patientNote(type)], "patient-1", TZ);
     const html = renderToStaticMarkup(<NoteItem summary={summary} open onToggle={() => {}} />);
     expect(html.includes(AI_RECORDING_LINE)).toBe(shown);
+    expect(html).not.toContain("בינה מלאכותית");
   });
 
   it("is in the downloaded PDF of a recording summary, and of a summary saved from a brief", () => {
@@ -76,6 +77,7 @@ describe("the AI line", () => {
     expect(therapistPdf({ from_brief: true }).aiLine).toBe(AI_FROM_BRIEF_LINE);
     expect(renderToStaticMarkup(<SummaryDocument doc={therapistPdf({ type: "audio" })} />)).toContain(AI_RECORDING_LINE);
     expect(patientSummaryPrint(patientNote("audio"), { therapistName: null, timeZone: TZ }).aiLine).toBe(AI_RECORDING_LINE);
+    expect(AI_RECORDING_LINE + AI_FROM_BRIEF_LINE).not.toContain("בינה מלאכותית");
   });
 
   it("is not on a summary the therapist wrote", () => {

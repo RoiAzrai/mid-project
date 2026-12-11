@@ -61,7 +61,7 @@ describe("status words", () => {
     ["uploaded", "ההעלאה לא הושלמה", "warning"],
     ["transcribing", "בתמלול", "neutral"],
     ["summarizing", "בסיכום", "neutral"],
-    ["draft", "מוכן לעיון", "success"],
+    ["draft", "מוכן לעיון", "pending"],
     ["approved", "מאושר", "success"],
     ["failed", "העיבוד נכשל", "danger"],
     ["withdrawn", "בוטל", "warning"],

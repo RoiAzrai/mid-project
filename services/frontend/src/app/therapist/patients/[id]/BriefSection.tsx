@@ -9,7 +9,6 @@ import { Button } from "../../../../components/Button";
 import buttonStyles from "../../../../components/Button.module.css";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
-import { AI_LINE } from "../../../../lib/ai-text";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, saveBriefHref, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
@@ -128,7 +127,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
             <Button variant="secondary" onClick={close} disabled={deleting}>
               סגור
             </Button>
-            <Button variant="quiet" onClick={() => setConfirming(true)} disabled={deleting} aria-busy={deleting}>
+            <Button variant="danger" onClick={() => setConfirming(true)} disabled={deleting} aria-busy={deleting}>
               מחק
             </Button>
           </>
@@ -251,7 +250,6 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
           </ul>
         </aside>
       )}
-      {(brief.sentences.length > 0 || brief.suggestions.length > 0) && <p className="ai-line">{AI_LINE}</p>}
     </>
   );
 }

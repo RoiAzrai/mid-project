@@ -79,19 +79,6 @@
   resize: vertical;
 }
 
-.askActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-}
-
-.askActions .chip {
-  border-color: transparent;
-  border-radius: var(--radius-pill);
-  background: var(--sidebar);
-}
-
 .card {
   padding-block: var(--s2);
   padding-inline: var(--s5);

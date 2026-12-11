@@ -7,7 +7,7 @@ import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import { Field } from "../../../components/Field";
 import { FileField } from "../../../components/FileField";
-import { newSourceProblem, SOURCE_ACCEPT, SOURCE_HINT, SOURCE_MESSAGES, SOURCE_TEXT, sourceTooLarge } from "../../../lib/medical-sources";
+import { DEFAULT_SOURCE_VERSION, newSourceProblem, SOURCE_ACCEPT, SOURCE_HINT, SOURCE_MESSAGES, SOURCE_TEXT, sourceTooLarge } from "../../../lib/medical-sources";
 import { createMedicalSourceAction, finishMedicalSourceAction } from "./actions";
 import styles from "./medical-sources.module.css";
 
@@ -19,17 +19,16 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
-  const [version, setVersion] = useState("1.0");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
   function send() {
-    const problem = newSourceProblem({ name: file?.name ?? "", title, version, size: file?.size ?? 0 });
+    const problem = newSourceProblem({ name: file?.name ?? "", title, version: DEFAULT_SOURCE_VERSION, size: file?.size ?? 0 });
     if (problem !== null || file === null) return setError(problem ?? SOURCE_MESSAGES.noFile);
     setError(null);
     // A transition, so a 401 from any step reaches Next's redirect to /login.
     start(async () => {
-      const created = await createMedicalSourceAction({ name: file.name, title, version, size: file.size });
+      const created = await createMedicalSourceAction({ name: file.name, title, version: DEFAULT_SOURCE_VERSION, size: file.size });
       if (!created.ok) return setError(created.message);
 
       const body = new FormData();
@@ -50,7 +49,6 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
       if (!finished.ok) return setError(finished.message);
       setFile(null);
       setTitle("");
-      setVersion("1.0");
       onSaved(SOURCE_TEXT.saved);
       router.refresh();
     });
@@ -64,7 +62,6 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
       <div className={styles.uploadGrid}>
         <FileField label={SOURCE_TEXT.file} accept={SOURCE_ACCEPT} disabled={pending} file={file} onSelect={setFile} />
         <Field id="medical-source-title" label={SOURCE_TEXT.title} value={title} disabled={pending} onChange={(event) => setTitle(event.target.value)} />
-        <Field id="medical-source-version" label={SOURCE_TEXT.version} value={version} disabled={pending} onChange={(event) => setVersion(event.target.value)} />
       </div>
       <details className={styles.hint}>
         <summary>{SOURCE_HINT.summary}</summary>

@@ -129,4 +129,56 @@
   .card {
     padding: var(--s4);
   }
+
+  /* Each document is a card: name, title, upload date, then the buttons. Size, uploader and index status
+     are left out here; the wide table has them. */
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+  }
+
+  .table thead,
+  .table .cellExtra {
+    display: none;
+  }
+
+  /* A caption left as a table-caption shrinks to its words inside the block table. */
+  .table caption {
+    display: block;
+  }
+
+  .table tr {
+    margin-block-end: var(--s3);
+    padding: var(--s3) var(--s4);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .table td {
+    padding: 0;
+    border-block-end: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .cellTitle {
+    margin-block-start: var(--s1);
+    font-weight: 700;
+  }
+
+  .cellDate {
+    margin-block-start: var(--s1);
+    color: var(--stone);
+    font-size: var(--text-sm);
+  }
+
+  .cellDate::before {
+    content: "הועלה בתאריך: ";
+  }
+
+  .cellActions {
+    margin-block-start: var(--s3);
+  }
 }

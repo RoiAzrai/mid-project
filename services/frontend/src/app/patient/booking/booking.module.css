@@ -271,6 +271,18 @@
     gap: var(--s5);
   }
 
+  /* "השבוע הקודם" and "השבוע הבא" share one row. */
+  .weekNav {
+    flex-wrap: nowrap;
+  }
+
+  .navLink {
+    flex: 1 1 0;
+    justify-content: center;
+    padding-inline: var(--s3);
+    white-space: nowrap;
+  }
+
   .dayHead {
     grid-auto-flow: column;
     justify-content: start;

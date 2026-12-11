@@ -39,6 +39,17 @@
   background: var(--mist);
 }
 
+/* Delete: outlined in clay, a button like the others. The confirm dialog still comes first. */
+.danger {
+  background: var(--surface);
+  border-color: var(--clay);
+  color: var(--clay);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--peach-tint);
+}
+
 .quiet {
   padding-inline: var(--s2);
   background: transparent;
