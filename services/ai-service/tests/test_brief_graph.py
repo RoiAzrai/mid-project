@@ -416,6 +416,11 @@ def numbered(count: int) -> list:
     return [dated(n, f"{SLEEP} פגישה {n}", day=n) for n in range(1, count + 1)]
 
 
+def filler(count: int, source_id: str) -> list[dict]:
+    """Distinct sentences with no number in them, which the number check would drop."""
+    return [sentence(f"משפט {chr(ord('א') + n)}", source_id) for n in range(count)]
+
+
 def citing(*numbers: int) -> dict:
     """A draft with one sentence for each of these records."""
     return draft([sentence(f"משפט {n}", f"r{n}") for n in numbers])
@@ -503,7 +508,9 @@ def test_over_the_budget_any_chunk_of_a_required_note_covers_it(tmp_path, monkey
     # As in test_two_chunks_of_one_note_are_one_source: r1 and r2 are one older note.
     over_budget(monkeypatch, chars=41, newest=2)
     long_note = dated(1, f"{SLEEP} אחת שתיים {SLEEP} שלוש ארבע {SLEEP} חמש", day=1)
-    setup = Setup(tmp_path, [long_note, dated(2, "חדשה", day=2)], answers=(citing(3), citing(2, 3)))
+    first = draft([sentence("חדש", "r3")])
+    retry = draft([sentence("קודם", "r2"), sentence("חדש", "r3")])
+    setup = Setup(tmp_path, [long_note, dated(2, "חדשה", day=2)], answers=(first, retry))
 
     setup.run()
 
@@ -564,7 +571,7 @@ def test_a_first_draft_with_another_problem_is_not_kept_over_the_retry(tmp_path,
 
 
 def test_citing_a_required_note_only_past_the_sentence_limit_does_not_count(tmp_path):
-    answer = draft([*(sentence(f"משפט {n}", "r2") for n in range(12)), sentence("חדש", "r1")])
+    answer = draft([*filler(12, "r2"), sentence("חדש", "r1")])
     setup = Setup(tmp_path, numbered(2), answers=(answer,))
     report = BriefReport()
 
@@ -648,10 +655,10 @@ def test_the_retry_sends_the_previous_draft_and_the_list_of_problems(tmp_path):
 
 def test_a_good_second_draft_replaces_the_first(tmp_path):
     bad = draft([sentence("ראשון", "r1"), sentence("רע", "r9")])
-    fixed = draft([sentence("שני", "r1")])
+    fixed = draft([sentence("מתוקן", "r1")])
     setup = Setup(tmp_path, [note()], answers=(bad, fixed))
 
-    assert texts(setup.run()) == ["שני"]
+    assert texts(setup.run()) == ["מתוקן"]
     assert len(setup.model.calls) == 2
 
 
@@ -700,7 +707,7 @@ def test_a_sentence_of_500_characters_is_kept(tmp_path):
 
 def test_sentences_over_the_list_limits_are_retried_then_dropped(tmp_path):
     answer = draft(
-        [sentence("רע", "r9"), *(sentence(f"משפט {n}", "r1") for n in range(13))],
+        [sentence("רע", "r9"), *filler(13, "r1")],
         [sentence(f"הצעה {n}", "h1") for n in range(4)],
     )
     setup = Setup(tmp_path, [note()], answers=(answer,))
@@ -708,7 +715,8 @@ def test_sentences_over_the_list_limits_are_retried_then_dropped(tmp_path):
     brief = setup.run()
 
     assert len(setup.model.calls) == 2
-    assert texts(brief) == [f"משפט {n}" for n in range(12)]  # the bad one takes no place
+    # The bad one takes no place.
+    assert texts(brief) == [item["text"] for item in filler(12, "r1")]
     assert [item.text for item in brief.suggestions] == ["הצעה 0", "הצעה 1", "הצעה 2"]
 
 
@@ -895,7 +903,8 @@ def test_garbled_text_twice_fails_the_brief_and_saves_nothing(tmp_path):
 
 @pytest.mark.parametrize("text", ["פגישה ב-1000 ש\"ח", "שלוש פעמים: ננ, ממם", "Hebrew \\n line"])
 def test_clean_text_is_not_garbled(tmp_path, text):
-    setup = Setup(tmp_path, [note()], answers=(draft([sentence(text, "r1")]),))
+    # The note says the same, so the number check passes it too.
+    setup = Setup(tmp_path, [note(text=f"{SLEEP} {text}")], answers=(draft([sentence(text, "r1")]),))
 
     setup.run()
 

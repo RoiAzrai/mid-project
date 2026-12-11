@@ -6,6 +6,9 @@ read_records gives the writer every approved note whole, oldest first, while the
 BRIEF_RECORDS_MAX_CHARS. Over it, the BRIEF_NEWEST_NOTES newest go whole (the newest one always),
 and search fills the rest of the room with chunks of the other notes.
 
+The check drops a sentence without a valid source, and a record sentence with a number that is
+not written so in a record it cites (its text or its date).
+
 The writer is told to cite each of the BRIEF_NEWEST_NOTES newest notes it got, and the check asks
 for it. A first draft whose only problem is that is saved instead of the retry if the retry cites
 fewer of them, or if the model fails on it (ModelErrorException or garbled text).
@@ -27,6 +30,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context  # installed with langgraph
 
+from brief_numbers import numbers_in
 from brief_writer import (
     PROMPT_VERSION,
     BriefWriter,
@@ -109,9 +113,18 @@ class _State(TypedDict, total=False):
 
 
 def _source_check(
-    name: str, drafted: list[DraftSentence], retrieved: dict, shape: type, limit: int
+    name: str,
+    drafted: list[DraftSentence],
+    retrieved: dict,
+    shape: type,
+    limit: int,
+    texts: dict[str, str] | None = None,
 ) -> tuple[list, list[str]]:
-    """The sentences that pass, at most `limit`, and what is wrong with the others."""
+    """The sentences that pass, at most `limit`, and what is wrong with the others.
+
+    With `texts` (what each source id holds), every number in a sentence must be in a source it
+    cites, in the same written form.
+    """
     kept, errors = [], []
     for number, item in enumerate(drafted, 1):
         ids = list(dict.fromkeys(item.source_ids))
@@ -124,6 +137,8 @@ def _source_check(
             problem = f"source_ids שאינם מהקטעים המתאימים: {', '.join(unknown)}"
         elif len(ids) > MAX_SOURCES:
             problem = f"יותר מ-{MAX_SOURCES} source_ids"
+        elif texts is not None and (missing := _missing_numbers(item.text, ids, texts)):
+            problem = f"מספרים שלא כתובים כך במקורות שצוינו: {', '.join(missing)}"
         else:
             sources = []
             for source_id in ids:
@@ -135,6 +150,12 @@ def _source_check(
     if len(kept) > limit:
         errors.append(f"{name}: יותר מ-{limit} משפטים")
     return kept[:limit], errors
+
+
+def _missing_numbers(text: str, ids: list[str], texts: dict[str, str]) -> list[str]:
+    """The numbers of `text` that none of these sources has."""
+    known = set(numbers_in(" ".join(texts[source_id] for source_id in ids)))
+    return [number for number in numbers_in(text) if number not in known]
 
 
 class BriefGraph:
@@ -288,6 +309,7 @@ class BriefGraph:
             state["records"],
             RecordSentence,
             MAX_RECORD_SENTENCES,
+            {item["id"]: f"{item['text']} {item['note_date']}" for item in state["record_chunks"]},
         )
         suggestions, suggestion_errors = _source_check(
             "suggestions", draft.suggestions, state["handbook"], Suggestion, MAX_SUGGESTIONS
