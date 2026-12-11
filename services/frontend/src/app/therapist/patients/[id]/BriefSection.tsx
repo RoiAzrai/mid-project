@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, startTransition, useRef, useState } from "react";
+import { Fragment, startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
@@ -10,6 +10,7 @@ import buttonStyles from "../../../../components/Button.module.css";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, saveBriefHref, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
+import { takeBriefRequest } from "../../../../lib/reminder";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
 import styles from "./patient.module.css";
 
@@ -93,6 +94,13 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
     setError(null);
     setOpen(false);
   }
+
+  // Asked for by the reminder card that opened this tab. Taken once: a reload does nothing.
+  useEffect(() => {
+    const request = takeBriefRequest(patientId);
+    if (request === "create") create();
+    if (request === "show") show();
+  }, []);
 
   return (
     <>
