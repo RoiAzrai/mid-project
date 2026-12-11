@@ -77,6 +77,7 @@ class _Range(_NoArguments):
 
 ARGUMENTS = {
     "todays_appointments": _NoArguments,
+    "next_appointment": _NoArguments,
     "get_patient_brief": _Patient,
     "search_handbook": _Query,
     "week_appointments": _Range,
@@ -349,6 +350,8 @@ class AssistantGraph:
         report.tools.append(call.name)  # one of ARGUMENTS, never other model text
         if call.name == "todays_appointments":
             return asdict(self._tools.todays_appointments(request.token))
+        if call.name == "next_appointment":
+            return asdict(self._tools.next_appointment(request.token))
         if call.name == "search_handbook":
             return self._search_handbook(request, call.arguments.query)
         if call.name == "week_appointments":

@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     # week_appointments: the longest range asked for, and the appointments listed (counts are not capped).
     assistant_week_max_days: int = Field(14, gt=0)
     assistant_week_max_items: int = Field(50, gt=0)
+    # next_appointment: how many days ahead it looks.
+    assistant_next_appointment_days: int = Field(30, gt=0)
     # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
     handbook_service_secret: SecretStr | None = None
     handbook_fetch_timeout_seconds: float = Field(5, gt=0)

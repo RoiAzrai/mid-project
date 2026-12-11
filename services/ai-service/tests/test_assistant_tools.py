@@ -31,6 +31,8 @@ from assistant_tools import (
     NOT_FOUND,
     AssistantTools,
     Candidates,
+    NextAppointment,
+    NoUpcomingAppointment,
     PatientBrief,
     Refusal,
     WeekAppointments,
@@ -41,7 +43,13 @@ from config import get_settings
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient, RecordsError
 
-TOOLS = ("todays_appointments", "get_patient_brief", "search_handbook", "week_appointments")
+TOOLS = (
+    "todays_appointments",
+    "next_appointment",
+    "get_patient_brief",
+    "search_handbook",
+    "week_appointments",
+)
 NOW = "2026-12-08T09:00:00Z"  # a Tuesday; the working week is 6 to 10 December
 NAMES = (DANA_LEVI, DANA_COHEN, YOAV, NOAM)
 
@@ -181,6 +189,87 @@ def test_todays_appointments_passes_an_auth_failure_on(tmp_path, call, error, st
 def test_todays_appointments_of_another_therapist_are_not_reachable(tmp_path):
     setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
     assert setup.tools.todays_appointments(OTHER_TOKEN).count == 0
+
+
+# next_appointment. NOW is Tuesday 8 December, 11:00 in Jerusalem.
+
+
+def test_next_appointment_is_the_earliest_one_later_today(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-09T07:00:00Z", "P2"),
+            slot("2026-12-08T12:00:00Z", "P3"),
+            slot("2026-12-08T10:00:00Z", "P1"),
+        ]
+    )
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום שלישי, 08.12", "2026-12-08", "12:00", DANA_LEVI)
+
+
+@pytest.mark.parametrize(
+    "passed",
+    ["2026-12-08T07:00:00Z", "2026-12-08T09:00:00Z"],
+    ids=["earlier today", "starts right now"],
+)
+def test_next_appointment_skips_what_already_started(tmp_path, passed):
+    services = Services(slots=[slot(passed, "P1"), slot("2026-12-09T07:00:00Z", "P2")])
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום רביעי, 09.12", "2026-12-09", "09:00", DANA_COHEN)
+
+
+def test_next_appointment_on_friday_is_found_on_sunday(tmp_path):
+    services = Services(slots=[slot("2026-12-13T07:00:00Z", "P3")])
+    setup = Setup(tmp_path, services, now="2026-12-11T09:00:00Z")
+    result = setup.tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום ראשון, 13.12", "2026-12-13", "09:00", YOAV)
+
+
+def test_next_appointment_date_is_the_date_in_the_app_time_zone(tmp_path):
+    # 22:30 UTC on the 8th is 00:30 on the 9th in Israel.
+    services = Services(slots=[slot("2026-12-08T22:30:00Z", "P1")])
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert (result.date, result.time) == ("2026-12-09", "00:30")
+
+
+def test_next_appointment_ignores_cancelled_and_unbooked_slots(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-08T10:00:00Z"),  # free
+            slot("2026-12-08T11:00:00Z", "P2", status="cancelled"),
+            slot("2026-12-08T12:00:00Z", "P3"),
+        ]
+    )
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert (result.time, result.patient_name) == ("14:00", YOAV)
+
+
+@pytest.mark.parametrize(
+    "slots",
+    [
+        [],
+        [slot("2026-12-09T07:00:00Z"), slot("2026-12-10T07:00:00Z", "P1", status="cancelled")],
+        [slot("2026-12-08T07:00:00Z", "P1")],  # already passed
+        [slot("2027-01-07T09:00:01Z", "P1")],  # just over 30 days ahead
+    ],
+    ids=["no slots", "free and cancelled", "only past", "too far"],
+)
+def test_next_appointment_when_none_is_found(tmp_path, slots):
+    setup = Setup(tmp_path, Services(slots=slots))
+    result = setup.tools.next_appointment(TOKEN)
+    assert result == NoUpcomingAppointment("אין פגישה קרובה ב-30 הימים הבאים.")
+    assert setup.services.calls() == ["GET /slots"]  # no names are needed
+
+
+def test_next_appointment_looks_30_days_ahead(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2027-01-07T09:00:00Z", "P1")]))
+    assert setup.tools.next_appointment(TOKEN).date == "2027-01-07"
+    params = setup.services.requests[0].url.params
+    assert (params["from"], params["to"]) == ("2026-12-08T09:00:00Z", "2027-01-07T09:00:00Z")
+
+
+def test_next_appointment_of_another_therapist_is_not_reachable(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T12:00:00Z", "P1")]))
+    assert isinstance(setup.tools.next_appointment(OTHER_TOKEN), NoUpcomingAppointment)
 
 
 # get_patient_brief
@@ -556,7 +645,7 @@ def _run_all(setup: Setup, token: str) -> list:
     ]
 
 
-def test_the_assistant_has_these_four_tools():
+def test_the_assistant_has_these_five_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
     # Not a tool: it takes no token, is never offered to the model, and only the number check reads it.
     assert public - {"handbook_versions"} == set(TOOLS)
@@ -570,6 +659,7 @@ def test_tools_take_no_therapist_id():
     # `report` and `retrieved` only collect ids and numbers for the trace.
     assert arguments == {
         "todays_appointments": ["token"],
+        "next_appointment": ["token"],
         "get_patient_brief": ["token", "patient", "report"],
         "search_handbook": ["query", "retrieved"],
         "week_appointments": ["token", "first", "last"],

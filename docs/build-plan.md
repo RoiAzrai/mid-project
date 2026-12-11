@@ -585,6 +585,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 30. **The brief cites each of the 3 newest notes (owner-approved, 10-12-2026).** This changes decision 29(c), which asked only for the newest note. (a) The required notes are the `BRIEF_NEWEST_NOTES` (3) newest notes given to the writer; with fewer, all of them. Over the budget a note given in chunks is covered by a citation of any of its chunks. (b) The first attempt is told: the user message ends with the "Required records line of the brief writer", with the ids of those notes. (c) The source check fails a draft that does not cite each of them, and the list of problems names exactly the ids that are missing. Only sentences that pass the check count, within the 12-sentence limit. (d) The retry budget is unchanged: one more `write`, and at most four model calls per brief. If notes are still missing after it, the retry's sourced sentences are saved. Two exceptions, both only for a first draft that had no problem other than missing required notes: it is saved, with its suggestions, if it cites more of them than the retry, or if the retry fails with garbled output or `ModelErrorException` (after that call's own one retry). This changes decision 27 for this case, where garbled output after the retry no longer fails the brief. In every other case a failed call still fails the brief and saves nothing. (e) Every sentence still needs a source, and the garble check and the 12-sentence limit are unchanged. `SYSTEM_PROMPT`, the tool and `prompt_version` `brief-v1` are unchanged, so records-service is untouched. No new config key: `BRIEF_NEWEST_NOTES` now also sets how many notes must be cited. Why: in manual tests the model sometimes dropped a recent note.
 
+31. **Assistant prompt `assistant-v8` and tool `next_appointment` (owner-approved, 11-12-2026).** A fifth tool, with no arguments. Code, not the model, takes the earliest booked slot that starts after now, up to `ASSISTANT_NEXT_APPOINTMENT_DAYS` (30) days ahead, through the same `GET /slots` call. It returns `day`, `date`, `time` (in `APP_TIME_ZONE`) and `patient_name`, or a fixed message that there is no upcoming appointment in those days. `SYSTEM_PROMPT` gains the tool in its list and rule 11, and the `todays_appointments` description points to it. Why: "מי המטופל הבא?" was answered from today only, so on a Friday it missed Sunday's appointments. The number check and the PHI rules are unchanged.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -746,11 +748,11 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v7`:
+Assistant, `assistant-v8`:
 
 ```text
 אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
-כלים: todays_appointments (הפגישות של היום), week_appointments (הפגישות בשבוע העבודה או בטווח תאריכים, וסטטוס הסיכום של כל אחת), get_patient_brief (תקציר לפני פגישה למטופל/ת של המטפל/ת), search_handbook (חיפוש בנוהלי המרפאה).
+כלים: todays_appointments (הפגישות של היום), next_appointment (הפגישה הבאה: המטופל/ת, היום והשעה), week_appointments (הפגישות בשבוע העבודה או בטווח תאריכים, וסטטוס הסיכום של כל אחת), get_patient_brief (תקציר לפני פגישה למטופל/ת של המטפל/ת), search_handbook (חיפוש בנוהלי המרפאה).
 כללים:
 1. ענה בעברית, בקצרה.
 2. כל עובדה על מטופל/ת וכל מספר, שעה, תאריך או כמות — רק מתוצאת כלי בשיחה הזו. אל תחשב, תעריך או תשלים. אם אין מידע, הפעל כלי או אמור שאין מידע. מספרים, שעות ותאריכים מתשובות קודמות בשיחה אינם זמינים לך; כדי לתת אותם שוב, הפעל שוב את הכלי.
@@ -762,6 +764,7 @@ Assistant, `assistant-v7`:
 8. אל תציג מזהים פנימיים.
 9. כשהתשובה עוסקת במטופל/ת, ציין/י את השם המלא כפי שהוחזר מהכלי.
 10. כשמבקשים כמות פגישות בשבוע או מצב סיכומים, הפעל את week_appointments; הכמויות ומצב הסיכום מגיעים מהכלי בלבד.
+11. כששואלים מי המטופל/ת הבא/ה או מתי הפגישה הבאה, הפעל את next_appointment, ולא את todays_appointments או week_appointments.
 ```
 
 Brief writer, `brief-v1`:

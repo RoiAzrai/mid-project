@@ -1,4 +1,4 @@
-"""The assistant's three tools. Nothing here logs.
+"""The assistant's tools. Nothing here logs.
 
 No tool takes a therapist id: the token the caller sent goes to the services as it is, and they
 decide whose data it reaches. The only write is the brief the brief graph saves.
@@ -53,6 +53,19 @@ class TodaysAppointments:
     day: str  # day_label of today, in APP_TIME_ZONE
     count: int
     appointments: list[Appointment]
+
+
+@dataclass(frozen=True)
+class NextAppointment:
+    day: str  # day_label in APP_TIME_ZONE
+    date: str  # YYYY-MM-DD in APP_TIME_ZONE
+    time: str  # HH:MM in APP_TIME_ZONE
+    patient_name: str | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class NoUpcomingAppointment:
+    message: str
 
 
 @dataclass(frozen=True)
@@ -142,6 +155,7 @@ class AssistantTools:
         self._clock = clock
         self._max_days = settings.assistant_week_max_days
         self._max_items = settings.assistant_week_max_items
+        self._next_days = settings.assistant_next_appointment_days
         self._invalid_range = invalid_range(self._max_days)
 
     def todays_appointments(self, token: str) -> TodaysAppointments:
@@ -165,6 +179,26 @@ class AssistantTools:
             for s in booked
         ]
         return TodaysAppointments(day_label(today), len(appointments), appointments)
+
+    def next_appointment(self, token: str) -> NextAppointment | NoUpcomingAppointment:
+        """The earliest booked slot that starts after now, up to ASSISTANT_NEXT_APPOINTMENT_DAYS ahead."""
+        now = self._clock()
+        slots = self._appointments.list_slots(
+            token, _utc_text(now), _utc_text(now + timedelta(days=self._next_days))
+        )
+        # The range includes its start, and a slot that starts right now is not the next one.
+        upcoming = [s for s in slots if s.status == "booked" and s.start_time > now]
+        if not upcoming:
+            return NoUpcomingAppointment(f"אין פגישה קרובה ב-{self._next_days} הימים הבאים.")
+        first = min(upcoming, key=lambda s: s.start_time)
+        names = {p.patient_id: p.display_name for p in self._records.list_patients(token)}
+        local = first.start_time.astimezone(self._time_zone)
+        return NextAppointment(
+            day_label(local.date()),
+            local.date().isoformat(),
+            local.strftime("%H:%M"),
+            names.get(first.patient_id),
+        )
 
     def week_appointments(self, token: str, first: str, last: str) -> WeekAppointments | Refusal:
         """Booked slots from `first` to `last` (YYYY-MM-DD, both included). Both empty: the working week."""

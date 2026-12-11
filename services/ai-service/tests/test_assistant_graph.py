@@ -130,7 +130,7 @@ class Setup:
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v7`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v8`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -140,7 +140,7 @@ def test_the_system_prompt_is_the_one_in_the_build_plan():
     assert 'בקשה ליצור "סיכום" למטופל/ת היא בקשה לתקציר: הפעל get_patient_brief.' in SYSTEM_PROMPT
 
 
-def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
+def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
     setup = Setup(tmp_path, says("שלום."))
     setup.run()
     [call] = setup.model.calls
@@ -153,6 +153,7 @@ def test_the_model_gets_the_prompt_the_three_tools_and_the_parameters(tmp_path):
     specs = {t["toolSpec"]["name"]: t["toolSpec"] for t in TOOL_CONFIG["tools"]}
     assert {name: list(s["inputSchema"]["json"]["properties"]) for name, s in specs.items()} == {
         "todays_appointments": [],
+        "next_appointment": [],
         "get_patient_brief": ["patient"],
         "search_handbook": ["query"],
         "week_appointments": ["from", "to"],
@@ -287,6 +288,42 @@ def test_the_prompt_sends_week_counts_and_summaries_to_the_tool():
         "10. כשמבקשים כמות פגישות בשבוע או מצב סיכומים, הפעל את week_appointments; "
         "הכמויות ומצב הסיכום מגיעים מהכלי בלבד."
     ) in SYSTEM_PROMPT
+
+
+def test_next_patient_questions_go_to_the_next_appointment_tool():
+    specs = [t["toolSpec"] for t in TOOL_CONFIG["tools"]]
+    description = {spec["name"]: spec["description"] for spec in specs}
+    assert "המטופל/ת הבא/ה" in description["next_appointment"]
+    assert "next_appointment" in description["todays_appointments"]
+    assert (
+        "11. כששואלים מי המטופל/ת הבא/ה או מתי הפגישה הבאה, הפעל את next_appointment, "
+        "ולא את todays_appointments או week_appointments."
+    ) in SYSTEM_PROMPT
+
+
+def test_the_next_appointment_passes_the_number_check(tmp_path):
+    # Friday; the next appointment is on Sunday.
+    answer = f"הפגישה הבאה היא עם {DANA_LEVI}, יום ראשון, 13.12 בשעה 09:00."
+    setup = Setup(
+        tmp_path,
+        calls(("next_appointment", {})),
+        says(answer),
+        services=Services(slots=[slot("2026-12-13T07:00:00Z", "P1")]),
+        now="2026-12-11T09:00:00Z",
+    )
+    assert setup.run("מי המטופל הבא?").reply == answer
+    assert len(setup.model.calls) == 2  # no rewrite: every digit came from the tool
+    assert setup.results() == [
+        {"day": "יום ראשון, 13.12", "date": "2026-12-13", "time": "09:00", "patient_name": DANA_LEVI}
+    ]
+
+
+def test_no_next_appointment_is_said_with_the_number_of_days(tmp_path):
+    answer = "אין פגישה קרובה ב-30 הימים הבאים."
+    setup = Setup(tmp_path, calls(("next_appointment", {})), says(answer), services=Services())
+    assert setup.run("מי המטופל הבא?").reply == answer
+    assert len(setup.model.calls) == 2
+    assert setup.results() == [{"message": answer}]
 
 
 def test_a_question_about_the_date_is_answered_without_a_tool(tmp_path):
@@ -849,6 +886,7 @@ def test_assistant_has_no_write_tools(tmp_path):
     assert setup.writes() == ["PUT /patients/P1/brief"]
     assert {t["toolSpec"]["name"] for t in TOOL_CONFIG["tools"]} == {
         "todays_appointments",
+        "next_appointment",
         "get_patient_brief",
         "search_handbook",
         "week_appointments",
