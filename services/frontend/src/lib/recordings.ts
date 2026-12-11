@@ -3,6 +3,7 @@
 import type { ApiErrorKind } from "./api/client";
 import type { AppointmentConsent, Consents, Note, Slot } from "./api/schemas";
 import { messageFor } from "./messages.he";
+import { IN_FLIGHT } from "./therapist-text";
 
 // By extension, because phones sometimes send no file type (docs/m7-plan.md). records-service
 // accepts exactly these types.
@@ -45,6 +46,23 @@ export const statusBadge = (status: Status) => STATUS[status];
 
 export const isProcessing = (status: Status) => status === "transcribing" || status === "summarizing";
 
+export type ConsentState = "none" | "therapist" | "patient" | "both";
+
+/** Which sides agreed to recording the appointment. The therapist is the viewer: "הסכמת המטפל/ת" is theirs. */
+export const consentState = ({ patient, therapist }: AppointmentConsent): ConsentState =>
+  patient && therapist ? "both" : therapist ? "therapist" : patient ? "patient" : "none";
+
+export const CONSENT_LABEL: Record<ConsentState, string> = {
+  none: "אין הסכמה להקלטה",
+  therapist: "הסכמת המטפל/ת בלבד",
+  patient: "הסכמת המטופל/ת בלבד",
+  both: "הסכמה משני הצדדים",
+};
+
+export const RECORDING_LABEL = { yes: "יש הקלטה", no: "אין הקלטה" } as const;
+
+export const appointmentsLabel = (count: number) => (count === 1 ? "פגישה אחת" : `${count} פגישות`);
+
 const ERROR_TEXT: Record<NonNullable<Note["error_code"]>, string> = {
   transcribe_failed: "התמלול נכשל.",
   transcribe_timeout: "התמלול נמשך זמן רב מדי והופסק.",
@@ -70,7 +88,7 @@ export const RECORDING_MESSAGES = {
 export const CONSENT_NOT_SAVED = "ההסכמה לא נשמרה. נסו שוב.";
 export const CONSENT_SAVED = { given: "ההסכמה להקלטה נשמרה", withdrawn: "ההסכמה להקלטה בוטלה" } as const;
 export const CONSENT_NOTICE =
-  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
+  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל את ההסכמה. רק המטפל/ת יכול/ה למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה.";
 export const NO_CONSENT: AppointmentConsent = { patient: false, therapist: false, locked: false };
 
 export const consentErrorMessage = (kind: ApiErrorKind) =>
@@ -118,6 +136,8 @@ export type RecordingView = {
   hasAudio: boolean;
   hasTranscript: boolean;
   filesDeleted: boolean;
+  /** Not being processed: the therapist may delete the recording and its summary. */
+  removable: boolean;
 };
 
 export type SessionView = {
@@ -148,6 +168,7 @@ function recordingView(note: Note): RecordingView {
     hasAudio: hasFiles,
     hasTranscript: hasFiles && status !== "transcribing" && (status !== "failed" || note.failed_stage === "summary"),
     filesDeleted,
+    removable: !IN_FLIGHT.includes(status),
   };
 }
 

@@ -2,7 +2,22 @@
 import { z } from "zod";
 
 import { callService } from "./client";
-import { AppointmentConsent, AudioUrl, Consents, Note, NoteUpload, Patient, PatientNote, Transcript } from "./schemas";
+import {
+  AppointmentConsent,
+  AudioUrl,
+  Brief,
+  Consents,
+  DeletedBrief,
+  DeletedNote,
+  MedicalSource,
+  MedicalSourceDownload,
+  MedicalSourceUpload,
+  Note,
+  NoteUpload,
+  Patient,
+  PatientNote,
+  Transcript,
+} from "./schemas";
 
 const patient = (patientId: string) => `/patients/${encodeURIComponent(patientId)}`;
 const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes/${encodeURIComponent(noteId)}`;
@@ -35,16 +50,36 @@ export const setConsent = (token: string, patientId: string, appointmentId: stri
     schema: AppointmentConsent,
   });
 
+/** The saved brief; 404 when none was created. */
+export const getBrief = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/brief`, { token, schema: Brief });
+
+/** 404 when none is saved. */
+export const deleteBrief = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/brief`, { token, method: "DELETE", schema: DeletedBrief });
+
 /** The therapist's view: every note of the patient. */
 export const listNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(Note) });
+
+/** One note of the therapist's patient (records-service GET {p}/notes/{id}). */
+export const getNote = (token: string, patientId: string, noteId: string) =>
+  callService("records", note(patientId, noteId), { token, schema: Note });
 
 /** The patient's view: published notes only (the service filters them). */
 export const listPublishedNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(PatientNote) });
 
-export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null }) =>
+export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null; from_brief?: true }) =>
   callService("records", `${patient(patientId)}/notes`, { token, method: "POST", body: input, schema: Note });
+
+/** Text and homework of a written note. Both are sent every time: a missing homework is cleared. */
+export const updateNote = (token: string, patientId: string, noteId: string, input: { text: string; homework: string | null }) =>
+  callService("records", note(patientId, noteId), { token, method: "PATCH", body: input, schema: Note });
+
+/** Any note of the therapist's patient. The service answers 409 while it is being processed. */
+export const deleteNote = (token: string, patientId: string, noteId: string) =>
+  callService("records", note(patientId, noteId), { token, method: "DELETE", schema: DeletedNote });
 
 export const publishNote = (token: string, patientId: string, noteId: string, published: boolean) =>
   callService("records", `${note(patientId, noteId)}/publish`, {
@@ -84,3 +119,22 @@ export const getTranscript = (token: string, patientId: string, noteId: string) 
 
 export const getAudioUrl = (token: string, patientId: string, noteId: string) =>
   callService("records", `${note(patientId, noteId)}/audio-url`, { token, schema: AudioUrl });
+
+// The clinic handbook: shared by the whole clinic, never patient data (records-service clinic.py).
+const source = (sourceId: string) => `/clinic/files/${encodeURIComponent(sourceId)}`;
+
+export const listMedicalSources = (token: string) =>
+  callService("records", "/clinic/files", { token, schema: z.array(MedicalSource) });
+
+export const createMedicalSource = (token: string, input: { name: string; content_type: string; title: string; version: string }) =>
+  callService("records", "/clinic/files", { token, method: "POST", body: input, schema: MedicalSourceUpload });
+
+/** Called once the file is in S3: the service checks it, indexes it and keeps it, or removes it. */
+export const finishMedicalSource = (token: string, sourceId: string) =>
+  callService("records", `${source(sourceId)}/finished`, { token, method: "POST", schema: MedicalSource });
+
+export const deleteMedicalSource = (token: string, sourceId: string) =>
+  callService("records", source(sourceId), { token, method: "DELETE", schema: z.object({ id: z.string(), deleted: z.boolean() }) });
+
+export const getMedicalSourceUrl = (token: string, sourceId: string) =>
+  callService("records", `${source(sourceId)}/download`, { token, schema: MedicalSourceDownload });

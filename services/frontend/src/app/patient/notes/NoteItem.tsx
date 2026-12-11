@@ -1,13 +1,15 @@
 import { useId } from "react";
 
 import { Button } from "../../../components/Button";
+import { DownloadSummaryButton } from "../../../components/summary/DownloadSummaryButton";
 import type { Summary } from "../../../lib/notes";
 import styles from "./notes.module.css";
+import { downloadPatientSummaryAction } from "./summary-actions";
 
-type Props = { summary: Summary; open: boolean; onToggle: () => void; onDownload: () => void };
+type Props = { summary: Summary; open: boolean; onToggle: () => void };
 
 /** The note is rendered as plain text only: React escapes it, so markup in a note shows as typed. */
-export function NoteItem({ summary, open, onToggle, onDownload }: Props) {
+export function NoteItem({ summary, open, onToggle }: Props) {
   const bodyId = useId();
   return (
     <li className={styles.item}>
@@ -23,9 +25,11 @@ export function NoteItem({ summary, open, onToggle, onDownload }: Props) {
           >
             תוכן הסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
           </Button>
-          <Button variant="quiet" onClick={onDownload} aria-label={`הורדה: ${summary.title}`}>
-            הורדה
-          </Button>
+          <DownloadSummaryButton
+            variant="quiet"
+            ariaLabel={`הורדה כ-PDF: ${summary.title}`}
+            load={() => downloadPatientSummaryAction(summary.noteId)}
+          />
         </div>
       </div>
       <div id={bodyId} className={styles.body} hidden={!open}>

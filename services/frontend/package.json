@@ -13,6 +13,8 @@
     "seed-demo": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/seed-demo.mjs"
   },
   "dependencies": {
+    "html-to-image": "1.11.13",
+    "jspdf": "4.2.1",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",

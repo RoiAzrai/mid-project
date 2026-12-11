@@ -89,6 +89,9 @@ describe("settings", () => {
       SERVICE_TIMEOUT_SECONDS: 10,
       APP_TIME_ZONE: "Asia/Jerusalem",
       RECORDINGS_REFRESH_SECONDS: 10,
+      AI_TIMEOUT_SECONDS: 120,
+      ASSISTANT_MAX_MESSAGES: 12,
+      REMINDER_MINUTES: 60,
       LOGIN_MAX_FAILURES: 5,
       LOGIN_LOCK_MINUTES: 15,
       LOGIN_FAILURE_DELAY_MS: 400,
@@ -119,5 +122,36 @@ describe("recording status refresh", () => {
   it("has a default and refuses a value that is not positive", () => {
     expect(loadConfig(DEV).RECORDINGS_REFRESH_SECONDS).toBe(10);
     expect(() => loadConfig({ ...DEV, RECORDINGS_REFRESH_SECONDS: "0" })).toThrow(/RECORDINGS_REFRESH_SECONDS/);
+  });
+});
+
+describe("ai-service settings (M5)", () => {
+  // Named: no new key is required to start, so a deploy passes before they are set.
+  it("starts without AI_URL, with a default timeout", () => {
+    expect(loadConfig(DEV).AI_URL).toBeUndefined();
+    expect(loadConfig(DEV).AI_TIMEOUT_SECONDS).toBe(120);
+  });
+
+  it("reads both", () => {
+    const config = loadConfig({ ...DEV, AI_URL: "http://ai:8003", AI_TIMEOUT_SECONDS: "90" });
+    expect(config).toMatchObject({ AI_URL: "http://ai:8003", AI_TIMEOUT_SECONDS: 90 });
+  });
+
+  it.each([
+    ["AI_URL", "ai:8003"],
+    ["AI_TIMEOUT_SECONDS", "0"],
+  ])("refuses an invalid %s", (key, value) => {
+    expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
+  });
+});
+
+describe("REMINDER_MINUTES", () => {
+  it("is 60 unless set", () => {
+    expect(loadConfig(DEV).REMINDER_MINUTES).toBe(60);
+    expect(loadConfig({ ...DEV, REMINDER_MINUTES: "10080" }).REMINDER_MINUTES).toBe(10080);
+  });
+
+  it.each(["0", "-5", "1.5", "", "week"])("refuses %j", (value) => {
+    expect(() => loadConfig({ ...DEV, REMINDER_MINUTES: value })).toThrow(/REMINDER_MINUTES/);
   });
 });

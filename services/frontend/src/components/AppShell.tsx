@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { logout } from "../app/login/actions";
 import type { NavItem } from "../lib/nav";
 import { Button } from "./Button";
-import { DevBand } from "./DevBand";
+import { TestTag } from "./TestTag";
 import { NavLinks } from "./NavLinks";
 import styles from "./Shell.module.css";
 
@@ -23,7 +23,7 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
       <a className={styles.skip} href="#main-content">
         דילוג לתוכן הראשי
       </a>
-      <DevBand />
+      <TestTag />
       <div className={styles.frame}>
         <div className={styles.sidebar}>
           <span className={styles.brand}>TheraBrief</span>

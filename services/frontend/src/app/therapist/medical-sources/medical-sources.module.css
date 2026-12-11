@@ -1,0 +1,137 @@
+.card {
+  inline-size: 100%;
+  padding: var(--s5);
+  border: 0.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.head {
+  display: grid;
+  gap: var(--s2);
+  margin-block-end: var(--s5);
+}
+
+.helper {
+  margin: 0;
+  color: var(--stone);
+}
+
+.warning {
+  margin: 0;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border-inline-start: 4px solid var(--danger);
+  background: var(--danger-bg);
+  font-weight: 600;
+  text-align: start;
+}
+
+.subtitle {
+  margin-block: var(--s5) var(--s3);
+  font-size: var(--text-md);
+}
+
+.upload {
+  display: grid;
+  gap: var(--s3);
+  padding-block-end: var(--s4);
+  border-block-end: 1px solid var(--rule);
+}
+
+.uploadGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--s3);
+  align-items: end;
+}
+
+.fileField {
+  display: grid;
+  gap: var(--s1);
+}
+
+.label {
+  font-weight: 600;
+}
+
+.uploadAction {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.hint {
+  color: var(--stone);
+}
+
+.hint summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.hint p {
+  margin-block: var(--s2);
+}
+
+.example {
+  margin: 0;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border-inline-start: 3px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: start;
+  white-space: pre-wrap;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.table th,
+.table td {
+  padding-block: var(--s2);
+  padding-inline: var(--s2);
+  border-block-end: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.table th {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.caption {
+  margin-block-end: var(--s2);
+  color: var(--stone);
+  text-align: start;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}

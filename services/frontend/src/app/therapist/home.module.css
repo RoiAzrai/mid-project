@@ -11,39 +11,38 @@
   background: var(--surface);
 }
 
-.patients,
-.assistant {
-  margin-block-start: var(--s6);
-}
-
-.patients h2,
-.assistant h2 {
-  font-size: var(--text-lg);
-}
-
-.patients ul {
-  margin: var(--s2) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.patients li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s1) var(--s4);
-  padding-block: var(--s2);
-  border-block-end: 1px solid var(--rule);
-  overflow-wrap: anywhere;
-}
-
-.time {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
 @media (max-width: 52rem) {
   .card {
     padding: var(--s4);
   }
+}
+
+.ask {
+  display: grid;
+  gap: var(--s2);
+  margin-block-end: var(--s5);
+}
+
+.askLabel {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.askArea {
+  inline-size: 100%;
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  text-align: start;
+  resize: vertical;
+}
+
+.askActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
 }

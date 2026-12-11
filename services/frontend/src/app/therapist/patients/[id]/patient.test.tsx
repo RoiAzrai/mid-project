@@ -26,6 +26,7 @@ const EMPTY = "אין סיכומים עדיין";
 const PATIENT = {
   patient_id: "patient-1",
   display_name: "נועה דמו",
+  gender: "female",
   treatment_approaches: [],
   focus_topics: [],
   index_event: "SECRET-EVENT",
@@ -46,14 +47,18 @@ const note = (over: object = {}) => ({
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
   ...over,
 });
 const file = (type: "pdf" | "audio") => note({ type, status: "uploaded", text: null, homework: null, s3_key: `${type}/SECRET-KEY` });
 
 let fetchMock: ReturnType<typeof vi.fn>;
+const noBrief = () => jsonResponse({ detail: "No brief saved" }, 404);
 const serve = (notes: unknown, patient: unknown = PATIENT) =>
   fetchMock.mockImplementation(async (url: string) =>
-    jsonResponse(url.includes("/slots") ? [] : url.endsWith("/consents") ? {} : url.endsWith("/notes") ? notes : patient),
+    url.endsWith("/brief")
+      ? noBrief()
+      : jsonResponse(url.includes("/slots") ? [] : url.endsWith("/consents") ? {} : url.endsWith("/notes") ? notes : patient),
   );
 
 beforeEach(() => {
@@ -67,13 +72,21 @@ afterEach(() => {
 });
 
 describe("the patient page", () => {
-  it("reads that patient, their consents and notes and the therapist's slots, on every request", async () => {
+  it("shows the patient's avatar before the name in the header", async () => {
+    serve([]);
+    const html = await render();
+    expect(html.indexOf('aria-label="מטופלת"')).toBeGreaterThan(-1);
+    expect(html.indexOf('aria-label="מטופלת"')).toBeLessThan(html.indexOf("<bdi>נועה דמו</bdi>"));
+  });
+
+  it("reads that patient, their saved brief, consents and notes and the therapist's slots, on every request", async () => {
     serve([]);
     await render();
     const urls = fetchMock.mock.calls.map(([url]) => url as string).sort();
     expect(urls[0]).toBe("http://appointments.test:8001/slots"); // upcoming ones too
     expect(urls.slice(1)).toEqual([
       "http://records.test:8002/patients/patient-1",
+      "http://records.test:8002/patients/patient-1/brief",
       "http://records.test:8002/patients/patient-1/consents",
       "http://records.test:8002/patients/patient-1/notes",
     ]);
@@ -82,12 +95,15 @@ describe("the patient page", () => {
     expect(Object.keys(pageModule).sort()).toEqual(["default", "dynamic"]); // no note text in metadata
   });
 
-  it("shows the name, a way back, and the recordings and notes cards with no form", async () => {
+  it("shows the name, a way back, and the brief, recordings and notes cards with no form", async () => {
     serve([note()]);
     const html = await render();
     expect(html).toMatch(/<h1[^>]*><bdi>נועה דמו<\/bdi><\/h1>/);
     expect(html).toMatch(/<a[^>]*href="\/therapist\/patients"[^>]*>חזרה לרשימת המטופלים<\/a>/);
-    expect(html.match(/<section/g)).toHaveLength(2); // recordings, notes
+    expect(html.match(/<section/g)).toHaveLength(3); // brief, recordings, notes
+    // The recordings card is closed, and its summary counts the appointments (none here).
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(html).toMatch(/<details[^>]*><summary><h2[^>]*><span>פגישות והקלטות<\/span><span[^>]*>0 פגישות<\/span><\/h2><\/summary>/);
     expect(html).toMatch(/<h2[^>]*>סיכומים<\/h2><a[^>]*href="\/therapist\/patients\/patient-1\/new"[^>]*>צור סיכום<\/a>/);
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<textarea");
@@ -160,7 +176,9 @@ describe("the patient page", () => {
   const both = { patient: true, therapist: true, locked: false };
   const serveSlots = (slots: unknown, notes: unknown, consents: unknown = { [STARTED.slot_id]: both }) =>
     fetchMock.mockImplementation(async (url: string) =>
-      jsonResponse(url.includes("/slots") ? slots : url.endsWith("/consents") ? consents : url.endsWith("/notes") ? notes : PATIENT),
+      url.endsWith("/brief")
+        ? noBrief()
+        : jsonResponse(url.includes("/slots") ? slots : url.endsWith("/consents") ? consents : url.endsWith("/notes") ? notes : PATIENT),
     );
 
   it("offers an upload for a booked appointment, only for the audio types", async () => {
@@ -212,10 +230,14 @@ describe("the patient page", () => {
     fetchMock.mockImplementation(async (url: string) =>
       url.includes("/slots")
         ? jsonResponse({ detail: "RAW-BODY" }, 500)
-        : jsonResponse(url.endsWith("/consents") ? {} : url.endsWith("/notes") ? [note(), recording] : PATIENT),
+        : url.endsWith("/brief")
+          ? noBrief()
+          : jsonResponse(url.endsWith("/consents") ? {} : url.endsWith("/notes") ? [note(), recording] : PATIENT),
     );
     const html = await render();
     expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    // Named: the failed load is outside the closed card, so it shows without opening it.
+    expect(html.indexOf("לא הצלחנו לטעון את הפגישות")).toBeLessThan(html.indexOf("<details"));
     expect(html).toContain("מוכן לעיון");
     expect(html).toContain("תוכן לדוגמה");
     expect(html).not.toContain("RAW-BODY");
@@ -263,7 +285,7 @@ describe("the patient page", () => {
   it("keeps line breaks and wraps long text, and never injects HTML or logs", () => {
     const css = readFileSync(new URL("./patient.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.text \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/);
-    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx", "./Recordings.tsx", "./recording-actions.ts"]) {
+    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx", "./Recordings.tsx", "./recording-actions.ts", "./BriefSection.tsx", "./brief-actions.ts"]) {
       const source = readFileSync(new URL(name, import.meta.url), "utf8");
       expect(source).not.toContain("dangerouslySetInnerHTML");
       expect(source).not.toContain("console.");

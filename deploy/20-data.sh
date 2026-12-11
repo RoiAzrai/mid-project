@@ -20,33 +20,10 @@ if [[ -z $cors_ip ]]; then
   cors_ip="EIP-DRYRUN"
 fi
 
-# --- DynamoDB: pay per request, default AWS-owned encryption key, no deletion protection ---
-ensure_table() {
-  local name=$1
-  shift
-  if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$name"; then
-    info "table $name exists"
-    return
-  fi
-  info "creating table $name"
-  run aws dynamodb create-table --table-name "$name" --billing-mode PAY_PER_REQUEST \
-    --tags "Key=Project,Value=$PROJECT" "Key=Name,Value=$name" "$@" \
-    --query TableDescription.TableStatus --output text
-  run aws dynamodb wait table-exists --table-name "$name"
-}
+# --- DynamoDB: the table definitions are in lib.sh (wipe-demo-data.sh uses the same ones) ---
+create_patients_table
 
-ensure_table "$PATIENTS_TABLE" \
-  --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=patient_id,AttributeType=S \
-  --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=patient_id,KeyType=RANGE
-
-# R1: the notes sort key is the attribute "sk" (records-service/db.py).
-# M7: the sparse index of the notes the recording poller still has work on, keys only.
-notes_index="{\"IndexName\":\"$NOTES_INDEX\",\"KeySchema\":[{\"AttributeName\":\"processing\",\"KeyType\":\"HASH\"}],\"Projection\":{\"ProjectionType\":\"KEYS_ONLY\"}}"
-ensure_table "$NOTES_TABLE" \
-  --attribute-definitions AttributeName=patient_id,AttributeType=S AttributeName=sk,AttributeType=S \
-  AttributeName=processing,AttributeType=S \
-  --key-schema AttributeName=patient_id,KeyType=HASH AttributeName=sk,KeyType=RANGE \
-  --global-secondary-indexes "[$notes_index]"
+create_notes_table
 
 notes_index_status() {
   lookup aws dynamodb describe-table --table-name "$NOTES_TABLE" \
@@ -61,29 +38,17 @@ if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$N
     info "adding index $NOTES_INDEX to $NOTES_TABLE"
     run aws dynamodb update-table --table-name "$NOTES_TABLE" \
       --attribute-definitions AttributeName=processing,AttributeType=S \
-      --global-secondary-index-updates "[{\"Create\":$notes_index}]" \
+      --global-secondary-index-updates "[{\"Create\":$(notes_index_json)}]" \
       --query TableDescription.TableStatus --output text
   else
     info "index $NOTES_INDEX exists ($status)"
   fi
-  # records-service cannot query the index before it is ACTIVE. The AWS CLI has no waiter for this.
   if ! is_dry; then
-    deadline=$((SECONDS + INDEX_WAIT_SECONDS))
-    until [[ $(notes_index_status) == ACTIVE ]]; do
-      (( SECONDS < deadline )) ||
-        die "index $NOTES_INDEX is not ACTIVE after $INDEX_WAIT_SECONDS seconds: run this script again later"
-      sleep 5
-    done
-    info "index $NOTES_INDEX is ACTIVE"
+    wait_table_active "$NOTES_TABLE"
   fi
 fi
 
-# A1: keys and the patient index, all attributes copied.
-ensure_table "$APPOINTMENTS_TABLE" \
-  --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=start_time,AttributeType=S \
-  AttributeName=patient_id,AttributeType=S \
-  --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=start_time,KeyType=RANGE \
-  --global-secondary-indexes "[{\"IndexName\":\"$APPOINTMENTS_INDEX\",\"KeySchema\":[{\"AttributeName\":\"patient_id\",\"KeyType\":\"HASH\"},{\"AttributeName\":\"start_time\",\"KeyType\":\"RANGE\"}],\"Projection\":{\"ProjectionType\":\"ALL\"}}]"
+create_appointments_table
 
 # --- S3 bucket ---
 owner=(--expected-bucket-owner "$EXPECTED_ACCOUNT_ID")

@@ -169,6 +169,63 @@ def test_summary_settings_have_the_approved_defaults():
     assert settings.langfuse_log_content is False
 
 
+def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
+    # None of these is set here: a CD deploy must pass before they are.
+    settings = create_app().state.settings
+    assert settings.records_url is None
+    assert settings.appointments_url is None
+    assert settings.bedrock_embedding_model_id is None
+    assert settings.app_time_zone == "Asia/Jerusalem"
+    assert (settings.service_timeout_seconds, settings.service_max_tries) == (10, 2)
+    assert (settings.rag_chunk_chars, settings.rag_chunk_overlap_chars) == (800, 100)
+    assert (settings.rag_records_top_k, settings.rag_handbook_top_k) == (8, 3)
+    assert settings.rag_min_similarity == 0.30
+    assert (settings.brief_max_tokens, settings.brief_temperature) == (5000, 0.2)
+    assert not hasattr(settings, "brief_top_k")
+    assert (settings.brief_records_max_chars, settings.brief_newest_notes) == (60_000, 3)
+    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1000, 0.1)
+    assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (3, 12)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("SERVICE_TIMEOUT_SECONDS", "0"),
+        ("SERVICE_MAX_TRIES", "0"),
+        ("RAG_CHUNK_CHARS", "0"),
+        ("RAG_CHUNK_OVERLAP_CHARS", "-1"),
+        ("RAG_RECORDS_TOP_K", "0"),
+        ("RAG_HANDBOOK_TOP_K", "0"),
+        ("RAG_MIN_SIMILARITY", "-0.1"),
+        ("RAG_MIN_SIMILARITY", "1.1"),
+        ("BRIEF_MAX_TOKENS", "0"),
+        ("BRIEF_TEMPERATURE", "1.1"),
+        ("BRIEF_RECORDS_MAX_CHARS", "0"),
+        ("BRIEF_NEWEST_NOTES", "0"),
+        ("ASSISTANT_MAX_TOKENS", "0"),
+        ("ASSISTANT_TEMPERATURE", "-0.1"),
+        ("ASSISTANT_MAX_TOOL_ROUNDS", "0"),
+        ("ASSISTANT_MAX_MESSAGES", "0"),
+    ],
+)
+def test_out_of_range_brief_or_assistant_setting_stops_startup(monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
+@pytest.mark.parametrize(
+    "name", ["Mars/Olympus-Mons", "Asia", "../Asia/Jerusalem", "/etc/localtime", " "]
+)
+def test_unknown_time_zone_stops_startup(monkeypatch, name):
+    monkeypatch.setenv("APP_TIME_ZONE", name)
+    with startup_error("APP_TIME_ZONE: .*not a time zone name") as excinfo:
+        create_app()
+    if name.strip():
+        # A setting's value is never quoted. The message has its own example name.
+        assert name not in str(excinfo.value).replace("Asia/Jerusalem", "")
+
+
 def test_env_example_starts_the_service(tmp_path, monkeypatch):
     # Every key in .env.example is a real setting, commented ones too.
     clear_settings_env(monkeypatch)
@@ -182,3 +239,15 @@ def test_env_example_starts_the_service(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENV_FILE", env_file)
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("overlap", ["800", "801"])
+def test_chunk_overlap_not_smaller_than_chunk_size_stops_startup(monkeypatch, overlap):
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", overlap)
+    with startup_error("RAG_CHUNK_OVERLAP_CHARS must be smaller than RAG_CHUNK_CHARS"):
+        create_app()
+
+
+def test_chunk_overlap_just_below_chunk_size_starts(monkeypatch):
+    set_env(monkeypatch, RAG_CHUNK_CHARS="50", RAG_CHUNK_OVERLAP_CHARS="49")
+    assert create_app().state.settings.rag_chunk_overlap_chars == 49

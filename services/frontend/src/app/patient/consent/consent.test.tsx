@@ -41,7 +41,7 @@ const RECORDS = "http://records.test:8002/patients/patient-1/consents";
 const APPOINTMENTS = "http://appointments.test:8001/patients/patient-1/appointments";
 const urlOf = (slotId: string) => `${RECORDS}/${encodeURIComponent(slotId)}`;
 const NOTICE =
-  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל או למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה. לבקשת מחיקה יש לפנות למטפל/ת.";
+  "ההסכמה היא לפגישה זו בלבד. אפשר לבטל אותה עד שההקלטה מועלית. אחרי ההעלאה לא ניתן לבטל את ההסכמה. רק המטפל/ת יכול/ה למחוק את ההקלטה, התמלול או הסיכום דרך האפליקציה.";
 const GRANT = /^אני מסכים\/ה להקלטה/;
 const WITHDRAW = /^ביטול ההסכמה שלי/;
 const CONFIRM = "ביטול ההסכמה";

@@ -30,6 +30,15 @@ def app_routes() -> set[tuple[str, str]]:
 # A valid body per route, so only the permission check can refuse the call.
 BODIES = {
     ("GET", "/patients/{patient_id}"): None,
+    ("GET", "/patients/{patient_id}/brief"): None,
+    ("DELETE", "/patients/{patient_id}/brief"): None,
+    ("PUT", "/patients/{patient_id}/brief"): {
+        "status": "not_enough_information",
+        "generated_at": "2026-12-08T07:00:00Z",
+        "prompt_version": "brief-v1",
+        "record_sentences": [],
+        "suggestions": [],
+    },
     ("GET", "/patients/{patient_id}/consents"): None,
     ("PUT", "/patients/{patient_id}/consents/{slot_id}"): {"consent": True},
     ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic"},
@@ -38,6 +47,8 @@ BODIES = {
     ("GET", "/patients/{patient_id}/notes/{note_id}"): None,
     ("POST", "/patients/{patient_id}/notes/{note_id}/approve"): None,
     ("PUT", "/patients/{patient_id}/notes/{note_id}/publish"): {"published": True},
+    ("PATCH", "/patients/{patient_id}/notes/{note_id}"): {"text": "synthetic"},
+    ("DELETE", "/patients/{patient_id}/notes/{note_id}"): None,
     ("POST", "/patients/{patient_id}/notes/{note_id}/uploaded"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}/transcript"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}/audio-url"): None,
@@ -51,7 +62,7 @@ PATIENT_ALLOWED = {
 
 def call(client, route, patient_id: str, note_id: str, headers=None, body="default"):
     method, template = route
-    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT)
+    path = template.format(patient_id=patient_id, note_id=note_id, slot_id=APPOINTMENT, file=note_id)
     json = BODIES.get(route) if body == "default" else body
     return client.request(method, path, json=json, headers=headers or {})
 
@@ -76,7 +87,9 @@ def test_route_table_covers_every_patient_route():
 def test_every_non_public_route_requires_token(client):
     routes = app_routes()
     assert PUBLIC < routes
-    assert len(routes - PUBLIC) == 15  # /me, the two /patients routes and the twelve above
+    # /me, the two /patients routes, the seventeen above, the six clinic routes, and the internal
+    # handbook route (it also answers 401 without a secret, checked in test_clinic.py)
+    assert len(routes - PUBLIC) == 27
     for route in routes - PUBLIC:
         for headers in ({}, {"Authorization": "Bearer garbage"}):
             response = call(client, route, "p", "n", headers=headers)
@@ -142,7 +155,7 @@ def test_therapist_id_in_body_is_rejected(client, aws, owned, field):
     patient_id, note_id = owned
     before = snapshot(aws)
     with_body = {route: body for route, body in BODIES.items() if body is not None}
-    with_body[("POST", "/patients")] = {"display_name": "Fake Dana"}
+    with_body[("POST", "/patients")] = {"display_name": "Fake Dana", "gender": "female"}
     for route, body in with_body.items():
         response = call(
             client, route, patient_id, note_id, headers=therapist(), body={**body, field: "dev-t2"}
@@ -172,7 +185,7 @@ def test_patient_cannot_write_notes(client, aws, owned):
     patient_id, note_id = owned
     before = snapshot(aws)
     writes = [route for route in BODIES if re.search("notes", route[1]) and route[0] != "GET"]
-    assert len(writes) == 5
+    assert len(writes) == 7
     for route in writes:
         response = call(client, route, patient_id, note_id, headers=patient(patient_id))
         assert response.status_code == 403, route

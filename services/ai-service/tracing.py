@@ -1,6 +1,7 @@
-"""Langfuse: one trace per summary. A tracing failure never fails the summary.
+"""Langfuse: one trace per summary, brief and assistant message.
 
-Transcript and summary text are sent only with LANGFUSE_LOG_CONTENT on.
+A tracing failure never fails the request. Transcript, summary, note and brief text are sent only
+with LANGFUSE_LOG_CONTENT on. An assistant message's trace never has content, switch or not.
 """
 
 import logging
@@ -9,8 +10,11 @@ from langfuse import Langfuse
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter
 
+from assistant_graph import AssistantReport
+from brief_graph import BriefReport
+from brief_writer import PROMPT_VERSION as BRIEF_PROMPT_VERSION
 from config import Settings
-from schemas import Summary, Turn
+from schemas import Brief, Summary, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,91 @@ class SummaryTrace:
                 metadata["homework_count"] = len(summary.homework)
                 if self._log_content:
                     fields["output"] = summary.model_dump()
+            if error_type is not None:
+                metadata["error_type"] = error_type
+                fields["level"] = "ERROR"
+            self._observation.update(metadata=metadata, **fields)
+            self._observation.end()
+        except Exception as exc:
+            _warn(exc)
+
+
+def _hits(hits: list[tuple[str, float]]) -> list[dict]:
+    return [{"id": chunk_id, "score": round(score, 4)} for chunk_id, score in hits]
+
+
+class BriefTrace:
+    def __init__(self, observation, log_content: bool):
+        self._observation = observation
+        self._log_content = log_content
+
+    def finish(
+        self, report: BriefReport, brief: Brief | None = None, error_type: str | None = None
+    ) -> None:
+        if self._observation is None:
+            return
+        try:
+            fields: dict = {}
+            metadata: dict = {
+                "whole_notes": report.whole_notes,
+                "retrieved_records": _hits(report.retrieved_records),
+                "retrieved_handbook": _hits(report.retrieved_handbook),
+                "attempts": report.attempts,
+                "check_problems": report.check_problems,
+            }
+            if report.input_tokens or report.output_tokens:
+                fields["usage_details"] = {
+                    "input": report.input_tokens,
+                    "output": report.output_tokens,
+                }
+            if brief is not None:
+                metadata["status"] = brief.status
+                metadata["record_sentences"] = len(brief.record_sentences)
+                metadata["suggestions"] = len(brief.suggestions)
+                if self._log_content:
+                    fields["output"] = brief.model_dump()
+            if error_type is not None:
+                metadata["error_type"] = error_type
+                fields["level"] = "ERROR"
+            if self._log_content and report.prompt:
+                fields["input"] = report.prompt
+            self._observation.update(metadata=metadata, **fields)
+            self._observation.end()
+        except Exception as exc:
+            _warn(exc)
+
+
+class AssistantTrace:
+    def __init__(self, observation):
+        self._observation = observation
+
+    def finish(self, report: AssistantReport, error_type: str | None = None) -> None:
+        if self._observation is None:
+            return
+        try:
+            fields: dict = {}
+            metadata: dict = {
+                "tools": report.tools,
+                "retrieved_handbook": _hits(report.retrieved_handbook),
+            }
+            input_tokens, output_tokens = report.input_tokens, report.output_tokens
+            brief = report.brief
+            if brief is not None:
+                metadata["brief"] = {
+                    "prompt_version": BRIEF_PROMPT_VERSION,
+                    "whole_notes": brief.whole_notes,
+                    "retrieved_records": _hits(brief.retrieved_records),
+                    "retrieved_handbook": _hits(brief.retrieved_handbook),
+                    "attempts": brief.attempts,
+                    "check_problems": brief.check_problems,
+                    "input_tokens": brief.input_tokens,
+                    "output_tokens": brief.output_tokens,
+                }
+                # The same model wrote the brief, so the total gives the message's cost.
+                input_tokens += brief.input_tokens
+                output_tokens += brief.output_tokens
+            if input_tokens or output_tokens:
+                fields["usage_details"] = {"input": input_tokens, "output": output_tokens}
             if error_type is not None:
                 metadata["error_type"] = error_type
                 fields["level"] = "ERROR"
@@ -101,6 +190,34 @@ class Tracing:
             except Exception as exc:
                 _warn(exc)
         return SummaryTrace(observation, self._log_content)
+
+    def start_brief(self, model_id: str | None, prompt_version: str) -> BriefTrace:
+        observation = None
+        if self._client is not None:
+            try:
+                observation = self._client.start_observation(
+                    name="pre-session-brief",
+                    as_type="generation",
+                    model=model_id,
+                    metadata={"prompt_version": prompt_version},
+                )
+            except Exception as exc:
+                _warn(exc)
+        return BriefTrace(observation, self._log_content)
+
+    def start_assistant(self, model_id: str | None, prompt_version: str) -> AssistantTrace:
+        observation = None
+        if self._client is not None:
+            try:
+                observation = self._client.start_observation(
+                    name="assistant-message",
+                    as_type="generation",
+                    model=model_id,
+                    metadata={"prompt_version": prompt_version},
+                )
+            except Exception as exc:
+                _warn(exc)
+        return AssistantTrace(observation)
 
     def flush(self) -> None:
         self._call("flush")

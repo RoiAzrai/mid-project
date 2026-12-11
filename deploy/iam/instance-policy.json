@@ -47,10 +47,28 @@
       "Resource": ["arn:aws:s3:::BUCKET/audio/*", "arn:aws:s3:::BUCKET/transcripts/*"]
     },
     {
+      "Sid": "DeletePdfObjects",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::BUCKET/pdf/*"
+    },
+    {
+      "Sid": "DeleteNotes",
+      "Effect": "Allow",
+      "Action": "dynamodb:DeleteItem",
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes"
+    },
+    {
       "Sid": "FileBucketList",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::BUCKET"
+    },
+    {
+      "Sid": "ClinicHandbookObjects",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::BUCKET/clinic/*"
     },
     {
       "Sid": "DevJwtSecret",

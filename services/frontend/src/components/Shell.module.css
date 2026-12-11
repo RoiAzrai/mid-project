@@ -21,16 +21,6 @@
   clip-path: inset(50%); /* out of sight, still in the tab order */
 }
 
-.devBand {
-  padding-block: var(--s1);
-  padding-inline: var(--s5);
-  background: var(--ochre-bg);
-  color: var(--ochre);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  border-block-end: 1px solid var(--ochre);
-}
-
 .frame {
   flex: 1;
   display: grid;
@@ -68,6 +58,59 @@
   font-family: var(--font-name);
   font-size: var(--text-lg);
   font-weight: 700;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-block: var(--s3) 0;
+  padding-block: var(--s1);
+  padding-inline: var(--s3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--stone);
+  font: inherit;
+  font-size: inherit; /* the same size and line height as the links under it */
+  line-height: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.section:hover {
+  color: var(--ink);
+}
+
+.section:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.chevron {
+  flex: none;
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  transition: transform 150ms ease;
+}
+
+/* Closed: the chevron points left, the way an RTL page reads on. Open: it points down. */
+.chevronClosed {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
 }
 
 .links {

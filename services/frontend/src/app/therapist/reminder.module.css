@@ -1,0 +1,45 @@
+/* The bottom corner at the end of the line, above the test tag there. A dialog stays above it. */
+.corner {
+  position: fixed;
+  inset-block-end: var(--s7);
+  inset-inline-end: var(--s4);
+  z-index: 3;
+}
+
+.card {
+  display: grid;
+  gap: var(--s2);
+  inline-size: min(24rem, calc(100vw - 2 * var(--s4)));
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--harbor);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 4px 16px rgb(28 43 51 / 18%);
+}
+
+.card p {
+  margin: 0;
+}
+
+.when {
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* A link that looks like the buttons next to it. */
+.open {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+@media print {
+  .corner {
+    display: none;
+  }
+}

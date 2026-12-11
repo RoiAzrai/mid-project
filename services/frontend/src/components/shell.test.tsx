@@ -25,16 +25,45 @@ describe("NavLinks", () => {
     expect(html).not.toMatch(/href="\/patient"[^>]*aria-current|aria-current="page"[^>]*href="\/patient"[ >]/);
   });
 
-  it("marks ראשי on the home", () => {
+  it("marks מסך ראשי on the home", () => {
     path = "/therapist";
     const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-current="page"[^>]*>ראשי</);
+    expect(html).toMatch(/aria-current="page"[^>]*>מסך ראשי</);
+  });
+
+  // The options sit under a button heading. On other screens the section is closed and its links are not rendered.
+  it("keeps the אפשרויות section closed on other screens: its links are not rendered at all", () => {
+    path = "/therapist";
+    const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+    expect(html).toMatch(/<button type="button"[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>).)*>אפשרויות</);
+    expect(html).not.toContain("עריכת זמינות");
+    expect(html).not.toContain("ניהול מקורות רפואיים");
+    expect(html.indexOf(">העוזר האישי<")).toBeLessThan(html.indexOf(">אפשרויות<"));
+  });
+
+  // Named: the section opens by itself on its own screens and on a deeper page of them.
+  it.each(["/therapist/availability", "/therapist/medical-sources", "/therapist/medical-sources/x"])(
+    "opens the section on %s, and its button controls the list",
+    (open) => {
+      path = open;
+      const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+      expect(html).toContain('aria-expanded="true"');
+      const controls = html.match(/aria-controls="([^"]+)"/)![1];
+      expect(html).toContain(`<ul id="${controls}"`);
+      expect(html).toMatch(/aria-current="page"[^>]*>(עריכת זמינות|ניהול מקורות רפואיים)</);
+    },
+  );
+
+  it("hides the chevron from screen readers, so the button's name is the section name", () => {
+    path = "/therapist/availability";
+    const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*focusable="false"/);
   });
 });
 
 describe("AppShell", () => {
-  // The dev band reads the settings.
+  // The test tag reads the settings.
   beforeAll(() => {
     for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   });

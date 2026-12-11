@@ -18,6 +18,8 @@ def utc_now() -> str:
 
 # The only value of "processing": the attribute is there while the poller has work on a note.
 PROCESSING = "1"
+# A note in one of these is still being handled: it cannot be deleted until it has moved on.
+IN_FLIGHT = ("uploaded", "transcribing", "summarizing")
 
 
 class Database:
@@ -39,6 +41,38 @@ class Database:
 
     def list_patients(self, therapist_id: str) -> list[dict]:
         return self._query(self._patients, "therapist_id", therapist_id)
+
+    def set_brief(self, therapist_id: str, patient_id: str, brief: dict) -> None:
+        self.client.update_item(
+            TableName=self._patients,
+            Key={"therapist_id": therapist_id, "patient_id": patient_id},
+            UpdateExpression="SET brief = :brief",
+            ExpressionAttributeValues={":brief": brief},
+        )
+
+    def remove_brief(self, therapist_id: str, patient_id: str, brief: dict) -> bool:
+        """Removes the saved brief only if it is still `brief`. False if it was saved again."""
+        try:
+            self.client.update_item(
+                TableName=self._patients,
+                Key={"therapist_id": therapist_id, "patient_id": patient_id},
+                UpdateExpression="REMOVE #brief",
+                ConditionExpression="#brief = :brief",
+                ExpressionAttributeNames={"#brief": "brief"},
+                ExpressionAttributeValues={":brief": brief},
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def delete_brief(self, therapist_id: str, patient_id: str) -> None:
+        """Removes whatever brief is saved: the therapist asked for it."""
+        self.client.update_item(
+            TableName=self._patients,
+            Key={"therapist_id": therapist_id, "patient_id": patient_id},
+            UpdateExpression="REMOVE #brief",
+            ExpressionAttributeNames={"#brief": "brief"},
+        )
 
     def set_consent(
         self, therapist_id: str, patient_id: str, slot_id: str, side: str, granted: bool
@@ -121,13 +155,19 @@ class Database:
         return True
 
     def update_recording(
-        self, note: dict, changes: dict, match: dict | None = None, remove: tuple | list = ()
+        self,
+        note: dict,
+        changes: dict,
+        match: dict | None = None,
+        remove: tuple | list = (),
+        absent: tuple | list = (),
     ) -> bool:
         """Every move after the upload is confirmed, and the move to withdrawn.
 
-        False if the note is no longer in the status it was read in, or no longer has `match`.
+        False if the note is no longer in the status it was read in, or no longer has `match`,
+        or has any attribute named in `absent`.
         """
-        update = self._note_update(note, note["status"], changes, match, remove)
+        update = self._note_update(note, note["status"], changes, match, remove, absent)
         try:
             self.client.update_item(**update)
         except self.client.exceptions.ConditionalCheckFailedException:
@@ -185,7 +225,13 @@ class Database:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def _note_update(
-        self, note: dict, status: str, changes: dict, match: dict | None, remove: tuple | list
+        self,
+        note: dict,
+        status: str,
+        changes: dict,
+        match: dict | None,
+        remove: tuple | list,
+        absent: tuple | list = (),
     ) -> dict:
         changes = {**changes, "updated_at": utc_now()}
         match = match or {}
@@ -197,10 +243,14 @@ class Database:
             "Key": {"patient_id": note["patient_id"], "sk": note["sk"]},
             "UpdateExpression": expression,
             "ConditionExpression": " AND ".join(
-                ["#status = :from", *(f"#{name} = :match_{name}" for name in match)]
+                [
+                    "#status = :from",
+                    *(f"#{name} = :match_{name}" for name in match),
+                    *(f"attribute_not_exists(#{name})" for name in absent),
+                ]
             ),
             "ExpressionAttributeNames": {
-                f"#{name}": name for name in ["status", *changes, *match, *remove]
+                f"#{name}": name for name in ["status", *changes, *match, *remove, *absent]
             },
             "ExpressionAttributeValues": {
                 ":from": status,
@@ -249,7 +299,9 @@ class Database:
         return self._get(self._notes, {"patient_id": patient_id, "sk": sk})
 
     def list_notes(self, patient_id: str) -> list[dict]:
-        return self._query(self._notes, "patient_id", patient_id)
+        """Every note of the patient that has not been deleted, whatever its status."""
+        items = self._query(self._notes, "patient_id", patient_id)
+        return [item for item in items if "deleted_at" not in item]
 
     def update_note(self, patient_id: str, sk: str, field: str, value: str | bool) -> dict:
         response = self.client.update_item(
@@ -262,6 +314,97 @@ class Database:
             ReturnValues="ALL_NEW",
         )
         return response["Attributes"]
+
+    def edit_written_note(self, note: dict, changes: dict) -> dict | None:
+        """Changes the text and homework of an approved written note. None if it is not one now."""
+        now = utc_now()
+        try:
+            response = self.client.update_item(
+                TableName=self._notes,
+                Key={"patient_id": note["patient_id"], "sk": note["sk"]},
+                UpdateExpression="SET #text = :text, #homework = :homework, #edited_at = :now,"
+                " #updated_at = :now",
+                ConditionExpression="#type = :written AND #status = :approved"
+                " AND attribute_not_exists(#deleted_at)",
+                ExpressionAttributeNames={
+                    "#text": "text",
+                    "#homework": "homework",
+                    "#edited_at": "edited_at",
+                    "#updated_at": "updated_at",
+                    "#type": "type",
+                    "#status": "status",
+                    "#deleted_at": "deleted_at",
+                },
+                ExpressionAttributeValues={
+                    ":text": changes["text"],
+                    ":homework": changes["homework"],
+                    ":now": now,
+                    ":written": "written",
+                    ":approved": "approved",
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return None
+        return response["Attributes"]
+
+    def delete_written(self, note: dict) -> bool:
+        """Deletes a written note, which has no files. False if it is no longer deletable."""
+        try:
+            self.client.delete_item(
+                TableName=self._notes,
+                Key={"patient_id": note["patient_id"], "sk": note["sk"]},
+                ConditionExpression="attribute_exists(sk) AND NOT (#status IN (:u, :t, :s))",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":u": "uploaded",
+                    ":t": "transcribing",
+                    ":s": "summarizing",
+                },
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def mark_deleted(self, note: dict) -> bool:
+        """Hides a note with files and hands it to the poller, which deletes the files and the row.
+
+        False if it is in progress, or already marked, or gone.
+        """
+        try:
+            self.client.update_item(
+                TableName=self._notes,
+                Key={"patient_id": note["patient_id"], "sk": note["sk"]},
+                UpdateExpression="SET #deleted_at = :now, #updated_at = :now,"
+                " #cleanup_pending = :yes, #processing = :processing",
+                ConditionExpression="attribute_exists(sk) AND attribute_not_exists(#deleted_at)"
+                " AND NOT (#status IN (:u, :t, :s))",
+                ExpressionAttributeNames={
+                    "#deleted_at": "deleted_at",
+                    "#updated_at": "updated_at",
+                    "#cleanup_pending": "cleanup_pending",
+                    "#processing": "processing",
+                    "#status": "status",
+                },
+                ExpressionAttributeValues={
+                    ":now": utc_now(),
+                    ":yes": True,
+                    ":processing": PROCESSING,
+                    ":u": "uploaded",
+                    ":t": "transcribing",
+                    ":s": "summarizing",
+                },
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def remove_deleted(self, note: dict) -> None:
+        """The last step of a deletion, once the files are gone. Only the poller calls it, for a
+        note it read as marked deleted; that mark is never removed."""
+        self.client.delete_item(
+            TableName=self._notes, Key={"patient_id": note["patient_id"], "sk": note["sk"]}
+        )
 
     # --- shared -------------------------------------------------------------------------
 

@@ -58,6 +58,7 @@ describe("callService", () => {
     [403, "forbidden"],
     [404, "not-found"],
     [409, "conflict"],
+    [413, "invalid-input"],
     [422, "invalid-input"],
     [500, "failed"],
     [503, "failed"],
@@ -97,5 +98,63 @@ describe("callService", () => {
     await callService("records", "/patients", { token: "t", schema: Item });
     expect(timeout).toHaveBeenCalledWith(3000);
     timeout.mockRestore();
+  });
+});
+
+describe("calls to ai-service", () => {
+  const call = () => callService("ai", "/patients/p/brief", { token: "tok", method: "POST", schema: Item });
+
+  it("uses AI_URL and its own, longer timeout", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ id: "a" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    vi.stubEnv("SERVICE_TIMEOUT_SECONDS", "7");
+    vi.stubEnv("AI_TIMEOUT_SECONDS", "90");
+
+    await call();
+    await callService("records", "/patients", { token: "tok", schema: Item });
+
+    expect(fetchMock.mock.calls[0][0]).toBe("http://ai.test:8003/patients/p/brief");
+    expect(timeout.mock.calls).toEqual([[90_000], [7_000]]);
+    timeout.mockRestore();
+  });
+
+  it("is unavailable, with no call, while AI_URL is not set", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("AI_URL", undefined);
+
+    expect((await failure(call())).kind).toBe("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("callService errors", () => {
+  // Named: the fixed message of a 422 is kept for the screen; a body of any other error is not.
+  it("keeps a 422's string detail, and nothing from another error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "fixed" }, 422)));
+    const refused = await failure(callService("records", "/clinic/files", { token: "tok", method: "POST", schema: Item }));
+    expect(refused.kind).toBe("invalid-input");
+    expect(refused.detail).toBe("fixed");
+    expect(refused.message).not.toContain("fixed");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "x" }, 409)));
+    const conflict = await failure(callService("records", "/clinic/files", { token: "tok", schema: Item }));
+    expect(conflict.detail).toBeUndefined();
+  });
+
+  // Named: a 413 (a PDF over its size limit) keeps its fixed message the same way a 422 does.
+  it("keeps a 413's string detail for the screen", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "הקובץ גדול מדי. המקסימום 5 MB." }, 413)));
+    const tooLarge = await failure(callService("records", "/clinic/files/a.pdf/finished", { token: "tok", method: "POST", schema: Item }));
+    expect(tooLarge.kind).toBe("invalid-input");
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.detail).toBe("הקובץ גדול מדי. המקסימום 5 MB.");
+  });
+
+  it("keeps no detail when a 422 has no string detail", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("<html>", { status: 422 })));
+    const refused = await failure(callService("records", "/clinic/files", { token: "tok", schema: Item }));
+    expect(refused.detail).toBeUndefined();
   });
 });

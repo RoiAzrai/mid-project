@@ -1,0 +1,133 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+
+import { Alert } from "../../../components/Alert";
+import { Badge } from "../../../components/Badge";
+import { Button } from "../../../components/Button";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
+import { EmptyState } from "../../../components/EmptyState";
+import { SOURCE_MESSAGES, SOURCE_TEXT, type SourceRow } from "../../../lib/medical-sources";
+import { deleteMedicalSourceAction, downloadMedicalSourceAction } from "./actions";
+import { UploadForm } from "./UploadForm";
+import styles from "./medical-sources.module.css";
+
+/** The list of the clinic's files, with a download and a delete for each. The delete asks first. */
+export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
+  const router = useRouter();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<SourceRow | null>(null);
+  const [pending, start] = useTransition();
+
+  function remove(row: SourceRow) {
+    setAsking(null);
+    setNotice(null);
+    setError(null);
+    start(async () => {
+      const result = await deleteMedicalSourceAction(row.id);
+      if (result.ok) setNotice(SOURCE_TEXT.deleted);
+      else setError(result.message);
+      router.refresh();
+    });
+  }
+
+  function download(row: SourceRow) {
+    setNotice(null);
+    setError(null);
+    start(async () => {
+      // The tab opens inside the click, before the link is asked for: a later open is often blocked.
+      const opened = window.open("", "_blank");
+      const result = await downloadMedicalSourceAction(row.id);
+      if (!result.ok) {
+        opened?.close();
+        setError(result.message);
+        return;
+      }
+      if (!opened) {
+        setError(SOURCE_MESSAGES.popupBlocked);
+        return;
+      }
+      opened.opener = null;
+      opened.location.href = result.url;
+    });
+  }
+
+  return (
+    <>
+      <UploadForm
+        onSaved={(message) => {
+          setError(null);
+          setNotice(message);
+        }}
+      />
+      {notice && <Alert tone="success">{notice}</Alert>}
+      {error && <Alert tone="danger">{error}</Alert>}
+
+      <h2 className={styles.subtitle}>מסמכי המאגר</h2>
+      {rows.length === 0 ? (
+        <EmptyState>{SOURCE_TEXT.empty}</EmptyState>
+      ) : (
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <caption className={styles.caption}>מסמכי המאגר, {rows.length}</caption>
+            <thead>
+              <tr>
+                <th scope="col">שם הקובץ</th>
+                <th scope="col">כותרת</th>
+                <th scope="col">גרסה</th>
+                <th scope="col">גודל</th>
+                <th scope="col">הועלה בתאריך</th>
+                <th scope="col">הועלה על ידי</th>
+                <th scope="col">במאגר</th>
+                <th scope="col">
+                  <span className={styles.visuallyHidden}>פעולות</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <bdi dir="ltr">{row.name}</bdi>
+                  </td>
+                  <td>{row.title}</td>
+                  <td>{row.version}</td>
+                  <td>{row.sizeText}</td>
+                  <td>{row.uploadedText}</td>
+                  <td>{row.byText}</td>
+                  <td>
+                    <Badge tone="success">{SOURCE_TEXT.inIndex}</Badge>
+                  </td>
+                  <td className={styles.rowActions}>
+                    <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
+                      הורדה
+                    </Button>
+                    <Button variant="quiet" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
+                      מחיקה
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {asking && (
+        <ConfirmDialog
+          title="למחוק את המסמך מהמאגר?"
+          confirmLabel="מחיקת המסמך"
+          onConfirm={() => remove(asking)}
+          onBack={() => setAsking(null)}
+        >
+          <p>
+            <bdi dir="ltr">{asking.name}</bdi> ({asking.title}) יוסר מהמאגר.
+          </p>
+          <p>העוזר האישי וההכנה לפגישה יפסיקו להשתמש בו. סיכומים שנשמרו כבר יישארו עם ההפניות שלהם.</p>
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}

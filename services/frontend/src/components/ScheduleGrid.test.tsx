@@ -23,6 +23,13 @@ const day = (date: string, cells: GridCell[] = [cell(8)]): GridDay => ({ date, w
 const render = (days: GridDay[]) => renderToStaticMarkup(<ScheduleGrid days={days} caption="פגישות השבוע" />);
 
 describe("ScheduleGrid", () => {
+  it("shows no patient avatar on appointment rows, even for a booked patient", () => {
+    const html = render([day("2026-12-07", [booked(8, { name: "נועה דמו" }), cell(9)])]);
+    expect(html).toContain("נועה דמו");
+    expect(html).not.toContain('role="img"');
+    expect(html).not.toMatch(/aria-label="מטופל/);
+  });
+
   it("has one column per day given: one for a day view, five for a week, Sunday first", () => {
     expect(render([day("2026-12-07")])).toContain("--days:1");
     const html = render(weekDates("2026-12-06").map((date) => day(date)));
@@ -44,11 +51,13 @@ describe("ScheduleGrid", () => {
     expect(html).not.toContain(">18:00<");
   });
 
-  it("shows an appointment: time left to right, name, the scheduled badge and a link to the patient", () => {
+  // Named: a planned appointment shows no status badge; its name for screen readers still says it is planned.
+  it("shows an appointment: time left to right, name and a link to the patient, with no planned badge", () => {
     const html = render([day("2026-12-07", [booked(9)])]);
     expect(html).toMatch(/<bdi dir="ltr"[^>]*>09:00–09:50<\/bdi>/);
     expect(html).toContain("נועה דמו");
-    expect(html).toContain("מתוכנן");
+    expect(html).not.toMatch(/>מתוכנן</);
+    expect(html).not.toContain("compact");
     expect(html).not.toContain("התקיים");
     expect(html).toContain('href="/therapist/patients/patient-1"');
     expect(html).toContain('aria-label="יום שני, 7 בדצמבר, 09:00 עד 09:50, מתוכנן, נועה דמו"');
@@ -91,7 +100,8 @@ describe("ScheduleGrid", () => {
     const legend = render([day("2026-12-07")]).split('id="schedule-legend"')[1];
     expect(legend).toContain("מקרא");
     expect(legend.match(/<li/g)).toHaveLength(3);
-    for (const text of ["מתוכנן", "פנוי להזמנה", "אין פגישה ואין שעה פתוחה"]) expect(legend).toContain(text);
+    for (const text of ["פגישה", "פנוי להזמנה", "אין פגישה ואין שעה פתוחה"]) expect(legend).toContain(text);
+    expect(legend).not.toContain("מתוכנן");
   });
 
   it("offers the editor's action under each cell only when it is given one", () => {

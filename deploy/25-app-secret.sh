@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Step 2b (costs money: the secret is billed monthly). Creates the app secret, or writes a new value
-# into it: the two Langfuse keys, typed at hidden prompts, and a new random SUMMARY_SERVICE_SECRET.
+# into it: the two Langfuse keys, typed at hidden prompts, and two new random service secrets:
+# SUMMARY_SERVICE_SECRET (records-service and ai-service) and HANDBOOK_SERVICE_SECRET (the same two
+# services, for the clinic handbook).
 # Nothing is printed, and the values go to AWS through a private temp file, never as arguments.
-# Every run makes a new service secret, so deploy again after an update: records-service and
-# ai-service then get it together.
+# Every run makes new service secrets, so deploy again after an update: records-service and
+# ai-service then get them together.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -36,10 +38,11 @@ if ! is_dry; then
   [[ ${secret_key:-} =~ ^sk-lf-[A-Za-z0-9-]+$ ]] || die "that is not a Langfuse secret key (it starts with sk-lf-)"
   # 48 random bytes, URL-safe base64 without padding: 64 characters.
   service_secret=$(head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '=')
+  handbook_secret=$(head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '=')
   # printf is built into bash: the values never appear in the process list.
-  printf '{"SUMMARY_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' \
-    "$service_secret" "$public_key" "$secret_key" >"$secret_file"
-  unset service_secret public_key secret_key
+  printf '{"SUMMARY_SERVICE_SECRET":"%s","HANDBOOK_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' \
+    "$service_secret" "$handbook_secret" "$public_key" "$secret_key" >"$secret_file"
+  unset service_secret handbook_secret public_key secret_key
 fi
 
 run "${write[@]}" --secret-string "file://$secret_file" --query Name --output text

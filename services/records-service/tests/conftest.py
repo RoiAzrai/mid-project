@@ -38,6 +38,10 @@ SETTING_KEYS = (
     "MAX_PDF_BYTES",
     "MAX_AUDIO_BYTES",
     "DOWNLOAD_URL_TTL_SECONDS",
+    "HANDBOOK_SERVICE_SECRET",
+    "HANDBOOK_TIMEOUT_SECONDS",
+    "HANDBOOK_MAX_FILE_BYTES",
+    "HANDBOOK_MAX_FILES",
     "AI_URL",
     "SUMMARY_SERVICE_SECRET",
     "PROCESSING_INDEX",
@@ -317,6 +321,7 @@ def patient(patient_id: str, therapist_id: str = "dev-t1") -> dict[str, str]:
 
 PROFILE = {
     "display_name": "Fake Dana",
+    "gender": "female",
     "treatment_approaches": ["CBT"],
     "focus_topics": ["sleep"],
     "index_event": "synthetic event",

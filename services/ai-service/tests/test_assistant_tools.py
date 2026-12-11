@@ -1,0 +1,709 @@
+import inspect
+import json
+import logging
+import traceback
+from dataclasses import asdict
+
+import httpx
+import pytest
+from assistant_fakes import (
+    DANA_COHEN,
+    DANA_LEVI,
+    NOAM,
+    OTHER_TOKEN,
+    OWNER,
+    SECRET_TEXT,
+    TOKEN,
+    YOAV,
+    Services,
+    at,
+    recording,
+    slot,
+)
+from brief_fakes import BRIEF_ENV, HANDBOOK, FakeModel
+from rag_fakes import SLEEP, WORK, FakeEmbedder
+
+from appointments_client import AppointmentsClient, AppointmentsError
+from assistant_model import TOOL_CONFIG
+from assistant_tools import (
+    invalid_range,
+    NO_ACCESS,
+    NOT_FOUND,
+    AssistantTools,
+    Candidates,
+    NextAppointment,
+    NoUpcomingAppointment,
+    PatientBrief,
+    Refusal,
+    WeekAppointments,
+)
+from brief_graph import BriefGraph
+from brief_writer import BriefWriter
+from config import get_settings
+from rag_index import HandbookIndex, PatientRecordsIndex
+from records_client import RecordsClient, RecordsError
+
+TOOLS = (
+    "todays_appointments",
+    "next_appointment",
+    "get_patient_brief",
+    "search_handbook",
+    "week_appointments",
+)
+NOW = "2026-12-08T09:00:00Z"  # a Tuesday; the working week is 6 to 10 December
+NAMES = (DANA_LEVI, DANA_COHEN, YOAV, NOAM)
+
+
+@pytest.fixture(autouse=True)
+def assistant_env(monkeypatch):
+    for key, value in BRIEF_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("RECORDS_URL", "http://records.test")
+    monkeypatch.setenv("APPOINTMENTS_URL", "http://appointments.test")
+
+
+class Setup:
+    """The tools with the real clients, indexes and brief graph around the fakes."""
+
+    def __init__(self, directory, services: Services | None = None, *, now: str = NOW):
+        (directory / "sample.md").write_text(HANDBOOK.replace("לפני הפגישה", SLEEP), "utf-8")
+        settings = get_settings()
+        self.services = services or Services()
+        self.model = FakeModel()
+        self.embedder = FakeEmbedder()
+        records = RecordsClient(settings, self.services.transport)
+        handbook = HandbookIndex(settings, self.embedder, directory)
+        graph = BriefGraph(
+            settings,
+            records,
+            PatientRecordsIndex(settings, self.embedder),
+            handbook,
+            BriefWriter(settings, self.model),
+        )
+        self.tools = AssistantTools(
+            settings,
+            records,
+            AppointmentsClient(settings, self.services.transport),
+            handbook,
+            graph,
+            clock=at(now),
+        )
+
+
+# todays_appointments
+
+
+def test_todays_appointments_gives_local_time_name_and_count(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-08T12:00:00Z", "P3"),
+            slot("2026-12-08T07:00:00Z", "P1"),
+            slot("2026-12-08T08:00:00Z"),  # free
+            slot("2026-12-08T10:00:00Z", "P2", status="cancelled"),
+        ]
+    )
+    result = Setup(tmp_path, services).tools.todays_appointments(TOKEN)
+    assert result.count == 2
+    assert [(a.time, a.patient_name) for a in result.appointments] == [
+        ("09:00", DANA_LEVI),
+        ("14:00", YOAV),
+    ]
+
+
+@pytest.mark.parametrize("slots", [[], [slot("2026-12-08T08:00:00Z")]], ids=["none", "only free"])
+def test_todays_appointments_with_nothing_booked(tmp_path, slots):
+    setup = Setup(tmp_path, Services(slots=slots))
+    result = setup.tools.todays_appointments(TOKEN)
+    assert (result.count, result.appointments) == (0, [])
+    assert setup.services.calls() == ["GET /slots"]  # no names are needed
+
+
+def test_a_booked_patient_that_records_does_not_list_has_no_name(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P404")]))
+    result = setup.tools.todays_appointments(TOKEN)
+    assert result.count == 1
+    assert result.appointments[0].patient_name is None
+
+
+@pytest.mark.parametrize(
+    "zone,now,first,last,times",
+    [
+        # 00:30 on 9 December in Israel, still 8 December in UTC.
+        (
+            "Asia/Jerusalem",
+            "2026-12-08T22:30:00Z",
+            "2026-12-08T22:00:00Z",
+            "2026-12-09T21:59:59Z",
+            ["00:00", "23:00"],
+        ),
+        # The day the clocks go forward has 23 hours.
+        (
+            "Asia/Jerusalem",
+            "2026-03-27T09:00:00Z",
+            "2026-03-26T22:00:00Z",
+            "2026-03-27T20:59:59Z",
+            None,
+        ),
+        ("UTC", "2026-12-08T22:30:00Z", "2026-12-08T00:00:00Z", "2026-12-08T23:59:59Z", None),
+        (
+            "America/New_York",
+            "2026-12-09T03:00:00Z",
+            "2026-12-08T05:00:00Z",
+            "2026-12-09T04:59:59Z",
+            None,
+        ),
+    ],
+)
+def test_today_is_the_day_in_the_app_time_zone(
+    tmp_path, monkeypatch, zone, now, first, last, times
+):
+    monkeypatch.setenv("APP_TIME_ZONE", zone)
+    services = Services(
+        slots=[
+            slot("2026-12-08T21:59:00Z", "P1"),  # 23:59 on the 8th in Israel
+            slot("2026-12-08T22:00:00Z", "P1"),
+            slot("2026-12-09T21:00:00Z", "P2"),
+            slot("2026-12-09T22:00:00Z", "P3"),  # 00:00 on the 10th in Israel
+        ]
+    )
+    result = Setup(tmp_path, services, now=now).tools.todays_appointments(TOKEN)
+    params = services.requests[0].url.params
+    assert (params["from"], params["to"]) == (first, last)
+    if times is not None:
+        assert [a.time for a in result.appointments] == times
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    "call,error", [("GET /slots", AppointmentsError), ("GET /patients", RecordsError)]
+)
+def test_todays_appointments_passes_an_auth_failure_on(tmp_path, call, error, status):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
+    setup.services.fail[call] = status
+    with pytest.raises(error) as excinfo:
+        setup.tools.todays_appointments(TOKEN)
+    assert excinfo.value.status == status
+    assert setup.services.calls().count(call) == 1
+
+
+def test_todays_appointments_of_another_therapist_are_not_reachable(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
+    assert setup.tools.todays_appointments(OTHER_TOKEN).count == 0
+
+
+# next_appointment. NOW is Tuesday 8 December, 11:00 in Jerusalem.
+
+
+def test_next_appointment_is_the_earliest_one_later_today(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-09T07:00:00Z", "P2"),
+            slot("2026-12-08T12:00:00Z", "P3"),
+            slot("2026-12-08T10:00:00Z", "P1"),
+        ]
+    )
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום שלישי, 08.12", "2026-12-08", "12:00", DANA_LEVI)
+
+
+@pytest.mark.parametrize(
+    "passed",
+    ["2026-12-08T07:00:00Z", "2026-12-08T09:00:00Z"],
+    ids=["earlier today", "starts right now"],
+)
+def test_next_appointment_skips_what_already_started(tmp_path, passed):
+    services = Services(slots=[slot(passed, "P1"), slot("2026-12-09T07:00:00Z", "P2")])
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום רביעי, 09.12", "2026-12-09", "09:00", DANA_COHEN)
+
+
+def test_next_appointment_on_friday_is_found_on_sunday(tmp_path):
+    services = Services(slots=[slot("2026-12-13T07:00:00Z", "P3")])
+    setup = Setup(tmp_path, services, now="2026-12-11T09:00:00Z")
+    result = setup.tools.next_appointment(TOKEN)
+    assert result == NextAppointment("יום ראשון, 13.12", "2026-12-13", "09:00", YOAV)
+
+
+def test_next_appointment_date_is_the_date_in_the_app_time_zone(tmp_path):
+    # 22:30 UTC on the 8th is 00:30 on the 9th in Israel.
+    services = Services(slots=[slot("2026-12-08T22:30:00Z", "P1")])
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert (result.date, result.time) == ("2026-12-09", "00:30")
+
+
+def test_next_appointment_ignores_cancelled_and_unbooked_slots(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-08T10:00:00Z"),  # free
+            slot("2026-12-08T11:00:00Z", "P2", status="cancelled"),
+            slot("2026-12-08T12:00:00Z", "P3"),
+        ]
+    )
+    result = Setup(tmp_path, services).tools.next_appointment(TOKEN)
+    assert (result.time, result.patient_name) == ("14:00", YOAV)
+
+
+@pytest.mark.parametrize(
+    "slots",
+    [
+        [],
+        [slot("2026-12-09T07:00:00Z"), slot("2026-12-10T07:00:00Z", "P1", status="cancelled")],
+        [slot("2026-12-08T07:00:00Z", "P1")],  # already passed
+        [slot("2027-01-07T09:00:01Z", "P1")],  # just over 30 days ahead
+    ],
+    ids=["no slots", "free and cancelled", "only past", "too far"],
+)
+def test_next_appointment_when_none_is_found(tmp_path, slots):
+    setup = Setup(tmp_path, Services(slots=slots))
+    result = setup.tools.next_appointment(TOKEN)
+    assert result == NoUpcomingAppointment("אין פגישה קרובה ב-30 הימים הבאים.")
+    assert setup.services.calls() == ["GET /slots"]  # no names are needed
+
+
+def test_next_appointment_looks_30_days_ahead(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2027-01-07T09:00:00Z", "P1")]))
+    assert setup.tools.next_appointment(TOKEN).date == "2027-01-07"
+    params = setup.services.requests[0].url.params
+    assert (params["from"], params["to"]) == ("2026-12-08T09:00:00Z", "2027-01-07T09:00:00Z")
+
+
+def test_next_appointment_of_another_therapist_is_not_reachable(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T12:00:00Z", "P1")]))
+    assert isinstance(setup.tools.next_appointment(OTHER_TOKEN), NoUpcomingAppointment)
+
+
+# get_patient_brief
+
+
+@pytest.mark.parametrize(
+    "patient",
+    ["P1", DANA_LEVI, f"  {DANA_LEVI.replace(' ', '   ')} ", "לוידמיוני", "לוידמיוני דנה"],
+    ids=["id", "full name", "extra spaces", "one word", "words in another order"],
+)
+def test_get_patient_brief_generates_and_saves(tmp_path, patient):
+    setup = Setup(tmp_path)
+    result = setup.tools.get_patient_brief(TOKEN, patient)
+    assert isinstance(result, PatientBrief)
+    assert (result.patient_id, result.patient_name) == ("P1", DANA_LEVI)
+    assert result.brief.status == "ok"
+    assert setup.services.saved == [result.brief.model_dump()]
+    # Ownership is checked before the notes are read or anything is written.
+    assert setup.services.calls() == [
+        "GET /patients",
+        "GET /patients/P1",
+        "GET /patients/P1/notes",
+        "PUT /patients/P1/brief",
+    ]
+
+
+def test_get_patient_brief_without_notes_is_not_enough_information(tmp_path):
+    setup = Setup(tmp_path)
+    setup.services.notes = []
+    result = setup.tools.get_patient_brief(TOKEN, "P1")
+    assert result.brief.status == "not_enough_information"
+    assert setup.model.calls == []
+
+
+def test_an_exact_full_name_wins_over_a_longer_name(tmp_path):
+    setup = Setup(tmp_path, Services(patients={OWNER: {"P1": "דנה", "P2": "דנה כהןדמיוני"}}))
+    assert setup.tools.get_patient_brief(TOKEN, "דנה").patient_id == "P1"
+
+
+@pytest.mark.parametrize(
+    "patients,query",
+    [
+        ({"P1": DANA_LEVI, "P2": DANA_COHEN, "P3": YOAV}, "דנה"),
+        ({"P1": DANA_LEVI, "P2": DANA_LEVI}, DANA_LEVI),
+    ],
+    ids=["first name", "same name twice"],
+)
+def test_several_matches_are_returned_and_nothing_is_generated(tmp_path, patients, query):
+    setup = Setup(tmp_path, Services(patients={OWNER: patients}))
+    result = setup.tools.get_patient_brief(TOKEN, query)
+    assert isinstance(result, Candidates)
+    assert [(p.patient_id, p.display_name) for p in result.patients] == [
+        ("P1", patients["P1"]),
+        ("P2", patients["P2"]),
+    ]
+    assert setup.services.calls() == ["GET /patients"]
+    assert setup.model.calls == []
+
+
+@pytest.mark.parametrize(
+    "patient", ["", "   ", "דנ", "לוידמיוני כהןדמיוני", "אין כזה", "../P1", "p1"]
+)
+def test_no_match_is_a_fixed_refusal(tmp_path, patient):
+    setup = Setup(tmp_path)
+    assert setup.tools.get_patient_brief(TOKEN, patient) == Refusal(NOT_FOUND)
+    assert setup.services.calls() == ["GET /patients"]
+
+
+def test_no_patients_is_not_found(tmp_path):
+    setup = Setup(tmp_path, Services(patients={OWNER: {}}))
+    assert setup.tools.get_patient_brief(TOKEN, "P1") == Refusal(NOT_FOUND)
+
+
+@pytest.mark.parametrize("patient", ["P9", NOAM])
+def test_get_patient_brief_tool_refuses_unowned_patient(tmp_path, patient):
+    setup = Setup(tmp_path)
+    assert setup.tools.get_patient_brief(TOKEN, patient) == Refusal(NOT_FOUND)
+    assert setup.services.calls() == ["GET /patients"]
+    assert setup.services.saved == []
+    assert setup.model.calls == []
+
+
+@pytest.mark.parametrize(
+    "call", ["GET /patients/P1", "GET /patients/P1/notes", "PUT /patients/P1/brief"]
+)
+def test_get_patient_brief_tool_refuses_when_records_says_403(tmp_path, call):
+    setup = Setup(tmp_path)
+    setup.services.fail[call] = 403
+    assert setup.tools.get_patient_brief(TOKEN, "P1") == Refusal(NO_ACCESS)
+    assert setup.services.saved == []
+    assert setup.services.calls().count(call) == 1
+
+
+@pytest.mark.parametrize(
+    "call,status",
+    [
+        ("GET /patients", 401),
+        ("GET /patients", 403),  # the token is not a therapist's: passed on, not a refusal
+        ("GET /patients/P1", 401),
+        ("PUT /patients/P1/brief", 401),
+        ("GET /patients/P1/notes", 500),
+    ],
+)
+def test_get_patient_brief_passes_other_failures_on(tmp_path, call, status):
+    setup = Setup(tmp_path)
+    setup.services.fail[call] = status
+    with pytest.raises(RecordsError) as excinfo:
+        setup.tools.get_patient_brief(TOKEN, "P1")
+    assert excinfo.value.status == status
+    assert setup.services.saved == []
+
+
+# search_handbook
+
+
+def test_search_handbook_gives_title_section_and_version(tmp_path):
+    [chunk] = Setup(tmp_path).tools.search_handbook(SLEEP)
+    assert (chunk.doc_id, chunk.title, chunk.section, chunk.version) == (
+        "sample",
+        "נוהל לדוגמה",
+        SLEEP,
+        "2.1",
+    )
+    assert chunk.text
+
+
+@pytest.mark.parametrize("query", [WORK, "", "  \n"], ids=["below threshold", "empty", "blank"])
+def test_handbook_below_threshold_is_not_shown(tmp_path, query):
+    assert Setup(tmp_path).tools.search_handbook(query) == []
+
+
+def test_a_blank_query_is_not_embedded(tmp_path):
+    setup = Setup(tmp_path)
+    setup.tools.search_handbook("  ")
+    assert setup.embedder.calls == []
+
+
+# week_appointments
+
+WEEK = "2026-12-08T07:00:00Z"  # 09:00 in Jerusalem, on Tuesday
+
+
+def week(setup: Setup, first: str = "", last: str = "", token: str = TOKEN):
+    return setup.tools.week_appointments(token, first, last)
+
+
+def test_week_counts_only_booked_slots(tmp_path):
+    services = Services(
+        slots=[
+            slot("2026-12-08T07:00:00Z", "P1"),
+            slot("2026-12-08T08:00:00Z"),  # free
+            slot("2026-12-08T10:00:00Z", "P2", status="cancelled"),
+            slot("2026-12-10T12:00:00Z", "P3"),  # Thursday, in the working week
+            slot("2026-12-13T07:00:00Z", "P1"),  # the next Sunday, outside it
+        ]
+    )
+    result = week(Setup(tmp_path, services))
+    assert isinstance(result, WeekAppointments)
+    assert result.booked_count == 2
+    assert [(a.day, a.time, a.patient_name) for a in result.appointments] == [
+        ("יום שלישי, 08.12", "09:00", DANA_LEVI),
+        ("יום חמישי, 10.12", "14:00", YOAV),
+    ]
+
+
+def test_week_range_is_capped_at_the_setting(tmp_path):
+    setup = Setup(tmp_path)
+    # 14 days is the default cap (ASSISTANT_WEEK_MAX_DAYS).
+    assert isinstance(week(setup, "2026-12-01", "2026-12-14"), WeekAppointments)
+    refusal = week(setup, "2026-12-01", "2026-12-15")
+    assert refusal == Refusal(invalid_range(get_settings().assistant_week_max_days))
+    assert setup.services.requests[0].url.params["to"].startswith("2026-12-14")
+
+
+def test_a_too_long_range_is_refused_with_the_real_limit(tmp_path):
+    # The refusal gives the limit in days, not the current week.
+    message = week(Setup(tmp_path), "2026-12-01", "2026-12-15").message
+    assert f"ועד {get_settings().assistant_week_max_days} ימים" in message
+    assert "השבוע הנוכחי" not in message
+
+
+def test_the_whole_working_week_is_counted_through_thursday(tmp_path):
+    # Sunday 6 to Thursday 10 December: 2 + 2 + 2 + 2 + 3 booked, the last one late on Thursday.
+    slots = [
+        slot("2026-12-06T07:00:00Z", "P1"),
+        slot("2026-12-06T12:00:00Z", "P2"),
+        slot("2026-12-07T07:00:00Z", "P1"),
+        slot("2026-12-07T12:00:00Z", "P2"),
+        slot("2026-12-08T07:00:00Z", "P1"),
+        slot("2026-12-08T12:00:00Z", "P2"),
+        slot("2026-12-09T07:00:00Z", "P1"),
+        slot("2026-12-09T12:00:00Z", "P2"),
+        slot("2026-12-10T07:00:00Z", "P1"),
+        slot("2026-12-10T12:00:00Z", "P2"),
+        slot("2026-12-10T20:30:00Z", "P3"),  # 22:30 in Jerusalem on Thursday
+    ]
+    result = week(Setup(tmp_path, Services(slots=slots)))
+    assert result.booked_count == 11
+    assert result.appointments[-1].day == "יום חמישי, 10.12"
+    assert result.appointments[-1].time == "22:30"
+    assert result.period == "יום ראשון, 06.12 עד יום חמישי, 10.12"
+
+
+def test_a_slot_just_after_midnight_belongs_to_the_next_day_locally(tmp_path):
+    # 22:30 UTC on Saturday 12 December is 00:30 on Sunday 13 December in Jerusalem.
+    services = Services(slots=[slot("2026-12-12T22:30:00Z", "P1")])
+    result = week(Setup(tmp_path, services), "2026-12-13", "2026-12-13")
+    assert [(a.day, a.time) for a in result.appointments] == [("יום ראשון, 13.12", "00:30")]
+    assert result.period == "יום ראשון, 13.12"
+
+
+def test_todays_result_names_its_day_in_words(tmp_path):
+    result = Setup(tmp_path).tools.todays_appointments(TOKEN)
+    assert result.day == "יום שלישי, 08.12"
+
+
+@pytest.mark.parametrize(
+    "first,last",
+    [
+        ("2026-12-10", "2026-12-08"),  # reversed
+        ("2026-12-08", ""),  # only one side given
+        ("", "2026-12-10"),
+        ("08-12-2026", "2026-12-10"),  # not YYYY-MM-DD
+        ("2026-1-8", "2026-12-10"),
+        ("2026-02-30", "2026-03-02"),  # no such day
+        ("today", "tomorrow"),
+    ],
+)
+def test_week_bad_range_is_refused(tmp_path, first, last):
+    setup = Setup(tmp_path)
+    limit = get_settings().assistant_week_max_days
+    assert week(setup, first, last) == Refusal(invalid_range(limit))
+    assert setup.services.requests == []  # nothing is read for a refused range
+
+
+def test_week_tool_takes_no_therapist_id(tmp_path):
+    assert list(inspect.signature(AssistantTools.week_appointments).parameters)[1:] == [
+        "token",
+        "first",
+        "last",
+    ]
+    [spec] = [t["toolSpec"] for t in TOOL_CONFIG["tools"] if t["toolSpec"]["name"] == "week_appointments"]
+    assert list(spec["inputSchema"]["json"]["properties"]) == ["from", "to"]
+
+
+def test_week_tool_forwards_only_the_callers_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUMMARY_SERVICE_SECRET", "service-secret-not-for-tools")
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [recording(WEEK, "draft")]
+    setup = Setup(tmp_path, services)
+    week(setup)
+    assert services.calls() == ["GET /slots", "GET /patients", "GET /patients/P1/notes"]
+    for request in services.requests:
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert "x-service-secret" not in request.headers
+        assert "service-secret-not-for-tools" not in str(request.headers)
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("uploaded", "processing"),
+        ("transcribing", "processing"),
+        ("summarizing", "processing"),
+        ("draft", "ready"),
+        ("approved", "approved"),
+        ("failed", "failed"),
+        (None, "none"),  # no recording at all
+    ],
+)
+def test_summary_status_maps_each_state(tmp_path, status, expected):
+    services = Services(slots=[slot(WEEK, "P1")])
+    if status:
+        services.patient_notes["P1"] = [recording(WEEK, status)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == expected
+
+
+@pytest.mark.parametrize(
+    "recordings,expected",
+    [
+        ([("withdrawn", WEEK)], "none"),  # withdrawn does not count
+        ([("failed", WEEK)], "failed"),
+        ([("failed", WEEK), ("approved", WEEK)], "approved"),  # a live one wins
+        ([("withdrawn", WEEK), ("draft", WEEK)], "ready"),
+        ([("approved", "2026-12-08T08:00:00Z")], "none"),  # another appointment's
+    ],
+)
+def test_failed_and_withdrawn_notes_are_not_a_summary(tmp_path, recordings, expected):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [
+        recording(appointment, status, number)
+        for number, (status, appointment) in enumerate(recordings)
+    ]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == expected
+
+
+def test_week_output_has_no_summary_text(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [recording(WEEK, "approved")]
+    result = week(Setup(tmp_path, services))
+    text = json.dumps(asdict(result), ensure_ascii=False)
+    assert SECRET_TEXT not in text
+    assert "homework" not in text and "note_id" not in text
+
+
+def test_week_refuses_when_notes_are_forbidden(tmp_path):
+    # P404 is not this therapist's patient, so records-service answers 403 for the notes.
+    services = Services(slots=[slot(WEEK, "P404")])
+    assert week(Setup(tmp_path, services)) == Refusal(NO_ACCESS)
+
+
+@pytest.mark.parametrize(
+    "clock,first,last",
+    [
+        ("2026-12-08T09:00:00Z", "2026-12-06", "2026-12-10"),  # Tuesday
+        ("2026-12-12T10:00:00Z", "2026-12-06", "2026-12-10"),  # Saturday: the week is the same
+        ("2026-12-13T10:00:00Z", "2026-12-13", "2026-12-17"),  # Sunday: a new week
+    ],
+)
+def test_week_sunday_to_thursday_default(tmp_path, clock, first, last):
+    setup = Setup(tmp_path, now=clock)
+    result = week(setup)
+    assert (result.range_from, result.range_to) == (first, last)
+
+
+def test_week_list_is_capped_at_50_with_truncated_flag(tmp_path):
+    slots = [slot(f"2026-12-08T{6 + i // 6:02d}:{(i % 6) * 10:02d}:00Z", "P1") for i in range(55)]
+    services = Services(slots=slots)
+    services.patient_notes["P1"] = [recording(slots[54]["start_time"], "approved")]
+    result = week(Setup(tmp_path, services))
+    assert result.booked_count == 55
+    assert len(result.appointments) == 50
+    assert result.truncated is True
+    # The counts cover all 55, including the approved one that is past the cap.
+    assert (result.with_summary, result.approved_count) == (1, 1)
+
+
+def test_week_list_under_the_cap_is_not_truncated(tmp_path):
+    result = week(Setup(tmp_path, Services(slots=[slot(WEEK, "P1")])))
+    assert result.truncated is False
+
+
+def test_processing_is_not_counted_in_with_summary(tmp_path):
+    slots = [
+        slot("2026-12-08T07:00:00Z", "P1"),
+        slot("2026-12-08T08:00:00Z", "P2"),
+        slot("2026-12-08T09:00:00Z", "P3"),
+        slot("2026-12-08T10:00:00Z", "P1"),
+    ]
+    services = Services(slots=slots)
+    services.patient_notes = {
+        "P1": [recording("2026-12-08T07:00:00Z", "summarizing")],  # processing
+        "P2": [recording("2026-12-08T08:00:00Z", "draft", 2)],  # ready
+        "P3": [recording("2026-12-08T09:00:00Z", "approved", 3)],  # approved
+    }
+    result = week(Setup(tmp_path, services))
+    assert result.booked_count == 4
+    assert (result.with_summary, result.approved_count, result.processing_count) == (2, 1, 1)
+    assert result.without_summary == 2  # the processing one and the one with no recording
+
+
+# All tools
+
+
+def _run_all(setup: Setup, token: str) -> list:
+    return [
+        setup.tools.todays_appointments(token),
+        setup.tools.get_patient_brief(token, "P1"),
+        setup.tools.search_handbook(SLEEP),
+        setup.tools.week_appointments(token, "", ""),
+    ]
+
+
+def test_the_assistant_has_these_five_tools():
+    public = {name for name in vars(AssistantTools) if not name.startswith("_")}
+    # Not tools, and never offered to the model: the number check reads handbook_versions, and
+    # patients_named fills the reply's list of patients.
+    assert public - {"handbook_versions", "patients_named"} == set(TOOLS)
+
+
+def test_tools_take_no_therapist_id():
+    arguments = {
+        name: list(inspect.signature(getattr(AssistantTools, name)).parameters)[1:]
+        for name in TOOLS
+    }
+    # `report` and `retrieved` only collect ids and numbers for the trace.
+    assert arguments == {
+        "todays_appointments": ["token"],
+        "next_appointment": ["token"],
+        "get_patient_brief": ["token", "patient", "report"],
+        "search_handbook": ["query", "retrieved"],
+        "week_appointments": ["token", "first", "last"],
+    }
+
+
+def test_tools_forward_only_the_callers_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUMMARY_SERVICE_SECRET", "service-secret-not-for-tools")
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
+    _run_all(setup, TOKEN)
+    assert len(setup.services.requests) == 9
+    for request in setup.services.requests:
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert "cookie" not in request.headers
+        assert "x-service-secret" not in request.headers
+        assert "service-secret-not-for-tools" not in str(request.headers)
+
+
+def test_assistant_has_no_write_tools(tmp_path):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
+    _run_all(setup, TOKEN)
+    writes = [call for call in setup.services.calls() if not call.startswith("GET ")]
+    assert writes == ["PUT /patients/P1/brief"]
+
+
+def test_tool_results_and_logs_show_no_names_or_content(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-08T07:00:00Z", "P1")]))
+    results = [*_run_all(setup, TOKEN), setup.tools.get_patient_brief(TOKEN, "דנה")]
+    shown = repr(results[:2] + results[3:]) + caplog.text
+    for secret in (*NAMES, TOKEN, "משפט מהרשומה"):
+        assert secret not in shown
+
+
+@pytest.mark.parametrize(
+    "outcome", [403, 500, httpx.ReadTimeout("boom")], ids=["403", "500", "timeout"]
+)
+def test_tool_errors_carry_no_names_or_token(tmp_path, caplog, outcome):
+    caplog.set_level(logging.DEBUG)
+    setup = Setup(tmp_path)
+    setup.services.fail["GET /patients"] = outcome
+    with pytest.raises(RecordsError) as excinfo:
+        setup.tools.get_patient_brief(TOKEN, DANA_LEVI)
+    shown = "".join(traceback.format_exception(excinfo.value)) + caplog.text
+    for secret in (*NAMES, TOKEN):
+        assert secret not in shown

@@ -1,0 +1,10 @@
+.hint {
+  margin: 0;
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+.hint code {
+  font-family: inherit;
+  font-weight: 600;
+}

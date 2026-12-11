@@ -14,6 +14,12 @@
   margin-block-start: var(--s4);
 }
 
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
 .name {
   margin-block: var(--s3) var(--s5);
   overflow-wrap: anywhere;
@@ -73,6 +79,77 @@
   border-block-end: 1px solid var(--rule);
 }
 
+/* Reached from a source of the brief. */
+.item:target {
+  background: var(--paper);
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-block-start: var(--s1);
+}
+
+.chip {
+  padding-inline: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  font-size: var(--text-sm);
+}
+
+/* The brief as one paragraph. The lines are spaced so the source numbers of two lines do not touch. */
+.paragraph {
+  margin-block-start: var(--s3);
+  line-height: 2.1;
+}
+
+/* A source number after a sentence: small to read, at least 24px to press. */
+.marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  margin-inline-start: var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  font-size: var(--text-sm);
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: middle;
+}
+
+.marker:hover {
+  border-color: currentColor;
+}
+
+.sourcesTitle {
+  margin-block-start: var(--s3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.sourceList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Handbook procedure, kept apart from what the records say. */
+.suggestions {
+  margin-block-start: var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px dashed var(--stone);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
 .item:last-child {
   border-block-end: 0;
 }
@@ -95,6 +172,76 @@
 
 .toggle {
   margin-inline-start: auto;
+}
+
+/* The recordings card: closed until opened. The summary is the card's title, the count is beside it. */
+.collapsible > summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.collapsible[open] > summary .head {
+  margin-block-end: var(--s4);
+}
+
+.collapsibleBody {
+  margin-block-start: var(--s4);
+}
+
+/* One appointment: a compact row when closed, the consents and recording inside when open. */
+.session > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  cursor: pointer;
+  list-style: none;
+}
+
+.session > summary::-webkit-details-marker {
+  display: none;
+}
+
+.session > summary .title {
+  margin: 0;
+}
+
+.sessionBody {
+  max-inline-size: var(--measure);
+  padding-block-start: var(--s3);
+}
+
+.icon {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.recorded {
+  color: var(--harbor);
+}
+
+.unrecorded,
+.consentNone {
+  color: var(--stone);
+}
+
+.consentPartial {
+  color: var(--ochre);
+}
+
+.consentBoth {
+  color: var(--olive);
+}
+
+/* The check mark on a filled circle: the page colour, so it reads against the fill. */
+.tick {
+  stroke: var(--surface);
 }
 
 /* No display here: it would override the hidden attribute of a closed note. */

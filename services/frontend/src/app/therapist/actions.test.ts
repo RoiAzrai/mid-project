@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createNoteAction, publishNoteAction } = await import("./actions");
+const { createNoteAction, deleteNoteAction, editNoteAction, publishNoteAction } = await import("./actions");
 
 const NOTE_ID = "20261207T080000000000Z-0123456789abcdef";
 const NOTE = {
@@ -31,6 +31,7 @@ const NOTE = {
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
 };
 const MESSAGES = [
   [403, "המטופל/ת לא נמצא/ה"],
@@ -130,5 +131,92 @@ describe("sharing a note", () => {
 
   it("never uses the console", () => {
     expect(readFileSync(new URL("./actions.ts", import.meta.url), "utf8")).not.toContain("console.");
+  });
+});
+
+describe("editing a note", () => {
+  const url = `http://records.test:8002/patients/patient-1/notes/${NOTE_ID}`;
+
+  it("sends the trimmed text and the trimmed homework, both every time, with PATCH", async () => {
+    expect(await editNoteAction("patient-1", NOTE_ID, { text: "  נוסח חדש \n", homework: "  לתרגל  " })).toEqual({ ok: true });
+    const [sentUrl, init] = fetchMock.mock.calls[0];
+    expect(sentUrl).toBe(url);
+    expect(init.method).toBe("PATCH");
+    expect(sent()).toEqual({ text: "נוסח חדש", homework: "לתרגל" });
+  });
+
+  it("clears the homework by sending null, not by leaving it out", async () => {
+    await editNoteAction("patient-1", NOTE_ID, { text: "x", homework: "   " });
+    expect(sent()).toEqual({ text: "x", homework: null });
+    expect(Object.keys(sent())).toEqual(["text", "homework"]);
+  });
+
+  it.each(["", "  \n", undefined])("refuses empty text (%j) without calling the service", async (text) => {
+    const result = await editNoteAction("patient-1", NOTE_ID, { text: text as string, homework: "" });
+    expect(result).toEqual({ ok: false, message: "יש למלא את תוכן הסיכום" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a malformed note id without calling the service", async () => {
+    expect(await editNoteAction("patient-1", "not-a-note", { text: "x", homework: "" })).toEqual({
+      ok: false,
+      message: "הסיכום לא נמצא. הנתונים עודכנו.",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [404, "הסיכום לא נמצא. הנתונים עודכנו."],
+    [409, "לא ניתן לשנות את הסיכום כרגע: הוא עדיין מעובד, או שמצבו השתנה. הנתונים עודכנו."],
+    [422, "הסיכום לא נשמר: בדקו את התוכן ואת אורכו."],
+    [403, "המטופל/ת לא נמצא/ה"],
+    [500, "אירעה שגיאה. נסו שוב."],
+  ])("%i is a fixed Hebrew message, and no response body is logged or shown", async (status, message) => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "RAW-BODY SECRET-TEXT" }, status));
+    expect(await editNoteAction("patient-1", NOTE_ID, { text: "SECRET-TEXT", homework: "" })).toEqual({ ok: false, message });
+    for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("401 goes to /login", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, 401));
+    await expect(editNoteAction("patient-1", NOTE_ID, { text: "x", homework: "" })).rejects.toMatchObject({ url: "/login?error=expired" });
+  });
+});
+
+describe("deleting a note", () => {
+  const url = `http://records.test:8002/patients/patient-1/notes/${NOTE_ID}`;
+  const DELETED = { note_id: NOTE_ID, deleted: true };
+
+  it("sends DELETE for that note and returns no note text", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(DELETED));
+    expect(await deleteNoteAction("patient-1", NOTE_ID)).toEqual({ ok: true });
+    const [sentUrl, init] = fetchMock.mock.calls[0];
+    expect(sentUrl).toBe(url);
+    expect(init.method).toBe("DELETE");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("refuses a malformed patient id without calling the service", async () => {
+    expect(await deleteNoteAction("../patient-2", NOTE_ID)).toEqual({ ok: false, message: "המטופל/ת לא נמצא/ה" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("409 while the note is being processed is a fixed message that says the data was refreshed", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "RAW-BODY" }, 409));
+    expect(await deleteNoteAction("patient-1", NOTE_ID)).toEqual({
+      ok: false,
+      message: "לא ניתן לשנות את הסיכום כרגע: הוא עדיין מעובד, או שמצבו השתנה. הנתונים עודכנו.",
+    });
+    for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("404 is a fixed message that says the data was refreshed", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "RAW-BODY" }, 404));
+    expect(await deleteNoteAction("patient-1", NOTE_ID)).toEqual({ ok: false, message: "הסיכום לא נמצא. הנתונים עודכנו." });
+  });
+
+  it("401 goes to /login", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, 401));
+    await expect(deleteNoteAction("patient-1", NOTE_ID)).rejects.toMatchObject({ url: "/login?error=expired" });
   });
 });

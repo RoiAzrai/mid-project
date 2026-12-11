@@ -1,0 +1,70 @@
+"""POST /assistant/messages, for a therapist.
+
+Who the caller is comes from the verified token only: the body is the recent messages, and any
+other field is refused. The token goes on to records-service and appointments-service, and their
+401 or 403 is passed on. Anything else that fails is a 502 with a fixed body. No request or
+response body is logged or quoted in an error. Nothing is kept between requests.
+
+The handler is a plain function, so it runs in a worker thread and a slow reply holds up no one.
+"""
+
+import logging
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import ValidationError
+
+from assistant_graph import AssistantReport
+from assistant_model import PROMPT_VERSION
+from auth import require_role
+from schemas import AssistantReply, AssistantRequest
+from service_client import ServiceError
+
+logger = logging.getLogger(__name__)
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+# The body is read here, after the role check, and validated by hand: a caller who is not a
+# therapist learns nothing about it, and a 422 never echoes the input.
+async def _therapists_body(request: Request, _=Depends(require_role("therapist"))) -> bytes:
+    return await request.body()
+
+
+def _error(service_status: int | None) -> HTTPException:
+    """A service's 401 or 403 with the same status; anything else is a 502."""
+    if service_status == 401:
+        return HTTPException(401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
+    if service_status == 403:
+        return HTTPException(403, "Forbidden")
+    return HTTPException(502, "Assistant failed")
+
+
+def add_assistant_routes(app: FastAPI) -> None:
+    @app.post("/assistant/messages")
+    def send_message(
+        request: Request,
+        body: bytes = Depends(_therapists_body),
+        credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    ) -> AssistantReply:
+        state = request.app.state
+        try:
+            messages = AssistantRequest.model_validate_json(body).messages
+        except ValidationError:
+            raise HTTPException(422, "Invalid request") from None
+        if len(messages) > state.settings.assistant_max_messages:
+            raise HTTPException(422, "Invalid request")
+
+        trace = state.tracing.start_assistant(state.assistant_model_id, PROMPT_VERSION)
+        report = AssistantReport()
+        try:
+            reply = state.assistant_graph.run(credentials.credentials, messages, report)
+        except Exception as exc:
+            # The type only: botocore and pydantic messages can quote the text.
+            error_type = type(exc).__name__
+            status = exc.status if isinstance(exc, ServiceError) else None
+            logger.warning("Assistant failed: error=%s service_status=%s", error_type, status)
+            trace.finish(report, error_type=error_type)
+            raise _error(status) from None
+        trace.finish(report)
+        return reply

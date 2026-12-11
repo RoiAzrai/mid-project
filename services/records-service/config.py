@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     summary_timeout_seconds: float = Field(60, gt=0)
     summary_max_tries: int = Field(3, gt=0)
     summary_lease_seconds: int = Field(240, gt=0)
+    # The clinic handbook: one secret both ways with ai-service, and the limits mirrored from it.
+    handbook_service_secret: SecretStr | None = None
+    handbook_timeout_seconds: float = Field(60, gt=0)
+    handbook_max_file_bytes: int = Field(200 * 1024, gt=0)
+    handbook_max_files: int = Field(20, gt=0)
+    # A clinic PDF is kept as the original and read here for its text: its own limits, not the md/txt ones.
+    clinic_pdf_max_bytes: int = Field(5 * 1024 * 1024, gt=0)
+    clinic_pdf_max_pages: int = Field(30, gt=0)
 
     @model_validator(mode="after")
     def check_lease(self) -> "Settings":

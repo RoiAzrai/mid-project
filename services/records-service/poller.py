@@ -97,10 +97,16 @@ class Poller:
         for attempt in attempts:
             self._storage.delete(self._output_key(note, attempt))
         if form_expired and all(ended):
+            if note.get("deleted_at"):
+                # A deleted note has no row left once its files are gone.
+                self._db.remove_deleted(note)
+                return
+            # Refused if the note was deleted meanwhile: the next pass removes its row instead.
             self._db.update_recording(
                 note,
                 {"files_deleted_at": utc_now()},
                 remove=("s3_key", "transcript_key", "processing", "cleanup_pending"),
+                absent=("deleted_at",),
             )
 
     def _delete_job(self, name: str) -> bool:

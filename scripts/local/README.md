@@ -1,15 +1,16 @@
 # Run TheraBrief locally (no AWS)
 
-The frontend, records-service and appointments-service run on your machine. moto stands in for DynamoDB and S3, in Docker, on `127.0.0.1` only. Nothing here talks to AWS: `env.sh` sets fake keys and tells boto3 and the AWS CLI not to read `~/.aws`. Synthetic data only.
+The frontend, records-service, appointments-service and ai-service run on your machine. moto stands in for DynamoDB and S3, in Docker, on `127.0.0.1` only. Nothing here talks to AWS: `env.sh` sets fake keys and tells boto3 and the AWS CLI not to read `~/.aws`. Synthetic data only.
 
 | Piece | Where |
 |---|---|
 | moto (fake DynamoDB and S3) | http://localhost:5000 |
 | appointments-service | http://localhost:8001 |
 | records-service | http://localhost:8002 |
+| ai-service | http://localhost:8003 |
 | frontend | **http://localhost:3000** |
 
-ai-service isn't needed: no M4 screen calls it.
+ai-service is needed only for the pre-session brief button. There is no Bedrock here, so creating a brief ends with the screen's error message (ai-service answers 502). A real brief needs the EC2 demo.
 
 ## Once
 
@@ -27,13 +28,15 @@ ai-service isn't needed: no M4 screen calls it.
    ```bash
    scripts/local/make-env.sh
    ```
-   This writes `services/records-service/.env`, `services/appointments-service/.env` and `services/frontend/.env` with one new random `DEV_JWT_SECRET` (mode 600, gitignored). It refuses to overwrite: if any of the three exists, it writes nothing.
+   This writes `services/records-service/.env`, `services/appointments-service/.env`, `services/ai-service/.env` and `services/frontend/.env` with one new random `DEV_JWT_SECRET` (mode 600, gitignored). It refuses to overwrite: if any of the four exists, it writes nothing.
+
+   Made your `.env` files before M5? Move all of them aside and run it again. Or keep them, add `AI_URL=http://localhost:8003` to `services/frontend/.env`, and write `services/ai-service/.env` yourself: the same `APP_ENV`, `AUTH_*` and `DEV_JWT_SECRET` lines as the others, plus `RECORDS_URL=http://localhost:8002`, `APPOINTMENTS_URL=http://localhost:8001` and `BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0`. Don't set `AWS_REGION` there: without it ai-service can't call a model.
 
    Made your `.env` files before M4.5 step 2a? Add `DEV_USERS_FILE=.dev-users.json` to `services/frontend/.env` (the frontend refuses to start in dev without it).
 
 ## Every time
 
-From the repo root, in four terminals:
+From the repo root, in five terminals (the fifth only for the brief):
 
 ```bash
 # 1: fake AWS, then tables and bucket (moto keeps data in memory: a restart starts empty)
@@ -48,6 +51,9 @@ scripts/local/setup.sh
 
 # 4: frontend, plus demo data the first time after moto starts
 cd services/frontend && npm run seed:local && npm run dev
+
+# 5: ai-service (optional; always with env.sh, so it can never use your real AWS keys)
+. scripts/local/env.sh && cd services/ai-service && uv run uvicorn main:app --port 8003
 ```
 
 Open **http://localhost:3000** (WSL2 forwards localhost to the Windows browser).
@@ -67,7 +73,7 @@ moto keeps data in memory: after `moto.sh stop` the patients are gone, but the t
 
 5 wrong passwords lock that username for 15 minutes. Restart `npm run dev` to clear the lock.
 
-Stop: Ctrl+C in terminals 2-4, then `scripts/local/moto.sh stop`.
+Stop: Ctrl+C in terminals 2-5, then `scripts/local/moto.sh stop`.
 
 ## Without nvm (Docker)
 

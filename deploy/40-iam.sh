@@ -31,10 +31,12 @@ for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
 done
 bedrock_resources=$(printf '"%s"\n' "${bedrock_arns[@]}" | sort -u | paste -sd, -)
 
-# The role allows the model in deploy.env; the app calls the one in app.env.ec2.
-app_model=$(sed -n 's/^BEDROCK_CHAT_MODEL_ID=//p' "$DEPLOY_DIR/app.env.ec2")
-[[ $app_model == "$BEDROCK_CHAT_MODEL_ID" ]] ||
-  warn "BEDROCK_CHAT_MODEL_ID in $DEPLOY_ENV differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2: summaries would be refused"
+# The role allows the models in deploy.env; the app calls the ones in app.env.ec2.
+for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
+  app_model=$(sed -n "s/^$key=//p" "$DEPLOY_DIR/app.env.ec2")
+  [[ $app_model == "${!key}" ]] ||
+    warn "$key in $DEPLOY_ENV differs from $key in app.env.ec2: the app's calls to that model would be refused"
+done
 
 check_identity
 

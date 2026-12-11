@@ -16,11 +16,27 @@ describe("sidebar items", () => {
       ["/patient/consent", "הסכמה להקלטה"],
     ]);
     expect(NAV.therapist.map((item) => [item.href, item.text])).toEqual([
-      ["/therapist", "ראשי"],
-      ["/therapist/schedule", "סיכום שבוע"],
-      ["/therapist/availability", "עריכת זמינות"],
+      ["/therapist", "מסך ראשי"],
+      ["/therapist/schedule", "סיכום שבועי"],
       ["/therapist/patients", "מטופלים וסיכומים"],
+      ["/therapist/assistant", "העוזר האישי"],
+      ["/therapist/availability", "עריכת זמינות"],
+      ["/therapist/medical-sources", "ניהול מקורות רפואיים"],
     ]);
+  });
+
+  // The options section: the two items under "אפשרויות"; the four above it have no heading.
+  it("groups the availability and medical sources items under אפשרויות", () => {
+    expect(NAV.therapist.filter((item) => item.section !== undefined).map((item) => item.href)).toEqual([
+      "/therapist/availability",
+      "/therapist/medical-sources",
+    ]);
+    expect(NAV.therapist.filter((item) => item.section !== undefined).every((item) => item.section === "אפשרויות")).toBe(true);
+  });
+
+  // Named: no item for the patient summaries yet (they are built later).
+  it("has no item for the patient summaries screen yet", () => {
+    expect(NAV.therapist.some((item) => item.text.includes("ניהול סיכומי מטופלים"))).toBe(false);
   });
 
   // Named: a nav item never leads to a 404.
@@ -41,6 +57,7 @@ describe("currentHref", () => {
     expect(currentHref("/patient", NAV.patient)).toBe("/patient");
     expect(currentHref("/patient/booking", NAV.patient)).toBe("/patient/booking");
     expect(currentHref("/therapist/availability", NAV.therapist)).toBe("/therapist/availability");
+    expect(currentHref("/therapist/medical-sources", NAV.therapist)).toBe("/therapist/medical-sources");
   });
 
   it("marks the parent of a deeper screen", () => {

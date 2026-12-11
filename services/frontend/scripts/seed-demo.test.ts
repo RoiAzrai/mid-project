@@ -20,17 +20,18 @@ let file: string;
 let shown: string;
 let services: ReturnType<typeof fakeServices>;
 
-type Note = { note_id: string; published: boolean };
+type Slot = { slot_id: string; start_time: string; published: boolean; patient_id?: string; withdrawn?: boolean };
 
 /** Records and appointments in memory, behind the same paths the real ones have. */
 function fakeServices() {
-  const patients: { patient_id: string; display_name: string }[] = [];
-  const notes = new Map<string, Note[]>();
-  const slots: { start_time: string; published: boolean }[] = [];
+  const patients: { patient_id: string; display_name: string; gender?: string }[] = [];
+  const slots: Slot[] = [];
   const requests: string[] = [];
   const failing = new Set<string>();
   let next = 0;
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  /** The claims of a token this test signed itself: the middle part is plain base64url JSON. */
+  const claims = (token: string) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
 
   async function fetch(input: string, init: { method: string; headers: Record<string, string>; body?: string }) {
     const url = new URL(input);
@@ -39,35 +40,41 @@ function fakeServices() {
     expect(init.headers.Authorization).toMatch(/^Bearer ./);
     if (failing.has(key)) return reply({ detail: "PRIVATE-BODY" }, 500);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    if (url.host === "appointments:8001" && url.pathname === "/slots") {
-      if (init.method === "GET") {
+    if (url.host === "appointments:8001") {
+      if (url.pathname === "/slots" && init.method === "GET") {
         const from = Date.parse(url.searchParams.get("from") ?? "1970-01-01T00:00:00Z");
         return reply(slots.filter((slot) => Date.parse(slot.start_time) >= from));
       }
-      if (slots.some((slot) => Date.parse(slot.start_time) === Date.parse(body.start_time))) return reply({}, 409);
-      slots.push(body);
-      return reply(body, 201);
+      if (url.pathname === "/slots") {
+        if (slots.some((slot) => Date.parse(slot.start_time) === Date.parse(body.start_time))) return reply({}, 409);
+        const slot = { slot_id: body.start_time, start_time: body.start_time, published: true };
+        slots.push(slot);
+        return reply(slot, 201);
+      }
+      const [, , id, action] = url.pathname.split("/");
+      const slot = slots.find((candidate) => candidate.slot_id === id);
+      if (!slot) return reply({}, 404);
+      if (action === "cancel") {
+        if (slot.withdrawn) return reply({}, 409);
+        slot.withdrawn = true;
+        return reply(slot);
+      }
+      if (action === "booking") {
+        const { "cognito:groups": groups, "custom:patient_id": patientId } = claims(init.headers.Authorization.slice(7));
+        if (groups[0] !== "patient") return reply({}, 403);
+        if (slot.patient_id || slot.withdrawn) return reply({}, 409);
+        slot.patient_id = patientId;
+        return reply(slot, 201);
+      }
+      return reply({}, 404);
     }
-    const [, collection, patientId, sub, noteId] = url.pathname.split("/");
-    if (url.host !== "records:8002" || collection !== "patients") return reply({}, 404);
-    if (!patientId) {
-      if (init.method === "GET") return reply(patients);
-      const patient = { ...body, patient_id: `id-${++next}` };
-      patients.push(patient);
-      return reply(patient, 201);
-    }
-    const list = notes.get(patientId) ?? [];
-    if (!noteId) {
-      if (init.method === "GET") return reply(list);
-      const note = { note_id: `n-${++next}`, published: false };
-      expect(sub).toBe("notes");
-      notes.set(patientId, [...list, note]);
-      return reply(note, 201);
-    }
-    list.find((note) => note.note_id === noteId)!.published = body.published;
-    return reply({});
+    if (url.host !== "records:8002" || url.pathname !== "/patients") return reply({}, 404);
+    if (init.method === "GET") return reply(patients);
+    const patient = { ...body, patient_id: `id-${++next}` };
+    patients.push(patient);
+    return reply(patient, 201);
   }
-  return { patients, notes, slots, requests, failing, fetch };
+  return { patients, slots, requests, failing, fetch };
 }
 
 beforeEach(async () => {
@@ -101,10 +108,10 @@ const therapist = () =>
     password: "not-a-real-hash",
     created_at: "2026-12-08T00:00:00Z",
   });
-const seed = (options: { env?: Record<string, string | undefined>; interactive?: boolean; now?: Date } = {}) =>
+const seed = (options: { env?: Record<string, string | undefined>; interactive?: boolean; now?: Date; args?: string[] } = {}) =>
   seedDemo({
     env: options.env ?? env(),
-    args: [],
+    args: options.args ?? [],
     interactive: options.interactive ?? true,
     write: (text: string) => {
       shown += text;
@@ -114,36 +121,83 @@ const seed = (options: { env?: Record<string, string | undefined>; interactive?:
   });
 const shownLogins = () =>
   [...shown.matchAll(/^username: (\S+)\s+password: (\S+)/gm)].map(([, username, password]) => ({ username, password }));
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const patientLogins = async () => (await readUsers(file)).filter((user) => user.role === "patient");
 
 describe("seed-demo", () => {
-  it("creates the shared demo patients, their notes, a few slots and one login for each", async () => {
+  it("creates the five demo patients with gender, two weeks of slots, the bookings and one withdrawal a week", async () => {
     await therapist();
     await seed();
-    expect(services.patients.map((p) => p.display_name)).toEqual(PATIENTS.map((p) => p.display_name));
-    for (const patient of services.patients) {
-      expect(services.notes.get(patient.patient_id)!.map((note) => note.published)).toEqual([true, true, false]);
-    }
-    // The next three working days (Sunday to Thursday) after Wednesday 09-12: Thu, Sun, Mon.
-    expect(services.slots.map((slot) => slot.start_time.slice(0, 16))).toEqual([
-      "2026-12-10T09:00",
-      "2026-12-10T11:00",
-      "2026-12-13T09:00",
-      "2026-12-13T11:00",
-      "2026-12-14T09:00",
-      "2026-12-14T11:00",
-    ]);
+    expect(services.patients.map((p) => [p.display_name, p.gender])).toEqual(PATIENTS.map((p) => [p.display_name, p.gender]));
+    expect(services.slots).toHaveLength(2 * 12);
+    expect(services.slots.filter((slot) => slot.patient_id)).toHaveLength(2 * 9);
+    expect(services.slots.filter((slot) => slot.withdrawn)).toHaveLength(2);
     expect(services.slots.every((slot) => slot.published)).toBe(true);
+    expect(services.requests.some((key) => key.includes("/notes"))).toBe(false);
 
     const logins = await patientLogins();
     expect(logins.map((user) => user.patient_id)).toEqual(services.patients.map((p) => p.patient_id));
-    expect(shownLogins()).toHaveLength(3);
+    expect(shownLogins()).toHaveLength(PATIENTS.length);
     for (const { username, password } of shownLogins()) {
       expect(password.length).toBeGreaterThanOrEqual(12);
       const user = logins.find((candidate) => candidate.username === username)!;
       expect(user.therapist_id).toBe("therapist-demo");
       expect(await verifyPassword(password, user.password)).toBe(true);
     }
+  }, 15000);
+
+  it("books each slot with the patient's own token, at the Israel time of the layout", async () => {
+    await therapist();
+    await seed();
+    const name = (id?: string) => services.patients.find((p) => p.patient_id === id)?.display_name;
+    const at = (iso: string) => services.slots.find((slot) => slot.start_time === iso);
+    // Sunday 13-12-2026 09:00 in Israel is 07:00 UTC (UTC+2 in winter).
+    expect(name(at("2026-12-13T09:00:00+02:00")!.patient_id)).toBe("תמר שטרן");
+    expect(name(at("2026-12-14T10:00:00+02:00")!.patient_id)).toBe("מיכל אברהם");
+    expect(at("2026-12-13T14:00:00+02:00")!.patient_id).toBeUndefined();
+    expect(at("2026-12-17T11:00:00+02:00")!.withdrawn).toBe(true);
+  });
+
+  it("week 2 rotates the patients so no day repeats week 1", async () => {
+    await therapist();
+    await seed();
+    const dayNames = (date: string) =>
+      services.slots
+        .filter((slot) => slot.start_time.startsWith(date) && slot.patient_id)
+        .map((slot) => services.patients.find((p) => p.patient_id === slot.patient_id)!.display_name)
+        .sort();
+    for (let day = 0; day < 5; day++) {
+      const first = addDays("2026-12-13", day);
+      const second = addDays("2026-12-13", day + 7);
+      expect(dayNames(second)).not.toEqual(dayNames(first));
+    }
+  });
+
+  it("takes --start-date, a Sunday, and refuses anything else before any request", async () => {
+    await therapist();
+    await seed({ args: ["--start-date=2026-12-20"] });
+    expect(services.slots[0].start_time.slice(0, 10)).toBe("2026-12-20");
+    expect(services.slots.at(-1)!.start_time.slice(0, 10)).toBe("2026-12-31");
+  });
+
+  it.each([
+    [["--start-date", "2026-12-14"], "must be a Sunday"],
+    [["--start-date", "2026-02-30"], "YYYY-MM-DD"],
+    [["--start-date"], "YYYY-MM-DD"],
+    [["--start-date", "13/12/2026"], "YYYY-MM-DD"],
+    [["therapist-demo", "another"], "too many arguments"],
+  ])("refuses the arguments %j", async (args, message) => {
+    await therapist();
+    await expect(seed({ args })).rejects.toThrow(message);
+    expect(services.requests).toEqual([]);
+  });
+
+  it("refuses a slot in the past before any request", async () => {
+    await therapist();
+    // Sunday 09:00 Israel has passed by 10:00 UTC on that day.
+    await expect(seed({ now: new Date("2026-12-13T10:00:00Z") })).rejects.toThrow("refusing to seed a slot in the past: 2026-12-13 09:00");
+    expect(services.requests).toEqual([]);
+    expect(await patientLogins()).toEqual([]);
   });
 
   // Named: the passwords exist only in the terminal session.
@@ -204,15 +258,15 @@ describe("seed-demo", () => {
     await therapist();
     await seed();
     const users = readFileSync(file, "utf8");
-    const counts = [services.patients.length, [...services.notes.values()].flat().length, services.slots.length];
+    const counts = [services.patients.length, services.slots.length, services.slots.filter((s) => s.patient_id).length];
     shown = "";
-    // Two days later: other working days are ahead, but future slots already exist.
+    // Two days later: the same slots are still there, so nothing new is created or booked again.
     await seed({ now: new Date("2026-12-11T10:00:00Z") });
-    expect([services.patients.length, [...services.notes.values()].flat().length, services.slots.length]).toEqual(counts);
+    expect([services.patients.length, services.slots.length, services.slots.filter((s) => s.patient_id).length]).toEqual(counts);
     expect(readFileSync(file, "utf8")).toBe(users);
     expect(shownLogins()).toEqual([]);
     expect(shown).not.toContain("password:");
-    expect(shown.match(/already has a login, password unchanged/g)).toHaveLength(3);
+    expect(shown.match(/already has a login, password unchanged/g)).toHaveLength(PATIENTS.length);
   });
 
   it("after a partial run, creates and shows only the missing login", async () => {
@@ -222,7 +276,7 @@ describe("seed-demo", () => {
     await removeUsers(file, (user) => user.username === first.username);
     shown = "";
     await seed();
-    expect(services.patients).toHaveLength(3);
+    expect(services.patients).toHaveLength(PATIENTS.length);
     expect(shownLogins()).toHaveLength(1);
     expect((await patientLogins()).filter((user) => user.patient_id === first.patient_id)).toHaveLength(1);
   });
@@ -265,7 +319,8 @@ describe("seed-demo", () => {
     };
     walk("scripts/seed-demo.mjs");
     walk("scripts/create-therapist.mjs");
-    expect(needed.size).toBeGreaterThanOrEqual(8);
+    walk("scripts/prune-demo-users.mjs");
+    expect(needed.size).toBeGreaterThanOrEqual(7); // seed-notes.mjs is no longer imported
     expect(copied).toEqual(expect.arrayContaining([...needed]));
   });
 });

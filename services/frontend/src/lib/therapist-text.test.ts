@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { Note } from "./api/schemas";
-import { availabilityErrorMessage, isNoteId, isPatientId, isSlotId, noteViews, therapistErrorMessage } from "./therapist-text";
+import {
+  availabilityErrorMessage,
+  isNoteId,
+  isPatientId,
+  isSlotId,
+  noteChangeErrorMessage,
+  noteViews,
+  therapistErrorMessage,
+} from "./therapist-text";
 
 const ZONE = "Asia/Jerusalem";
 const ID = "20261207T080000000000Z-0123456789abcdef";
@@ -21,6 +29,8 @@ const note = (over: Partial<Note> = {}): Note => ({
   failed_stage: null,
   error_code: null,
   files_deleted_at: null,
+  edited_at: null,
+  from_brief: false,
   ...over,
 });
 
@@ -93,5 +103,30 @@ describe("availability error messages", () => {
     expect(isSlotId("2026-12-14T07:00:00Z")).toBe(true);
     for (const bad of ["", "../x", "2026-12-14T07:00:00+02:00", "2026-12-14T07:00:00Z/booking", " 2026-12-14T07:00:00Z", 5, null])
       expect(isSlotId(bad)).toBe(false);
+  });
+});
+
+describe("changing or deleting a summary", () => {
+  const view = (over: Partial<Note>) => noteViews([note(over)], "patient-1", ZONE)[0];
+
+  it("lets the therapist edit and delete an approved written note", () => {
+    expect(view({})).toMatchObject({ editable: true, removable: true });
+  });
+
+  it("offers nothing that changes an uploading PDF, and only delete for an approved one", () => {
+    expect(view({ type: "pdf", status: "uploaded" })).toMatchObject({ editable: false, removable: false });
+    expect(view({ type: "pdf", status: "approved" })).toMatchObject({ editable: false, removable: true });
+  });
+
+  it("gives the homework as it is, so the edit form can start from it", () => {
+    expect(view({ homework: "  " })).toMatchObject({ homework: null });
+    expect(view({ homework: "משימה" })).toMatchObject({ homework: "משימה" });
+  });
+
+  it("gives fixed Hebrew messages for a 404 and a 409 of a change, and never a response body", () => {
+    expect(noteChangeErrorMessage("not-found")).toBe("הסיכום לא נמצא. הנתונים עודכנו.");
+    expect(noteChangeErrorMessage("conflict")).toBe("לא ניתן לשנות את הסיכום כרגע: הוא עדיין מעובד, או שמצבו השתנה. הנתונים עודכנו.");
+    expect(noteChangeErrorMessage("forbidden")).toBe("המטופל/ת לא נמצא/ה");
+    expect(noteChangeErrorMessage("failed")).toBe("אירעה שגיאה. נסו שוב.");
   });
 });

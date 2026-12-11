@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 import { getConfig } from "../config";
 
-export type Service = "records" | "appointments";
+export type Service = "records" | "appointments" | "ai";
 
 export const API_ERROR_KINDS = [
   "unauthorized",
@@ -23,6 +23,7 @@ const KIND_BY_STATUS: Record<number, ApiErrorKind> = {
   403: "forbidden",
   404: "not-found",
   409: "conflict",
+  413: "invalid-input",
   422: "invalid-input",
 };
 
@@ -30,19 +31,22 @@ const KIND_BY_STATUS: Record<number, ApiErrorKind> = {
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status?: number;
+  /** A 422's fixed message from the service, when it sent one. A screen shows it only if it knows it. */
+  readonly detail?: string;
 
-  constructor(kind: ApiErrorKind, message: string, status?: number) {
+  constructor(kind: ApiErrorKind, message: string, status?: number, detail?: string) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
+    this.detail = detail;
   }
 }
 
 type Call<S extends z.ZodType> = {
   token: string;
   schema: S;
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
 };
 
@@ -52,8 +56,10 @@ export async function callService<S extends z.ZodType>(
   { token, schema, method = "GET", body }: Call<S>,
 ): Promise<z.infer<S>> {
   const config = getConfig();
-  const base = service === "records" ? config.RECORDS_URL : config.APPOINTMENTS_URL;
+  const base = { records: config.RECORDS_URL, appointments: config.APPOINTMENTS_URL, ai: config.AI_URL }[service];
+  const seconds = service === "ai" ? config.AI_TIMEOUT_SECONDS : config.SERVICE_TIMEOUT_SECONDS;
   const what = `${service} ${method}`;
+  if (!base) throw new ApiError("unavailable", `${what}: not configured`);
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -64,7 +70,7 @@ export async function callService<S extends z.ZodType>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
-      signal: AbortSignal.timeout(config.SERVICE_TIMEOUT_SECONDS * 1000),
+      signal: AbortSignal.timeout(seconds * 1000),
     });
   } catch (error) {
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";
@@ -73,7 +79,8 @@ export async function callService<S extends z.ZodType>(
 
   if (!response.ok) {
     const kind = KIND_BY_STATUS[response.status] ?? "failed";
-    throw new ApiError(kind, `${what}: HTTP ${response.status}`, response.status);
+    const detail = response.status === 413 || response.status === 422 ? await fixedDetail(response) : undefined;
+    throw new ApiError(kind, `${what}: HTTP ${response.status}`, response.status, detail);
   }
 
   let data: unknown;
@@ -85,4 +92,15 @@ export async function callService<S extends z.ZodType>(
   const parsed = schema.safeParse(data);
   if (!parsed.success) throw new ApiError("bad-response", `${what}: unexpected response shape`);
   return parsed.data;
+}
+
+/** Only a string detail is kept: the services send one fixed message for a refusal, never a body. */
+async function fixedDetail(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const detail = typeof body === "object" && body !== null ? (body as { detail?: unknown }).detail : undefined;
+    return typeof detail === "string" ? detail : undefined;
+  } catch {
+    return undefined;
+  }
 }

@@ -45,6 +45,7 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
     { consent: true },
   ],
   ["listNotes", () => records.listNotes("t", P), "GET", `${R}/patients/${P}/notes`, undefined],
+  ["getNote", () => records.getNote("t", P, N), "GET", `${R}/patients/${P}/notes/${N}`, undefined],
   ["listPublishedNotes", () => records.listPublishedNotes("t", P), "GET", `${R}/patients/${P}/notes`, undefined],
   [
     "createNote",
@@ -53,6 +54,14 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
     `${R}/patients/${P}/notes`,
     { text: "a", homework: null },
   ],
+  [
+    "updateNote",
+    () => records.updateNote("t", P, N, { text: "a", homework: null }),
+    "PATCH",
+    `${R}/patients/${P}/notes/${N}`,
+    { text: "a", homework: null },
+  ],
+  ["deleteNote", () => records.deleteNote("t", P, N), "DELETE", `${R}/patients/${P}/notes/${N}`, undefined],
   [
     "publishNote",
     () => records.publishNote("t", P, N, true),

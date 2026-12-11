@@ -4,7 +4,6 @@ import { Fragment } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Greeting } from "../../components/Greeting";
-import { Panel } from "../../components/Panel";
 import { OffGridNote, ScheduleGrid } from "../../components/ScheduleGrid";
 import { listSlots } from "../../lib/api/appointments";
 import { ApiError } from "../../lib/api/client";
@@ -20,6 +19,7 @@ import {
 } from "../../lib/grid";
 import { withSession } from "../../lib/session";
 import { addDays, weekRange, zonedParts } from "../../lib/week";
+import { AskAssistant } from "./AskAssistant";
 import styles from "./home.module.css";
 
 export const dynamic = "force-dynamic";
@@ -61,6 +61,7 @@ export default async function TherapistHome() {
 
   return (
     <>
+      <AskAssistant />
       <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone} />
 
       {day === null ? (
@@ -86,35 +87,8 @@ export default async function TherapistHome() {
               </p>
             </>
           )}
-
-          {day.appointments.length > 0 && (
-            <section className={styles.patients} aria-labelledby="today-patients">
-              <h2 id="today-patients">המטופלים של היום</h2>
-              <ul>
-                {day.appointments.map((item) => (
-                  <li key={item.slotId}>
-                    <bdi dir="ltr" className={styles.time}>
-                      {`${item.startText}–${item.endText}`}
-                    </bdi>
-                    {item.patientId ? (
-                      <Link href={`/therapist/patients/${encodeURIComponent(item.patientId)}`}>
-                        <bdi>{item.name}</bdi>
-                      </Link>
-                    ) : (
-                      <bdi>{item.name}</bdi>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
         </>
       )}
-
-      <Panel className={styles.assistant} aria-labelledby="assistant-title">
-        <h2 id="assistant-title">העוזר האישי</h2>
-        <p>בקרוב</p>
-      </Panel>
     </>
   );
 }

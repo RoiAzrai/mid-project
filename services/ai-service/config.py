@@ -1,7 +1,8 @@
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).parent / ".env"
@@ -36,6 +37,59 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str | None = None
     langfuse_log_content: bool = False
+    # Brief and assistant. Nothing here is needed to start: without a URL or the embedding
+    # model ID the new routes fail.
+    records_url: str | None = None
+    appointments_url: str | None = None
+    app_time_zone: str = Field("Asia/Jerusalem", min_length=1)
+    service_timeout_seconds: float = Field(10, gt=0)
+    service_max_tries: int = Field(2, gt=0)
+    bedrock_embedding_model_id: str | None = None
+    rag_chunk_chars: int = Field(800, gt=0)
+    rag_chunk_overlap_chars: int = Field(100, ge=0)
+    rag_records_top_k: int = Field(8, gt=0)
+    rag_handbook_top_k: int = Field(3, gt=0)
+    rag_min_similarity: float = Field(0.30, ge=0, le=1)
+    # Room for the whole tool call (a cut-off one is a ModelErrorException). Greedy decoding
+    # (temperature 0, topK 1) garbled the Hebrew, so the brief samples at 0.2 (decision 27).
+    brief_max_tokens: int = Field(5000, gt=0)
+    brief_temperature: float = Field(0.2, ge=0, le=1)
+    # The brief reads every approved note whole while their text fits in this many characters.
+    # Over it, the newest notes still go whole and the rest of the room is filled by search.
+    # BRIEF_NEWEST_NOTES is also how many of the newest notes the brief must cite.
+    brief_records_max_chars: int = Field(60_000, gt=0)
+    brief_newest_notes: int = Field(3, gt=0)
+    assistant_max_tokens: int = Field(1000, gt=0)
+    assistant_temperature: float = Field(0.1, ge=0, le=1)
+    assistant_max_tool_rounds: int = Field(3, gt=0)
+    assistant_max_messages: int = Field(12, gt=0)
+    # week_appointments: the longest range asked for, and the appointments listed (counts are not capped).
+    assistant_week_max_days: int = Field(14, gt=0)
+    assistant_week_max_items: int = Field(50, gt=0)
+    # next_appointment: how many days ahead it looks.
+    assistant_next_appointment_days: int = Field(30, gt=0)
+    # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
+    handbook_service_secret: SecretStr | None = None
+    handbook_fetch_timeout_seconds: float = Field(5, gt=0)
+    handbook_max_file_bytes: int = Field(200 * 1024, gt=0)
+    handbook_max_files: int = Field(20, gt=0)
+    handbook_max_chunks: int = Field(400, gt=0)
+    handbook_max_section_chars: int = Field(4000, gt=0)
+
+    @field_validator("app_time_zone")
+    @classmethod
+    def check_time_zone(cls, name: str) -> str:
+        try:
+            ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a folder such as "Asia"
+            raise ValueError("not a time zone name, for example Asia/Jerusalem") from None
+        return name
+
+    @model_validator(mode="after")
+    def check_chunking(self) -> "Settings":
+        if self.rag_chunk_overlap_chars >= self.rag_chunk_chars:
+            raise ValueError("RAG_CHUNK_OVERLAP_CHARS must be smaller than RAG_CHUNK_CHARS")
+        return self
 
     @model_validator(mode="after")
     def check_tracing(self) -> "Settings":

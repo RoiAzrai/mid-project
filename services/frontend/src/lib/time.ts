@@ -76,6 +76,11 @@ export function formatLongDate(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("he-IL", { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(date);
 }
 
+/** "יום שלישי, 8 בדצמבר": the weekday and date, without the year. */
+export function formatDayAndMonth(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("he-IL", { timeZone, weekday: "long", day: "numeric", month: "long" }).format(date);
+}
+
 /** "09:41", 24 hours. */
 export function formatClock(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("he-IL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);

@@ -2,6 +2,7 @@
 import Link from "next/link";
 
 import { Alert } from "../../../components/Alert";
+import { PatientAvatar } from "../../../components/PatientAvatar";
 import { EmptyState } from "../../../components/EmptyState";
 import { ApiError } from "../../../lib/api/client";
 import { listPatients } from "../../../lib/api/records";
@@ -37,6 +38,7 @@ export default async function Page() {
           {patients.map((patient) => (
             <li key={patient.patient_id} className={styles.item}>
               <Link className={styles.link} href={`/therapist/patients/${encodeURIComponent(patient.patient_id)}`}>
+                <PatientAvatar gender={patient.gender} />
                 <bdi>{patient.display_name}</bdi>
               </Link>
             </li>
