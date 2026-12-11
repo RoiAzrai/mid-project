@@ -1,20 +1,6 @@
 /* TheraBrief brand tokens: warm paper, tide blue, clay and sage.
    Right-to-left first: logical properties only (inline/block), never left/right. */
 
-/* Self-hosted, SIL Open Font License (public/fonts/OFL-*.txt). No font is fetched at build time. */
-@font-face {
-  font-family: "Assistant";
-  src: url("/fonts/Assistant-Variable.ttf") format("truetype");
-  font-weight: 200 800;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Frank Ruhl Libre";
-  src: url("/fonts/FrankRuhlLibre-Variable.ttf") format("truetype");
-  font-weight: 300 900;
-  font-display: swap;
-}
-
 :root {
   --paper: #fbf5ec; /* app background */
   --surface: #fffdf9; /* cards, inputs */
@@ -38,9 +24,9 @@
   --danger: var(--clay);
   --danger-bg: var(--peach-tint);
 
-  --font-ui: "Assistant", Arial, sans-serif;
-  /* The serif is for greetings and display text only. Patient names use the sans at 700. */
-  --font-name: "Frank Ruhl Libre", "David", serif;
+  /* One font for Hebrew and English everywhere. --font-assistant is set by next/font in layout.tsx. */
+  --font-ui: var(--font-assistant), Assistant, Arial, sans-serif;
+  --font-name: var(--font-ui);
   --text-sm: 0.8125rem;
   --text-md: 1rem;
   --text-lg: 1.25rem;
@@ -171,7 +157,7 @@ input::file-selector-button {
   font-weight: 700;
 }
 
-/* The line under every AI-written text, next to its sources. */
+/* The source line under an AI-written text. */
 .ai-line {
   margin-block: var(--s2) var(--s3);
   color: var(--stone);

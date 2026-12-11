@@ -67,7 +67,7 @@ export type BriefView = {
 };
 
 export const handbookSourceText = (source: Brief["suggestions"][number]["sources"][number]) =>
-  `${source.title} · ${source.section} · גרסה ${source.version}`;
+  `${source.title} · ${source.section}`;
 
 export function briefView(brief: Brief, timeZone: string): BriefView {
   const date: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };

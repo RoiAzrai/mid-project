@@ -46,13 +46,17 @@ describe("the medical sources page", () => {
     expect(page).toContain(SOURCE_TEXT.warning);
   });
 
-  it("lists each file with its name, title, version, size, upload time, uploader and index status", async () => {
+  it("lists each file with its name, title, size, upload time, uploader and index status", async () => {
     const page = await html();
     expect(page).toContain("principles.md");
     expect(page).toContain("עקרונות הטיפול");
     expect(page).toContain("4 KB");
     expect(page).toContain("טעינה ראשונית");
     expect(page).toContain("את/ה");
+    // The version is stored but never shown (owner decision 11-12-2026).
+    expect(page).not.toContain("גרסה");
+    expect(page).not.toContain("2.1");
+    expect(page).not.toContain("medical-source-version");
     // One badge per file, and the column header has the same word.
     expect(page.match(/>במאגר</g)).toHaveLength(3);
   });

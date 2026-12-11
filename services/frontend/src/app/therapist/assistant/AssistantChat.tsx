@@ -7,6 +7,7 @@ import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import buttonStyles from "../../../components/Button.module.css";
 import { EmptyState } from "../../../components/EmptyState";
+import { ReadyQuestions } from "../../../components/ReadyQuestions";
 import { SendHint } from "../../../components/SendHint";
 import { Thinking } from "../../../components/Thinking";
 import {
@@ -16,7 +17,6 @@ import {
   type AssistantAnswer,
   type ChatMessage,
 } from "../../../lib/assistant";
-import { AI_LINE } from "../../../lib/ai-text";
 import { takeHandoff } from "../../../lib/assistant-handoff";
 import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
@@ -104,8 +104,6 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                   {turn.content}
                 </p>
                 {turn.answer && <Attached answer={turn.answer} at={at} />}
-                {/* An attached brief carries its own line, under its sources. */}
-                {turn.answer && !turn.answer.brief && <p className="ai-line">{AI_LINE}</p>}
               </li>
             ))}
           </ol>
@@ -137,13 +135,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
         <Button onClick={send} disabled={waiting} aria-busy={waiting}>
           שליחת ההודעה
         </Button>
-        <div role="group" aria-label="שאלות מוכנות" className={styles.ready}>
-          {READY_QUESTIONS.map((question) => (
-            <Button key={question} variant="secondary" className={styles.chip} onClick={() => submit(question, draft)} disabled={waiting}>
-              {question}
-            </Button>
-          ))}
-        </div>
+        <ReadyQuestions questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />
       </div>
     </section>
   );
@@ -226,7 +218,7 @@ function NextActions({ patientId, name }: { patientId: string; name: string }) {
   const href = `/therapist/patients/${patientId}`;
   return (
     <div className={`${shared.actions} ${styles.next}`}>
-      <a href={href} target="_blank" rel="noopener" className="tap-link">
+      <a href={href} target="_blank" rel="noopener" className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open}`}>
         לדף של {name}
       </a>
       <a

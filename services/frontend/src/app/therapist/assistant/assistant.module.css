@@ -38,15 +38,3 @@ ol.turns {
   justify-items: start;
   margin-block-start: var(--s4);
 }
-
-.ready {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.ready .chip {
-  border-color: transparent;
-  border-radius: var(--radius-pill);
-  background: var(--sidebar);
-}

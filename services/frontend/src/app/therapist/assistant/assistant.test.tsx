@@ -138,14 +138,14 @@ describe("sending a message", () => {
     expect(input(screen).props.value).toBe("");
   });
 
-  // Named: a reply says it was written by the model; the therapist's own message does not.
-  it("puts the AI line under the reply only, signed Togepy", async () => {
+  // Named: a reply is signed Togepy and carries no "made by AI" label (owner decision 11-12-2026).
+  it("signs the reply Togepy and shows no AI label", async () => {
     answer(reply());
     const screen = open();
     await send(screen, "שאלה");
     const [mine, theirs] = messages(screen).map(textOf);
     expect(theirs).toContain("Togepy");
-    expect(theirs).toContain("*נוצר על ידי בינה מלאכותית");
+    expect(theirs).not.toContain("בינה מלאכותית");
     expect(mine).not.toContain("בינה מלאכותית");
   });
 
@@ -193,8 +193,8 @@ describe("sending a message", () => {
     const status = screen.nodes().filter((n) => n.props.role === "status");
     expect(status).toHaveLength(1);
     expect(status[0].props["aria-label"]).toBe("העוזר חושב. זה יכול להימשך עד שתי דקות.");
-    // The dots are decoration only.
-    expect(screen.nodes().filter((n) => n.props["aria-hidden"] === "true")).toHaveLength(1);
+    // The dots are decoration only (the row arrows are svg, also hidden).
+    expect(screen.nodes().filter((n) => n.type !== "svg" && n.props["aria-hidden"] === "true")).toHaveLength(1);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
     await done(screen);
@@ -218,6 +218,13 @@ describe("sending a message", () => {
 });
 
 describe("the ready questions on the assistant screen", () => {
+  it("lists them in one card, one full-width row each, with a left-pointing arrow and 24px of room under send", () => {
+    const css = readFileSync(new URL("../../../components/ReadyQuestions.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.list \{[^}]*margin-block-start: var\(--s5\)/); // --s5 is 24px
+    expect(css).toMatch(/\.list \.row \+ \.row \{[^}]*border-block-start: 1px solid/);
+    expect(css).not.toMatch(/\b(left|right)\b/);
+  });
+
   const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")!;
   const buttons = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
 
@@ -492,7 +499,7 @@ describe("a brief and handbook sources in a reply", () => {
     expect(screen.text()).toContain("נוצר ב-8 בדצמבר 2026, 09:30");
     const box = screen.nodes().find((n) => n.type === "aside")!;
     expect(textOf(box)).toContain(LABEL);
-    expect(textOf(box)).toContain("הכנה לפגישה · לפני הפגישה · גרסה 1.2");
+    expect(textOf(box)).toContain("הכנה לפגישה · לפני הפגישה");
     expect(screen.text()).not.toContain("DOC-ID");
   });
 
@@ -526,7 +533,7 @@ describe("a brief and handbook sources in a reply", () => {
     await send(screen, "מה הנוהל?");
     const box = screen.nodes().find((n) => n.type === "aside")!;
     expect(textOf(box)).toContain(LABEL);
-    expect(textOf(box)).toContain("ביטולים · ביטול מאוחר · גרסה 2.0");
+    expect(textOf(box)).toContain("ביטולים · ביטול מאוחר");
     expect(screen.text()).not.toContain("DOC-ID");
   });
 

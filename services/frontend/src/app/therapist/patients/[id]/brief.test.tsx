@@ -158,13 +158,14 @@ describe("the brief section", () => {
     expect(hidden).toEqual([FIRST, FIRST, SECOND]);
   });
 
-  // Named: a handbook suggestion is labelled and has its document, section and version.
-  it("test_suggestion_has_section_version_and_label", () => {
+  // Named: a handbook suggestion is labelled and has its document and section, not its version.
+  it("test_suggestion_has_section_and_label_but_no_version", () => {
     const screen = shown();
     const box = screen.nodes().find((n) => n.type === "aside")!;
     expect(textOf(box)).toContain(LABEL);
     expect(textOf(box)).toContain("SUGGESTION-ONE");
-    expect(textOf(box)).toContain("הכנה לפגישה · לפני הפגישה · גרסה 1.2");
+    expect(textOf(box)).toContain("הכנה לפגישה · לפני הפגישה");
+    expect(textOf(box)).not.toContain("גרסה");
     expect(textOf(box)).not.toContain("SENTENCE-ONE");
     expect(screen.text()).not.toContain("DOC-ID");
   });

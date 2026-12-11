@@ -19,6 +19,8 @@ export const sourceMaxBytes = (name: string): number => (isPdfName(name) ? SOURC
 
 const NAME_MAX = 96;
 const TITLE_MAX = 200;
+/** The version is not shown or asked for (owner decision 11-12-2026); every upload sends this default. */
+export const DEFAULT_SOURCE_VERSION = "1.0";
 const VERSION_MAX = 20;
 const NAME_FORBIDDEN = /[/\\\u0000-\u001f]/;
 const SOURCE_ID = /^[A-Za-z0-9._-]{1,100}$/;
@@ -32,7 +34,6 @@ export const SOURCE_TEXT = {
   uploading: "מעלה ומעדכן את מאגר המקורות…",
   file: "קובץ (.md, .txt או .pdf)",
   title: "כותרת",
-  version: "גרסה",
   saved: "המסמך נוסף למאגר. העוזר וההכנה לפגישה ישתמשו בו מעכשיו.",
   deleted: "המסמך הוסר. העוזר וההכנה לפגישה לא ישתמשו בו עוד. סיכומים שנשמרו יישארו עם ההפניות שלהם.",
   byYou: "את/ה",

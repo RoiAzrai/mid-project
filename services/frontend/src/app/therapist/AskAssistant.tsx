@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
+import { ReadyQuestions } from "../../components/ReadyQuestions";
 import { SendHint } from "../../components/SendHint";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
@@ -59,13 +60,7 @@ export function AskAssistant() {
       </div>
       <SendHint id="ask-assistant-hint" />
       {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
-      <div role="group" aria-label="שאלות מוכנות" className={styles.askActions}>
-        {READY_QUESTIONS.map((question) => (
-          <Button key={question} variant="secondary" className={styles.chip} onClick={() => ask(question)}>
-            {question}
-          </Button>
-        ))}
-      </div>
+      <ReadyQuestions questions={READY_QUESTIONS} onAsk={ask} />
     </section>
   );
 }

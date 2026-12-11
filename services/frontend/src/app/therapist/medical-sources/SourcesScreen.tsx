@@ -76,7 +76,6 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
               <tr>
                 <th scope="col">שם הקובץ</th>
                 <th scope="col">כותרת</th>
-                <th scope="col">גרסה</th>
                 <th scope="col">גודל</th>
                 <th scope="col">הועלה בתאריך</th>
                 <th scope="col">הועלה על ידי</th>
@@ -93,7 +92,6 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
                     <bdi dir="ltr">{row.name}</bdi>
                   </td>
                   <td>{row.title}</td>
-                  <td>{row.version}</td>
                   <td>{row.sizeText}</td>
                   <td>{row.uploadedText}</td>
                   <td>{row.byText}</td>
@@ -106,7 +104,7 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
                       <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
                         הורדה
                       </Button>
-                      <Button variant="quiet" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
+                      <Button variant="danger" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
                         מחיקה
                       </Button>
                     </div>

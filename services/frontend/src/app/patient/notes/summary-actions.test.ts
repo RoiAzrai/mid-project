@@ -71,7 +71,7 @@ describe("the patient's summary download", () => {
         paragraphs: ["SUMMARY-TEXT", "שורה שנייה"],
         tasks: ["HOMEWORK-ONE"],
         signature: "ד״ר דנה דמו",
-        aiLine: "*נוצר על ידי בינה מלאכותית. מקור: הקלטת הפגישה",
+        aiLine: "מקור: הקלטת הפגישה",
       },
     });
     expect(JSON.stringify(result)).not.toContain("נועה דמו");
