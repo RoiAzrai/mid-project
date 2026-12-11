@@ -11,6 +11,7 @@ import {
   reminderPhase,
   saveChoice,
   SECOND_REMINDER_MINUTES,
+  timeLeftText,
   type Choice,
   type NextSession,
 } from "../../lib/reminder";
@@ -55,6 +56,8 @@ export function SessionReminder() {
   const key = session && appointmentKey(session);
   const choice = session && (readChoice(session) ?? (chosen?.key === key ? chosen.choice : null));
   const phase = session && reminderPhase(session, choice, now);
+  // More than an hour ahead, the hour alone does not say which day.
+  const far = phase !== null && phase.minutes > 60;
 
   function choose(next: Choice) {
     saveChoice(session!, next);
@@ -65,13 +68,23 @@ export function SessionReminder() {
     // Always on the page, so a screen reader announces the card when it appears.
     <div className={styles.corner}>
       <div role="status" className="visually-hidden">
-        {session && phase && `תזכורת: ${phase.name === "soon" ? "הפגישה מתחילה בקרוב" : "פגישה בהמשך"}, בשעה ${session.time}`}
+        {session &&
+          phase &&
+          `תזכורת: ${phase.name === "soon" ? "הפגישה מתחילה בקרוב" : "פגישה בהמשך"}, ${far ? `ב${session.date}, ` : ""}בשעה ${session.time}`}
       </div>
       {session && phase && (
         <aside className={styles.card} aria-label="תזכורת לפני פגישה">
           <p className={styles.when}>
-            הפגישה הבאה מתחילה {phase.minutes === 1 ? "בעוד דקה" : `בעוד ${phase.minutes} דקות`}, בשעה{" "}
-            <bdi dir="ltr">{session.time}</bdi>.
+            {far ? (
+              <>
+                הפגישה הבאה ב{session.date}, בשעה <bdi dir="ltr">{session.time}</bdi>, בעוד {timeLeftText(phase.minutes)}.
+              </>
+            ) : (
+              <>
+                הפגישה הבאה מתחילה {phase.minutes === 1 ? "בעוד דקה" : `בעוד ${phase.minutes} דקות`}, בשעה{" "}
+                <bdi dir="ltr">{session.time}</bdi>.
+              </>
+            )}
           </p>
           <p>{session.briefToday ? "התקציר לפגישה כבר נוצר היום." : "רוצים להכין תקציר לפני הפגישה?"}</p>
           <div className={styles.actions}>

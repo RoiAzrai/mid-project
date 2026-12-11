@@ -91,6 +91,7 @@ describe("settings", () => {
       RECORDINGS_REFRESH_SECONDS: 10,
       AI_TIMEOUT_SECONDS: 120,
       ASSISTANT_MAX_MESSAGES: 12,
+      REMINDER_MINUTES: 60,
       LOGIN_MAX_FAILURES: 5,
       LOGIN_LOCK_MINUTES: 15,
       LOGIN_FAILURE_DELAY_MS: 400,
@@ -141,5 +142,16 @@ describe("ai-service settings (M5)", () => {
     ["AI_TIMEOUT_SECONDS", "0"],
   ])("refuses an invalid %s", (key, value) => {
     expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
+  });
+});
+
+describe("REMINDER_MINUTES", () => {
+  it("is 60 unless set", () => {
+    expect(loadConfig(DEV).REMINDER_MINUTES).toBe(60);
+    expect(loadConfig({ ...DEV, REMINDER_MINUTES: "10080" }).REMINDER_MINUTES).toBe(10080);
+  });
+
+  it.each(["0", "-5", "1.5", "", "week"])("refuses %j", (value) => {
+    expect(() => loadConfig({ ...DEV, REMINDER_MINUTES: value })).toThrow(/REMINDER_MINUTES/);
   });
 });

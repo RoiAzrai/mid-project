@@ -9,9 +9,9 @@ import { listSlots } from "../../lib/api/appointments";
 import { ApiError } from "../../lib/api/client";
 import { getBrief } from "../../lib/api/records";
 import { getConfig } from "../../lib/config";
-import { REMINDER_MINUTES, type NextSession } from "../../lib/reminder";
+import type { NextSession } from "../../lib/reminder";
 import { isPatientId } from "../../lib/therapist-text";
-import { formatClock, formatLongDate } from "../../lib/time";
+import { formatClock, formatDayAndMonth, formatLongDate } from "../../lib/time";
 import { SESSION_COOKIE, settingsFrom, verifyToken } from "../../lib/tokens";
 
 type Result = { ok: true; session: NextSession | null } | { ok: false };
@@ -26,10 +26,10 @@ export async function nextSessionAction(): Promise<Result> {
   const config = getConfig();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token || verifyToken(token, settingsFrom(config))?.role !== "therapist") return NONE;
-  const timeZone = config.APP_TIME_ZONE;
+  const { APP_TIME_ZONE: timeZone, REMINDER_MINUTES: windowMinutes } = config;
   const now = Date.now();
   try {
-    const slots = await listSlots(token, { from: utcText(now), to: utcText(now + REMINDER_MINUTES * 60_000) });
+    const slots = await listSlots(token, { from: utcText(now), to: utcText(now + windowMinutes * 60_000) });
     const [next] = slots
       .filter((slot) => slot.status === "booked" && Date.parse(slot.start_time) > now)
       .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time));
@@ -46,8 +46,10 @@ export async function nextSessionAction(): Promise<Result> {
         slotId: next.slot_id,
         patientId,
         startsAt: Date.parse(next.start_time),
+        date: formatDayAndMonth(new Date(next.start_time), timeZone),
         time: formatClock(new Date(next.start_time), timeZone),
         briefToday: brief !== null && day(new Date(brief.generated_at)) === day(new Date(now)),
+        windowMinutes,
       },
     };
   } catch (error) {

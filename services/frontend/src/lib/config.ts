@@ -21,6 +21,8 @@ const schema = z
     AI_TIMEOUT_SECONDS: z.coerce.number().positive().default(120),
     // The most messages sent to the assistant. Not above ai-service's key of the same name.
     ASSISTANT_MAX_MESSAGES: z.coerce.number().int().positive().default(12),
+    // How long before an appointment the therapist's reminder card starts to show.
+    REMINDER_MINUTES: z.coerce.number().int().positive().default(60),
     COOKIE_SECURE: z.enum(["true", "false"]).transform((value) => value === "true"),
     APP_TIME_ZONE: z.string().min(1).default("Asia/Jerusalem"),
     // How often the patient page reloads while a recording is processing.

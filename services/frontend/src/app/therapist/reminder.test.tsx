@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
 const { SessionReminder } = await import("./SessionReminder");
 const { nextSessionAction } = await import("./reminder-actions");
 const { BriefSection } = await import("./patients/[id]/BriefSection");
-const { putBriefRequest } = await import("../../lib/reminder");
+const { putBriefRequest, timeLeftText } = await import("../../lib/reminder");
 
 /** 14:00 in Asia/Jerusalem. */
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -171,6 +171,92 @@ describe("when the card shows", () => {
   });
 });
 
+describe("with a longer REMINDER_MINUTES", () => {
+  const WEEK = 7 * 24 * 60;
+  /** Two days and three hours ahead: Thursday 17:00. */
+  const FAR = 2 * 24 * 60 + 3 * 60;
+  beforeEach(() => vi.stubEnv("REMINDER_MINUTES", String(WEEK)));
+
+  it("asks for appointments that far ahead", async () => {
+    await nextSessionAction();
+    const query = new URL(fetchMock.mock.calls[0][0]).searchParams;
+    expect(query.get("to")).toBe("2026-12-15T12:00:00Z");
+  });
+
+  it("shows the weekday, date, hour and time left of an appointment days ahead", async () => {
+    slots = [slot(FAR)];
+    const screen = await open();
+    expect(textOf(card(screen)!)).toContain("הפגישה הבאה ביום חמישי, 10 בדצמבר, בשעה 17:00, בעוד יומיים ו-3 שעות.");
+    expect(actions(screen)).toEqual([PREPARE, SNOOZE, CLOSE]);
+    expect(screen.nodes().some((n) => n.props.role === "status" && textOf(n).includes("ביום חמישי, 10 בדצמבר, בשעה 17:00"))).toBe(true);
+  });
+
+  it("shows hours and minutes on the same day", async () => {
+    slots = [slot(135)];
+    expect(textOf(card(await open())!)).toContain("הפגישה הבאה ביום שלישי, 8 בדצמבר, בשעה 16:15, בעוד שעתיים ו-15 דקות.");
+  });
+
+  it("changes to the short text 60 minutes before", async () => {
+    slots = [slot(61)];
+    const screen = await open();
+    expect(textOf(card(screen)!)).toContain("בעוד שעה ודקה.");
+    await wait(1);
+    expect(textOf(card(screen)!)).toContain("הפגישה הבאה מתחילה בעוד 60 דקות, בשעה 15:01.");
+    expect(textOf(card(screen)!)).not.toContain("בדצמבר");
+  });
+
+  it("is not shown before the window, and appears when it opens", async () => {
+    slots = [slot(WEEK + 2)];
+    const screen = await open();
+    expect(card(screen)).toBeUndefined();
+    await wait(2);
+    expect(card(screen)).toBeDefined();
+  });
+
+  /** A later visit, with a login of that time. */
+  const openAt = (minutes: number) => {
+    vi.setSystemTime(NOW + minutes * MINUTE);
+    token = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS, Date.now());
+    return open();
+  };
+
+  it("keeps a close for a far appointment until it starts, also after another choice", async () => {
+    slots = [slot(FAR)];
+    (await open()).click(CLOSE);
+    slots = [slot(30)]; // a nearer one is booked, and closing it rewrites the saved choices
+    (await open()).click(CLOSE);
+    slots = [slot(FAR)];
+    expect(card(await openAt(24 * 60))).toBeUndefined();
+    expect(card(await openAt(FAR - 5))).toBeUndefined();
+    // The appointment is still there to show: only the saved choice hides it.
+    expect(await nextSessionAction()).toMatchObject({ session: { slotId: `slot-${FAR}` } });
+  });
+
+  it("keeps a snooze for a far appointment until 10 minutes before it", async () => {
+    slots = [slot(FAR)];
+    (await open()).click(SNOOZE);
+    expect(card(await openAt(FAR - 11))).toBeUndefined();
+    expect(actions(await openAt(FAR - 10))).toEqual([PREPARE, CLOSE]);
+  });
+
+  it.each([
+    [61, "שעה ודקה"],
+    [62, "שעה ושתי דקות"],
+    [120, "שעתיים"],
+    [185, "3 שעות ו-5 דקות"],
+    [1439, "23 שעות ו-59 דקות"],
+    [1440, "יום"],
+    [1500, "יום ושעה"],
+    [1559, "יום ושעה"],
+    [2880, "יומיים"],
+    [3000, "יומיים ושעתיים"],
+    [WEEK, "7 ימים"],
+    [WEEK - 60, "6 ימים ו-23 שעות"],
+  ])("says %i minutes as %s", (minutes, text) => {
+    expect(timeLeftText(minutes)).toBe(text);
+  });
+});
+
 describe("the choice is remembered for the appointment", () => {
   it("snooze hides the card until 10 minutes before, also after a reload", async () => {
     slots = [slot(45)];
@@ -278,7 +364,15 @@ describe("the check", () => {
     const result = await nextSessionAction();
     expect(result).toEqual({
       ok: true,
-      session: { slotId: "slot-45", patientId: "patient-1", startsAt: NOW + 45 * MINUTE, time: "14:45", briefToday: false },
+      session: {
+        slotId: "slot-45",
+        patientId: "patient-1",
+        startsAt: NOW + 45 * MINUTE,
+        date: "יום שלישי, 8 בדצמבר",
+        time: "14:45",
+        briefToday: false,
+        windowMinutes: 60,
+      },
     });
     const urls = fetchMock.mock.calls.map(([url]) => new URL(url).pathname);
     expect(urls).toEqual(["/slots", "/patients/patient-1/brief"]);
