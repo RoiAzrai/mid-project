@@ -8,19 +8,12 @@ import { Button } from "../../components/Button";
 import { SendHint } from "../../components/SendHint";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
+import { READY_QUESTIONS } from "../../lib/ready-questions";
 import { isSendKey } from "../../lib/send-key";
 import styles from "./home.module.css";
 
 export const ASSISTANT_PATH = "/therapist/assistant";
 export const HANDOFF_FAILED = "לא הצלחנו להעביר את ההודעה לעוזר. אפשר לפתוח את העוזר מתפריט הניווט ולכתוב שם.";
-
-/** Each is answered by a tool the assistant already has. "נוהל" makes it search the handbook. */
-const READY_QUESTIONS = [
-  "מה היום שלי?",
-  "מי המטופל הבא?",
-  "אילו סיכומים מהשבוע מחכים לאישור?",
-  "מה הנוהל לביטול פגישה?",
-];
 
 /** The home page sends nothing itself: the message goes to the assistant screen, which sends it. */
 export function AskAssistant() {

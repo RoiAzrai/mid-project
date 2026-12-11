@@ -17,6 +17,7 @@ import {
 } from "../../../lib/assistant";
 import { takeHandoff } from "../../../lib/assistant-handoff";
 import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
+import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { isSendKey } from "../../../lib/send-key";
 import { BriefText } from "../patients/[id]/BriefSection";
 import { NoteForm } from "../patients/[id]/new/NoteForm";
@@ -47,17 +48,18 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     submit(draft.trim());
   }
 
-  function submit(content: string) {
+  /** `keep` stays in the input: a ready question does not replace what was typed. */
+  function submit(content: string, keep = "") {
     if (!content || running.current) return;
     running.current = true;
     const asked: Turn[] = [...turns, { role: "user", content }];
     const takeBack = (message: string) => {
       setTurns(turns);
-      setDraft(content);
+      setDraft(keep || content);
       setError(message);
     };
     setTurns(asked);
-    setDraft("");
+    setDraft(keep);
     setError(null);
     setWaiting(true);
     // Not inside a transition: a long wait would hold back navigation.
@@ -129,6 +131,13 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
         <Button onClick={send} disabled={waiting} aria-busy={waiting}>
           שליחת ההודעה
         </Button>
+        <div role="group" aria-label="שאלות מוכנות" className={styles.ready}>
+          {READY_QUESTIONS.map((question) => (
+            <Button key={question} variant="secondary" onClick={() => submit(question, draft)} disabled={waiting}>
+              {question}
+            </Button>
+          ))}
+        </div>
       </div>
     </section>
   );

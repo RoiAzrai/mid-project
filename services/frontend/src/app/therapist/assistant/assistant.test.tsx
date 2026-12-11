@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
 import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
@@ -201,6 +202,72 @@ describe("sending a message", () => {
     await send(screen, "שאלה");
     expect(textOf(messages(screen)[1])).toContain('<img src="x" onerror="alert(1)">');
     expect(screen.nodes().some((n) => n.type === "img" || "dangerouslySetInnerHTML" in n.props)).toBe(false);
+  });
+});
+
+describe("the ready questions on the assistant screen", () => {
+  const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")!;
+  const buttons = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
+
+  it("shows the four questions below the input, before and after an answer", async () => {
+    answer(reply());
+    const screen = open();
+    const isBelowTheInput = () => {
+      const types = screen.nodes();
+      expect(group(screen).children.map(textOf)).toEqual(READY_QUESTIONS);
+      expect(types.findIndex((n) => n.props.role === "group")).toBeGreaterThan(types.findIndex((n) => n.type === "textarea"));
+    };
+    isBelowTheInput();
+    await send(screen, "שאלה");
+    isBelowTheInput();
+  });
+
+  it.each(READY_QUESTIONS)("sends %s in the current conversation", async (question) => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "ראשונה");
+    screen.click(question);
+    await done(screen);
+    expect(sent().messages.map((m) => m.content)).toEqual(["ראשונה", "REPLY-ONE", question]);
+    expect(messages(screen)).toHaveLength(4);
+  });
+
+  it("disables them while waiting and sends one request for a double click", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    const onClick = screen.find(READY_QUESTIONS[0])!.props.onClick as () => void;
+    onClick();
+    onClick(); // a second click before the screen renders again
+    expect(buttons(screen).map((b) => b.props.disabled)).toEqual([true, true, true, true]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(buttons(screen).map((b) => b.props.disabled)).toEqual([false, false, false, false]);
+  });
+
+  it("keeps what was typed in the input", async () => {
+    answer(reply());
+    const screen = open();
+    type(screen, "טיוטה");
+    screen.click(READY_QUESTIONS[0]);
+    await done(screen);
+    expect(sent().messages.map((m) => m.content)).toEqual([READY_QUESTIONS[0]]);
+    expect(input(screen).props.value).toBe("טיוטה");
+  });
+
+  it.each([
+    ["an empty input gets the question back", "", READY_QUESTIONS[0]],
+    ["a typed draft is not replaced", "טיוטה", "טיוטה"],
+  ])("after a failure, %s", async (_, draft, left) => {
+    answer({}, 502);
+    const screen = open();
+    type(screen, draft);
+    screen.click(READY_QUESTIONS[0]);
+    await done(screen);
+    expect(alertText(screen)).toBe(FAILED);
+    expect(input(screen).props.value).toBe(left);
   });
 });
 
