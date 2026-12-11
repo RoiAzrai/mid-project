@@ -43,7 +43,9 @@ export default async function PatientHome() {
                 <li key={appointment.slot_id} className={styles.item}>
                   <div className={styles.when}>
                     <span className={styles.day}>{when.day}</span>
-                    <span className={styles.range}>{when.range}</span>
+                    <span className={styles.range}>
+                      <bdi dir="ltr">{when.range}</bdi>
+                    </span>
                   </div>
                   <div className={styles.tools}>
                     <CalendarLinks

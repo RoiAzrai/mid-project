@@ -2,8 +2,8 @@
 .card {
   inline-size: 100%;
   padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
@@ -20,7 +20,7 @@
 
 .item {
   padding-block: var(--s4);
-  border-block-start: 0.5px solid var(--rule);
+  border-block-start: 1px solid var(--rule);
 }
 
 .when {

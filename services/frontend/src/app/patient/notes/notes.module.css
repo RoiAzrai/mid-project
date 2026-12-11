@@ -2,13 +2,24 @@
 .card {
   inline-size: 100%;
   padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
 .head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
   margin-block-end: var(--s5);
+}
+
+.art {
+  flex: none;
+  inline-size: 11rem;
+  block-size: 6.5rem;
+  border-radius: var(--radius-card);
 }
 
 .hint {
@@ -80,6 +91,10 @@
 @media (max-width: 52rem) {
   .card {
     padding: var(--s4);
+  }
+
+  .art {
+    display: none;
   }
 
   .row {

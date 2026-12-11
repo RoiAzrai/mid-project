@@ -1,5 +1,5 @@
 // Browser only: turns the rendered summary page into an A4 PDF file. The libraries load on the first
-// download, not with the page. The text is drawn as an image, so the Heebo type and the logo come out as
+// download, not with the page. The text is drawn as an image, so the type and the logo come out as
 // they look on screen; the PDF's text cannot be selected or searched.
 export const PAGE_MARGIN_TOP_MM = 14;
 export const PAGE_MARGIN_BOTTOM_MM = 16;
@@ -47,7 +47,7 @@ function loadImage(source: string): Promise<HTMLImageElement> {
 /** The summary page, as an A4 PDF. The node is measured as it is laid out. */
 export async function renderSummaryPdf(node: HTMLElement): Promise<Blob> {
   const [{ toPng }, { jsPDF }] = await Promise.all([import("html-to-image"), import("jspdf")]);
-  await document.fonts.ready; // Heebo must be loaded before the page is drawn
+  await document.fonts.ready; // the fonts must be loaded before the page is drawn
   const box = node.getBoundingClientRect();
   const image = await loadImage(await toPng(node, { pixelRatio: PIXEL_RATIO, backgroundColor: "#ffffff", cacheBust: false }));
 

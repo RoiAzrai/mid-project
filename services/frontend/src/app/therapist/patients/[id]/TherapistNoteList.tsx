@@ -9,6 +9,7 @@ import { Button } from "../../../../components/Button";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
+import { AI_FROM_BRIEF_LINE } from "../../../../lib/ai-text";
 import {
   MAX_NOTE_LENGTH,
   NOTE_DELETE_TEXT,
@@ -106,7 +107,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
         {note.fromBrief && <Badge>נוצר מתקציר</Badge>}
         {note.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}
         <Button
-          variant="secondary"
+          variant="quiet"
           className={styles.toggle}
           onClick={() => setOpen(!open)}
           aria-expanded={open}
@@ -143,6 +144,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
                 </p>
               </div>
             )}
+            {note.fromBrief && <p className="ai-line">{AI_FROM_BRIEF_LINE}</p>}
             {note.printable && (
               <DownloadSummaryButton
                 ariaLabel={`הורדת הסיכום כ-PDF: ${note.title}`}
@@ -272,10 +274,12 @@ type ShareProps = {
   asking: boolean;
   setAsking: (asking: boolean) => void;
   publish: (published: boolean) => void;
+  /** Set where sharing is the card's main action. */
+  primary?: boolean;
 };
 
 /** Share with the patient (asks first) or stop sharing. Also used for an approved recording summary. */
-export function ShareControl({ title, published, pending, asking, setAsking, publish }: ShareProps) {
+export function ShareControl({ title, published, pending, asking, setAsking, publish, primary = false }: ShareProps) {
   return (
     <div className={styles.share}>
       {published ? (
@@ -293,7 +297,7 @@ export function ShareControl({ title, published, pending, asking, setAsking, pub
           </Button>
         </div>
       ) : (
-        <Button variant="secondary" onClick={() => setAsking(true)} aria-label={`שיתוף עם המטופל/ת: ${title}`}>
+        <Button variant={primary ? "primary" : "secondary"} onClick={() => setAsking(true)} aria-label={`שיתוף עם המטופל/ת: ${title}`}>
           שיתוף עם המטופל/ת
         </Button>
       )}

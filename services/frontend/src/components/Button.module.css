@@ -3,19 +3,19 @@
   align-items: center;
   justify-content: center;
   gap: var(--s2);
-  min-block-size: 2.75rem; /* a comfortable touch target */
+  min-block-size: var(--tap);
   padding-block: var(--s2);
   padding-inline: var(--s5);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
 }
 
 .button:disabled {
   cursor: progress;
-  opacity: 0.7;
+  opacity: 0.6;
 }
 
 .primary {
@@ -31,16 +31,15 @@
 
 .secondary {
   background: var(--surface);
-  border-color: var(--harbor);
+  border-color: var(--button-line);
   color: var(--harbor);
 }
 
 .secondary:hover:not(:disabled) {
-  background: var(--paper);
+  background: var(--mist);
 }
 
 .quiet {
-  min-block-size: auto;
   padding-inline: var(--s2);
   background: transparent;
   color: var(--harbor);

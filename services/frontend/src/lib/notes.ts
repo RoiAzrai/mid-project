@@ -2,7 +2,8 @@
 // Note text is clinical: it is never logged and never put in a URL. A note's id is only the link target.
 import type { PatientNote } from "./api/schemas";
 
-export type Summary = { noteId: string; title: string; text: string; homework: string | null };
+/** `ai`: the text was written by the model from a recording. */
+export type Summary = { noteId: string; title: string; text: string; homework: string | null; ai?: true };
 
 /** A note the patient sees in the list: their own, a written note or a recording summary with text. */
 export function isListed(note: PatientNote, patientId: string): boolean {
@@ -37,6 +38,7 @@ export function patientSummaries(notes: PatientNote[], patientId: string, timeZo
       title: `סיכום מתאריך ${longDate.format(new Date(note.created_at))}${shared ? ` (${number})` : ""}`,
       text: note.text ?? "",
       homework: note.homework?.trim() ? note.homework : null,
+      ...(note.type === "audio" && { ai: true as const }),
     };
   });
 }

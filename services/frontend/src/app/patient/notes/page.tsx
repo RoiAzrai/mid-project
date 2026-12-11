@@ -1,6 +1,7 @@
 // The patient's shared summaries. Clinical text: never logged, never cached, never in the URL or metadata.
 import { Alert } from "../../../components/Alert";
 import { EmptyState } from "../../../components/EmptyState";
+import { StillWater } from "../../../components/Illustrations";
 import { ApiError } from "../../../lib/api/client";
 import { listPublishedNotes } from "../../../lib/api/records";
 import { getConfig } from "../../../lib/config";
@@ -26,13 +27,17 @@ export default async function Page() {
   return (
     <section className={styles.card} aria-labelledby="notes-title">
       <header className={styles.head}>
-        <h1 id="notes-title">הסיכומים שלי</h1>
-        <p className={styles.hint}>סיכומים ששותפו איתך</p>
+        <div>
+          <h1 id="notes-title">הסיכומים שלי</h1>
+          <p className={styles.hint}>סיכומים ששותפו איתך</p>
+        </div>
+        {/* An empty list has its own scene: one per screen. */}
+        {summaries && summaries.length > 0 && <StillWater className={styles.art} />}
       </header>
       {summaries === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את הסיכומים. נסו שוב בעוד רגע.</Alert>
       ) : summaries.length === 0 ? (
-        <EmptyState>עדיין לא שותפו איתך סיכומים.</EmptyState>
+        <EmptyState art>עדיין לא שותפו איתך סיכומים.</EmptyState>
       ) : (
         <NoteList summaries={summaries} />
       )}

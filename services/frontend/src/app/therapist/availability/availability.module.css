@@ -19,7 +19,7 @@
 }
 
 .actions button {
-  min-block-size: 2rem;
+  min-block-size: var(--tap);
   padding-block: var(--s1);
   padding-inline: var(--s2);
   font-size: var(--text-sm);

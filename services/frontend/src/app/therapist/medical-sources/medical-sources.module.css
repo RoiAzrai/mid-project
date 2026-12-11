@@ -1,8 +1,8 @@
 .card {
   inline-size: 100%;
   padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
@@ -21,7 +21,8 @@
   margin: 0;
   padding-block: var(--s2);
   padding-inline: var(--s3);
-  border-inline-start: 4px solid var(--danger);
+  border: 1px solid var(--peach);
+  border-radius: var(--radius-control);
   background: var(--danger-bg);
   font-weight: 600;
   text-align: start;
@@ -46,15 +47,6 @@
   align-items: end;
 }
 
-.fileField {
-  display: grid;
-  gap: var(--s1);
-}
-
-.label {
-  font-weight: 600;
-}
-
 .uploadAction {
   display: flex;
   justify-content: flex-start;
@@ -65,6 +57,7 @@
 }
 
 .hint summary {
+  align-content: center;
   cursor: pointer;
   font-weight: 600;
 }
@@ -84,7 +77,9 @@
   white-space: pre-wrap;
 }
 
+/* Positioned, so the hidden header label scrolls with the table instead of widening the page. */
 .tableWrap {
+  position: relative;
   overflow-x: auto;
 }
 

@@ -88,7 +88,9 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
       {picked?.cell.state === "mine" && picked.cell.slotId && (
         <div ref={panel} tabIndex={-1} className={styles.confirm}>
           <Panel aria-label="ביטול תור קיים">
-            <p className={styles.confirmText}>התור שלך: {cellWhen(picked)}</p>
+            <p className={styles.confirmText}>
+              התור שלך: {cellDay(picked)}, <bdi dir="ltr">{cellRange(picked)}</bdi>
+            </p>
             <div className={styles.actions}>
               {/* Keyed by slot: another appointment starts again at the first step. */}
               <CancelControl

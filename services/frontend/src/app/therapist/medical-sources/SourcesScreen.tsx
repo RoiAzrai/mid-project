@@ -100,13 +100,16 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
                   <td>
                     <Badge tone="success">{SOURCE_TEXT.inIndex}</Badge>
                   </td>
-                  <td className={styles.rowActions}>
-                    <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
-                      הורדה
-                    </Button>
-                    <Button variant="quiet" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
-                      מחיקה
-                    </Button>
+                  <td>
+                    {/* The flex box is inside the cell: a flex cell no longer lines up with its row. */}
+                    <div className={styles.rowActions}>
+                      <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
+                        הורדה
+                      </Button>
+                      <Button variant="quiet" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
+                        מחיקה
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}

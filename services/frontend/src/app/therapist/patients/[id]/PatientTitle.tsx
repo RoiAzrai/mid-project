@@ -15,7 +15,7 @@ export const focusTitleOnArrival = () => {
 export function PatientTitle({ name, gender }: { name: string; gender: PatientGender | null }) {
   return (
     <div className={styles.nameRow}>
-      <PatientAvatar gender={gender} />
+      <PatientAvatar gender={gender} name={name} />
       <h1
         id={PATIENT_TITLE_ID}
         tabIndex={-1}

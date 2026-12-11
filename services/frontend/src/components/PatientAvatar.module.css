@@ -1,7 +1,7 @@
-/* Soft, low-saturation tints. Each one keeps the silhouette at 4.5:1 or better. */
+/* Brand tints. Each one keeps the initials or silhouette at 4.5:1 or better. */
 .avatar {
-  --avatar-bg: #e9ecec;
-  --avatar-fg: #5a6872;
+  --avatar-bg: #e6efea;
+  --avatar-fg: #3f6b5e;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -13,18 +13,18 @@
 }
 
 .female {
-  --avatar-bg: #f3e6ea;
-  --avatar-fg: #8a5a6b;
+  --avatar-bg: #fce8d8;
+  --avatar-fg: #8c4526;
 }
 
 .male {
-  --avatar-bg: #e3ecf2;
-  --avatar-fg: #3f6a86;
+  --avatar-bg: #dce7ea;
+  --avatar-fg: #2e5363;
 }
 
 .unknown {
-  --avatar-bg: #e9ecec;
-  --avatar-fg: #5a6872;
+  --avatar-bg: #e6efea;
+  --avatar-fg: #3f6b5e;
 }
 
 .sm {
@@ -45,4 +45,10 @@
 
 .hair {
   fill: currentColor;
+}
+
+.initials {
+  font-size: var(--text-md);
+  font-weight: 700;
+  line-height: 1;
 }

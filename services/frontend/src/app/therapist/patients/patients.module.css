@@ -1,20 +1,40 @@
 .card {
   inline-size: 100%;
-  padding: var(--s5);
-  border: 0.5px solid var(--rule);
-  border-radius: 12px;
-  background: var(--surface);
 }
 
 .head {
   margin-block-end: var(--s5);
 }
 
+.search {
+  inline-size: min(100%, 22rem);
+  min-block-size: 3rem;
+  padding-inline: var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.noMatch {
+  color: var(--stone);
+}
+
+.noMatch:not(:empty) {
+  margin-block-start: var(--s4);
+}
+
 .list {
-  margin: 0;
+  margin: var(--s4) 0 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
-  border-block-start: 1px solid var(--rule);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.list:empty {
+  display: none;
 }
 
 .item {
@@ -28,23 +48,21 @@
 .link {
   display: flex;
   align-items: center;
-  min-block-size: 2.75rem;
+  min-block-size: 4rem;
   padding-block: var(--s3);
-  padding-inline: var(--s2);
-  gap: var(--s3);
-  color: var(--harbor);
+  padding-inline: var(--s5);
+  gap: var(--s4);
+  color: var(--ink);
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 700;
   overflow-wrap: anywhere;
   text-decoration: none;
 }
 
 .link:hover {
-  background: var(--paper);
+  background: var(--mist);
 }
 
-@media (max-width: 52rem) {
-  .card {
-    padding: var(--s4);
-  }
+.link:focus-visible {
+  outline-offset: -3px;
 }

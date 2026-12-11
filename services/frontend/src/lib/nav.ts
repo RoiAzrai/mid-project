@@ -15,7 +15,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: "/therapist", text: "מסך ראשי" },
     { href: "/therapist/schedule", text: "סיכום שבועי" },
     { href: "/therapist/patients", text: "מטופלים וסיכומים" },
-    { href: "/therapist/assistant", text: "העוזר האישי" },
+    { href: "/therapist/assistant", text: "Togepy" },
     { href: "/therapist/availability", text: "עריכת זמינות", section: "אפשרויות" },
     { href: "/therapist/medical-sources", text: "ניהול מקורות רפואיים", section: "אפשרויות" },
   ],

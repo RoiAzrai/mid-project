@@ -16,6 +16,7 @@ import {
   type AssistantAnswer,
   type ChatMessage,
 } from "../../../lib/assistant";
+import { AI_LINE } from "../../../lib/ai-text";
 import { takeHandoff } from "../../../lib/assistant-handoff";
 import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
@@ -90,19 +91,21 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   }
 
   return (
-    <section className={shared.card} aria-label="שיחה עם העוזר">
+    <section className={shared.card} aria-label="שיחה עם Togepy">
       <div role="log">
-        {turns.length === 0 && <EmptyState>{ASSISTANT_MESSAGES.intro}</EmptyState>}
+        {turns.length === 0 && <EmptyState art>{ASSISTANT_MESSAGES.intro}</EmptyState>}
         {turns.length > 0 && (
-          <ol className={shared.list}>
+          <ol className={`${shared.list} ${styles.turns}`}>
             {turns.map((turn, at) => (
               <li key={at} data-role={turn.role} className={`${shared.item} ${styles[turn.role]}`}>
-                <p className={shared.speaker}>{turn.role === "user" ? "אני" : "העוזר"}</p>
+                <p className={shared.speaker}>{turn.role === "user" ? "אני" : "Togepy"}</p>
                 {/* Plain text only: a reply is never read as HTML. */}
                 <p dir="auto" className={shared.text}>
                   {turn.content}
                 </p>
                 {turn.answer && <Attached answer={turn.answer} at={at} />}
+                {/* An attached brief carries its own line, under its sources. */}
+                {turn.answer && !turn.answer.brief && <p className="ai-line">{AI_LINE}</p>}
               </li>
             ))}
           </ol>
@@ -136,7 +139,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
         </Button>
         <div role="group" aria-label="שאלות מוכנות" className={styles.ready}>
           {READY_QUESTIONS.map((question) => (
-            <Button key={question} variant="secondary" onClick={() => submit(question, draft)} disabled={waiting}>
+            <Button key={question} variant="secondary" className={styles.chip} onClick={() => submit(question, draft)} disabled={waiting}>
               {question}
             </Button>
           ))}
@@ -169,7 +172,7 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
                 </Button>
               )}
               {/* A new tab: leaving the page would lose the conversation, which is not stored. */}
-              <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener">
+              <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener" className="tap-link">
                 לדף המטופל/ת
               </a>
             </div>
@@ -223,7 +226,7 @@ function NextActions({ patientId, name }: { patientId: string; name: string }) {
   const href = `/therapist/patients/${patientId}`;
   return (
     <div className={`${shared.actions} ${styles.next}`}>
-      <a href={href} target="_blank" rel="noopener">
+      <a href={href} target="_blank" rel="noopener" className="tap-link">
         לדף של {name}
       </a>
       <a

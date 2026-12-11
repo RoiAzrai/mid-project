@@ -1,0 +1,85 @@
+// Named rule: every AI-written text says so, next to its sources. A text a person wrote never does.
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { BriefText } from "../app/therapist/patients/[id]/BriefSection";
+import { NoteItem } from "../app/patient/notes/NoteItem";
+import { SummaryDocument } from "../components/summary/SummaryDocument";
+import { AI_FROM_BRIEF_LINE, AI_LINE, AI_RECORDING_LINE } from "./ai-text";
+import type { Note, PatientNote } from "./api/schemas";
+import { briefView } from "./brief";
+import { patientSummaries } from "./notes";
+import { patientSummaryPrint, summaryPrint } from "./summary-print";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+
+const TZ = "Asia/Jerusalem";
+const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
+const note = (over: Partial<Note> = {}): Note => ({
+  note_id: NOTE_ID,
+  patient_id: "patient-1",
+  type: "written",
+  status: "approved",
+  text: "תוכן לדוגמה",
+  homework: null,
+  s3_key: null,
+  published: true,
+  created_at: "2026-12-01T09:00:00+00:00",
+  updated_at: "2026-12-01T09:00:00+00:00",
+  appointment_id: null,
+  attempt: null,
+  failed_stage: null,
+  error_code: null,
+  files_deleted_at: null,
+  edited_at: null,
+  from_brief: false,
+  ...over,
+});
+const patientNote = (type: PatientNote["type"]): PatientNote => ({
+  note_id: NOTE_ID,
+  patient_id: "patient-1",
+  type,
+  text: "תוכן לדוגמה",
+  homework: null,
+  created_at: "2026-12-01T09:00:00+00:00",
+});
+const therapistPdf = (over: Partial<Note>) => summaryPrint(note(over), { patientName: "נועה דמו", therapistName: "דנה דמו", timeZone: TZ });
+
+describe("the AI line", () => {
+  it("is under a brief, after its list of sources", () => {
+    const brief = briefView(
+      {
+        status: "ok",
+        generated_at: "2026-12-08T07:30:00Z",
+        prompt_version: "brief-v1",
+        record_sentences: [{ text: "SENTENCE", sources: [{ note_id: NOTE_ID, note_date: "2026-12-01" }] }],
+        suggestions: [],
+      },
+      TZ,
+    );
+    const html = renderToStaticMarkup(<BriefText brief={brief} noteIds={[NOTE_ID]} />);
+    expect(html).toContain(AI_LINE);
+    expect(html.indexOf('aria-label="מקורות"')).toBeLessThan(html.indexOf(AI_LINE));
+  });
+
+  it.each([
+    ["audio", true],
+    ["written", false],
+  ] as const)("is on a patient's %s summary: %s", (type, shown) => {
+    const [summary] = patientSummaries([patientNote(type)], "patient-1", TZ);
+    const html = renderToStaticMarkup(<NoteItem summary={summary} open onToggle={() => {}} />);
+    expect(html.includes(AI_RECORDING_LINE)).toBe(shown);
+  });
+
+  it("is in the downloaded PDF of a recording summary, and of a summary saved from a brief", () => {
+    expect(therapistPdf({ type: "audio" }).aiLine).toBe(AI_RECORDING_LINE);
+    expect(therapistPdf({ from_brief: true }).aiLine).toBe(AI_FROM_BRIEF_LINE);
+    expect(renderToStaticMarkup(<SummaryDocument doc={therapistPdf({ type: "audio" })} />)).toContain(AI_RECORDING_LINE);
+    expect(patientSummaryPrint(patientNote("audio"), { therapistName: null, timeZone: TZ }).aiLine).toBe(AI_RECORDING_LINE);
+  });
+
+  it("is not on a summary the therapist wrote", () => {
+    expect(therapistPdf({}).aiLine).toBeUndefined();
+    expect(renderToStaticMarkup(<SummaryDocument doc={therapistPdf({})} />)).not.toContain("בינה מלאכותית");
+  });
+});

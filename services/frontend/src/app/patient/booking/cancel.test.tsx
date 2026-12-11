@@ -67,6 +67,8 @@ describe("cancelling from the booking grid", () => {
     view.click(NINE);
     expect(panelOpen(view)).toBe(true);
     expect(view.text()).toContain("התור שלך: יום חמישי, 10 בדצמבר, 09:00–09:50");
+    // Its own left-to-right run, so the start reads first.
+    expect(view.nodes().some((n) => n.type === "bdi" && n.props.dir === "ltr" && textOf(n) === "09:00–09:50")).toBe(true);
     expect(view.find("קביעת התור")).toBeUndefined();
     expect(view.find(NINE)!.props["aria-pressed"]).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();

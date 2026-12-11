@@ -1,4 +1,5 @@
-// The therapist's home: today's appointments as a one-column grid and a list. Patient names are never logged.
+// The therapist's home: who and when (greeting, next appointment), the assistant, then today's grid, closed
+// until opened. Patient names are never logged.
 import Link from "next/link";
 import { Fragment } from "react";
 
@@ -21,6 +22,8 @@ import { withSession } from "../../lib/session";
 import { addDays, weekRange, zonedParts } from "../../lib/week";
 import { AskAssistant } from "./AskAssistant";
 import styles from "./home.module.css";
+import { loadNextSession } from "./next-session-data";
+import { NextSessionCard } from "./NextSessionCard";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +39,7 @@ export default async function TherapistHome() {
   const date = zonedParts(now.toISOString(), timeZone)!.date;
 
   // day is null when it could not be loaded.
-  const { session, day } = await withSession("therapist", async (session) => {
+  const { session, day, next } = await withSession("therapist", async (session) => {
     try {
       // From today 00:00 to tomorrow 00:00 in the zone.
       const range = { from: weekRange(date, timeZone).from, to: weekRange(addDays(date, 1), timeZone).from };
@@ -44,6 +47,7 @@ export default async function TherapistHome() {
       const input = { timeZone, slots, patients };
       return {
         session,
+        next: await loadNextSession(session.token, patients, now, timeZone),
         day: {
           appointments: todayPatients({ date, ...input }),
           grid: buildScheduleGrid({ dates: [date], now, ...input }),
@@ -51,7 +55,7 @@ export default async function TherapistHome() {
         },
       };
     } catch (error) {
-      if (error instanceof ApiError && error.kind !== "unauthorized") return { session, day: null };
+      if (error instanceof ApiError && error.kind !== "unauthorized") return { session, day: null, next: null };
       throw error; // a 401 goes to /login
     }
   });
@@ -61,33 +65,33 @@ export default async function TherapistHome() {
 
   return (
     <>
+      <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone}>
+        {day && (
+          <p className={styles.bounds}>
+            {bounds ? isolateTimes(boundsText(bounds)) : working ? "אין פגישות מתוכננות היום" : "אין פגישות היום"}
+            {!working && (
+              <>
+                {" "}
+                <Link href="/therapist/schedule">לסיכום השבוע</Link>
+              </>
+            )}
+          </p>
+        )}
+      </Greeting>
+
+      {next && <NextSessionCard {...next} />}
       <AskAssistant />
-      <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone} />
 
       {day === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את פגישות היום. נסו שוב בעוד רגע.</Alert>
+      ) : working ? (
+        <details className={styles.card}>
+          <summary className={styles.todayTitle}>לוח היום</summary>
+          <ScheduleGrid days={day.grid} caption="לוח היום" />
+          <OffGridNote appointments={day.offGrid} />
+        </details>
       ) : (
-        <>
-          {bounds ? (
-            <p className={styles.bounds}>{isolateTimes(boundsText(bounds))}</p>
-          ) : (
-            <p className={styles.bounds}>{working ? "אין פגישות מתוכננות היום" : "אין פגישות היום"}</p>
-          )}
-
-          {working ? (
-            <div className={styles.card}>
-              <ScheduleGrid days={day.grid} caption="לוח היום" />
-              <OffGridNote appointments={day.offGrid} />
-            </div>
-          ) : (
-            <>
-              <OffGridNote appointments={day.offGrid} />
-              <p>
-                <Link href="/therapist/schedule">לסיכום השבוע</Link>
-              </p>
-            </>
-          )}
-        </>
+        <OffGridNote appointments={day.offGrid} />
       )}
     </>
   );

@@ -19,7 +19,7 @@ describe("sidebar items", () => {
       ["/therapist", "מסך ראשי"],
       ["/therapist/schedule", "סיכום שבועי"],
       ["/therapist/patients", "מטופלים וסיכומים"],
-      ["/therapist/assistant", "העוזר האישי"],
+      ["/therapist/assistant", "Togepy"],
       ["/therapist/availability", "עריכת זמינות"],
       ["/therapist/medical-sources", "ניהול מקורות רפואיים"],
     ]);

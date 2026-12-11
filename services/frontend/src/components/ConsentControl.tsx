@@ -22,6 +22,8 @@ type Props = {
   when: string;
   /** Changes the signed-in user's own consent to this appointment: the service picks the side by their role. */
   action: (consent: boolean) => Promise<Result>;
+  /** Set where something else is the main thing to do: giving consent is then not the primary button. */
+  secondary?: boolean;
 };
 
 /** Wraps each time ("10:00", "10:00–10:50") in its own LTR run, so a range keeps its order in an RTL line. */
@@ -40,7 +42,7 @@ function withTimes(text: string) {
 const word = (granted: boolean) => (granted ? "ניתנה" : "לא ניתנה");
 
 /** Both sides' consent to recording one appointment. Giving and withdrawing both ask first, in a dialog. */
-export function ConsentControl({ mine, other, otherName, locked, when, action }: Props) {
+export function ConsentControl({ mine, other, otherName, locked, when, action, secondary = false }: Props) {
   const router = useRouter();
   // Which question is open. Nothing is sent until it is confirmed.
   const [asking, setAsking] = useState<"give" | "withdraw" | null>(null);
@@ -73,7 +75,7 @@ export function ConsentControl({ mine, other, otherName, locked, when, action }:
       {locked ? (
         <p>ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.</p>
       ) : !mine ? (
-        <Button onClick={() => setAsking("give")} disabled={pending} aria-busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
+        <Button variant={secondary ? "secondary" : "primary"} onClick={() => setAsking("give")} disabled={pending} aria-busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
           אני מסכים/ה להקלטה
         </Button>
       ) : (

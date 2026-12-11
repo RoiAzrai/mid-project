@@ -9,6 +9,7 @@ import { Button } from "../../../../components/Button";
 import buttonStyles from "../../../../components/Button.module.css";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
+import { AI_LINE } from "../../../../lib/ai-text";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, saveBriefHref, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
@@ -105,14 +106,18 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
   return (
     <>
       <div className={styles.actions}>
-        <Button onClick={create} disabled={creating || deleting} aria-busy={creating}>
-          {brief ? "צור מחדש" : "צור תקציר"}
-        </Button>
+        {/* One primary action: showing the saved brief when there is one, otherwise writing one. */}
         {!brief && !creating && current && (
-          <Button variant="secondary" onClick={show}>
-            הצג תקציר אחרון ({current.day}, <bdi dir="ltr">{current.time}</bdi>)
+          <Button onClick={show}>
+            {/* One element: the button spaces its children apart. */}
+            <span>
+              הצג תקציר אחרון ({current.day}, <bdi dir="ltr">{current.time}</bdi>)
+            </span>
           </Button>
         )}
+        <Button variant={current && !creating ? "quiet" : "primary"} onClick={create} disabled={creating || deleting} aria-busy={creating}>
+          {brief ? "צור מחדש" : "צור תקציר"}
+        </Button>
         {brief && (
           <>
             {brief.sentences.length > 0 && (
@@ -139,7 +144,11 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
       )}
       {!current && loadFailed && <Alert tone="danger">{BRIEF_MESSAGES.loadFailed}</Alert>}
       {!current && !loadFailed && !creating && !deleted && <EmptyState>{BRIEF_MESSAGES.none}</EmptyState>}
-      {brief && <BriefText brief={brief} noteIds={noteIds} />}
+      {brief && (
+        <div className={styles.briefBody}>
+          <BriefText brief={brief} noteIds={noteIds} />
+        </div>
+      )}
       {confirming && (
         <ConfirmDialog
           title={BRIEF_DELETE_TEXT.title}
@@ -242,6 +251,7 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
           </ul>
         </aside>
       )}
+      {(brief.sentences.length > 0 || brief.suggestions.length > 0) && <p className="ai-line">{AI_LINE}</p>}
     </>
   );
 }

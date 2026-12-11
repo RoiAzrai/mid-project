@@ -593,6 +593,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 34. **The brief's numbers must be in the cited note (owner-approved, 11-12-2026).** Seen on the real model: a note said "כ-6 שעות" and the sentence citing it said "כ-ארבע שעות". (a) Code, not the model, checks every record sentence: each number in it must be written the same way in a record the sentence cites, in its text or its `note_date`. (b) A number is a run of digits, with its decimal point, comma or colon, or a Hebrew number word: אפס, two to ten in their masculine, feminine and construct forms, the tens, מאה, מאתיים, מאות, אלף, אלפיים, אלפים. Attached prefix letters and hyphens do not matter. "אחד" and "אחת" are not checked, and neither are "שנים", ordinals, fractions and duals ("שעתיים"). (c) The same written form is required: "6" and "שש" differ, as do "ארבע" and "ארבעה", and "8" and "08". (d) A sentence that fails is handled like one without a valid source (decision 30): it is listed in the retry problems and is never saved, also on the fallback paths. (e) Suggestions and the assistant's own number check are unchanged, as are `SYSTEM_PROMPT` and `prompt_version` `brief-v1`. Known cost: a correct sentence that rewrites a number in another form, writes a date as "8.12", or uses "שני" as "second" is dropped.
 
+35. **The personal assistant is named Togepy, and `assistant-v10` (owner-approved, 11-12-2026).** Part of the TheraBrief rebrand. The screen titles and the navigation call the assistant "Togepy", in English. `SYSTEM_PROMPT` gains rule 13: asked its name or who it is, it answers that it is Togepy, the clinic's personal assistant. The tools, the number check and the PHI rules are unchanged. `prompt_version` is `assistant-v10`.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -754,7 +756,7 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v9`:
+Assistant, `assistant-v10`:
 
 ```text
 אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
@@ -772,6 +774,7 @@ Assistant, `assistant-v9`:
 10. כשמבקשים כמות פגישות בשבוע או מצב סיכומים, הפעל את week_appointments; הכמויות ומצב הסיכום מגיעים מהכלי בלבד.
 11. כששואלים מי המטופל/ת הבא/ה או מתי הפגישה הבאה, הפעל את next_appointment, ולא את todays_appointments או week_appointments.
 12. כתוב בעברית ניטרלית, בלי צורות עם לוכסן כמו "המטופל/ת" או "הוא/היא". את הפגישה הבאה נסח כך: "הפגישה הבאה היא עם <שם המטופל>".
+13. כששואלים מה שמך או מי אתה, ענה: אני Togepy, העוזר האישי של הקליניקה.
 ```
 
 Brief writer, `brief-v1`:

@@ -4,8 +4,8 @@
   gap: calc(var(--s1) * 1.5);
   padding-block: 2px;
   padding-inline: calc(var(--s2) * 1.5);
-  border: 1px solid currentColor;
-  border-radius: 999px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
   font-size: calc(var(--text-sm) * 1.5);
   font-weight: 600;
   white-space: nowrap;
@@ -21,6 +21,7 @@
 
 .neutral {
   color: var(--stone);
+  border-color: var(--button-line);
   background: var(--surface);
 }
 
@@ -36,5 +37,6 @@
 
 .danger {
   color: var(--danger);
+  border-color: var(--clay);
   background: var(--danger-bg);
 }

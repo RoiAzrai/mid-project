@@ -39,7 +39,7 @@ describe("NavLinks", () => {
     expect(html).toMatch(/<button type="button"[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>).)*>אפשרויות</);
     expect(html).not.toContain("עריכת זמינות");
     expect(html).not.toContain("ניהול מקורות רפואיים");
-    expect(html.indexOf(">העוזר האישי<")).toBeLessThan(html.indexOf(">אפשרויות<"));
+    expect(html.indexOf(">Togepy<")).toBeLessThan(html.indexOf(">אפשרויות<"));
   });
 
   // Named: the section opens by itself on its own screens and on a deeper page of them.

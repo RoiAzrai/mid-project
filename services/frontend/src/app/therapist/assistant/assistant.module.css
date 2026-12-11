@@ -1,11 +1,17 @@
 /* The therapist's own messages are set apart from the replies. */
-.user {
-  padding-inline: var(--s3);
-  background: var(--paper);
+.user,
+.assistant {
+  padding-inline: var(--s4);
 }
 
-.assistant {
-  padding-inline: var(--s3);
+/* The shared list has a line above it; in the chat that is a stray line over the first message. */
+ol.turns {
+  border-block-start: 0;
+}
+
+.user {
+  border-radius: var(--radius-card);
+  background: var(--mist);
 }
 
 .brief {
@@ -37,4 +43,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
+}
+
+.ready .chip {
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  background: var(--sidebar);
 }

@@ -1,22 +1,43 @@
 .alert {
+  display: block;
   padding-block: var(--s3);
   padding-inline: var(--s4);
-  border-inline-start: 4px solid currentColor;
   border-radius: var(--radius-control);
+  color: var(--ink);
+}
+
+/* Each tone has its own icon, so none is told by colour alone. */
+.alert::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  margin-inline-end: var(--s2);
+  vertical-align: -0.2rem;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
 }
 
 .danger {
-  color: var(--danger);
-  background: var(--danger-bg);
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v6M12 16.5v.5'/%3E%3C/svg%3E");
+  background: var(--peach-tint);
+  border: 1px solid var(--peach);
+}
+
+.danger::before {
+  background: var(--clay);
 }
 
 .success {
-  color: var(--olive);
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
   background: var(--olive-bg);
 }
 
+.success::before {
+  background: var(--olive);
+}
+
 .info {
-  color: var(--harbor-deep);
-  background: var(--surface);
-  border-inline-start-color: var(--harbor);
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7v.5'/%3E%3C/svg%3E");
+  background: var(--mist);
 }

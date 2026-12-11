@@ -46,19 +46,29 @@ const summaries = (html: string) => html.match(/<summary>[\s\S]*?<\/summary>/g) 
 /** What is inside each row once opened: the rest of its details element. */
 const bodies = (html: string) => html.match(/<\/summary>[\s\S]*?<\/details>/g) ?? [];
 
-describe("the closed appointment rows", () => {
-  it("are closed by default, one details element per appointment", () => {
+describe("the session cards", () => {
+  it("are one details element per appointment, closed by default", () => {
     const html = render([session(), session({ key: "b", appointmentId: "b", time: "11:00" })]);
     expect(html.match(/<details/g)).toHaveLength(2);
     expect(html).not.toMatch(/<details[^>]*\sopen/);
   });
 
-  it("show the date and time, and no status text, in the closed row", () => {
-    const html = render([session({ recording: recording({ status: "failed", errorCode: "no_speech" }) })]);
-    const [summary] = summaries(html);
+  it("start open only for a draft that waits for approval", () => {
+    const statuses = ["uploaded", "transcribing", "summarizing", "draft", "approved", "failed", "withdrawn"] as const;
+    const html = render(statuses.map((status) => session({ key: status, appointmentId: status, recording: recording({ status }) })));
+    const tags = html.match(/<details[^>]*>/g)!;
+    expect(statuses.filter((_, at) => /\sopen/.test(tags[at]))).toEqual(["draft"]);
+  });
+
+  it("show the date, the time and the status in the header", () => {
+    const [summary] = summaries(render([session({ recording: recording({ status: "failed", errorCode: "no_speech" }) })]));
     expect(summary).toContain("פגישה א, ");
     expect(summary).toContain(">10:00<");
-    expect(summary).not.toContain("העיבוד נכשל");
+    expect(summary).toContain("העיבוד נכשל");
+  });
+
+  it("say that there is no recording when there is none", () => {
+    expect(summaries(render([session()]))[0]).toContain("אין הקלטה");
   });
 
   it.each([
@@ -66,48 +76,21 @@ describe("the closed appointment rows", () => {
     ["the therapist only", THERAPIST_ONLY, CONSENT_LABEL.therapist],
     ["the patient only", PATIENT_ONLY, CONSENT_LABEL.patient],
     ["both sides", BOTH, CONSENT_LABEL.both],
-  ])("name the consent state for %s, in the icon's label", (_, consent, label) => {
+  ])("say the consent state in words for %s", (_, consent, label) => {
     const [summary] = summaries(render([session({ consent })]));
-    expect(summary).toContain(`aria-label="${label}"`);
-    expect(summary).toContain(`<title>${label}</title>`);
+    expect(summary).toContain(`>${label}<`);
+    for (const other of Object.values(CONSENT_LABEL).filter((text) => text !== label)) expect(summary).not.toContain(other);
   });
 
-  it("say which side only consented, and never the other side's", () => {
-    const [therapist] = summaries(render([session({ consent: THERAPIST_ONLY })]));
-    const [patient] = summaries(render([session({ consent: PATIENT_ONLY })]));
-    expect(therapist).toContain("הסכמת המטפל/ת בלבד");
-    expect(therapist).not.toContain("הסכמת המטופל/ת בלבד");
-    expect(patient).toContain("הסכמת המטופל/ת בלבד");
-    expect(patient).not.toContain("הסכמת המטפל/ת בלבד");
-  });
-
-  it("draw the three consent states with three different shapes", () => {
-    const [none] = summaries(render([session({ consent: NONE })]));
-    const [partial] = summaries(render([session({ consent: THERAPIST_ONLY })]));
-    const [both] = summaries(render([session({ consent: BOTH })]));
-    // Outline: the circle is not filled and no half is drawn.
-    expect(none).toContain('fill="none" stroke="currentColor"');
-    expect(none).not.toContain("M12 4a8 8 0 0 1 0 16z");
-    // Half filled: the right half is drawn on top of the outline.
-    expect(partial).toContain("M12 4a8 8 0 0 1 0 16z");
-    expect(partial).not.toContain("M8 12.5l2.5 2.5L16 9.5");
-    // Filled, with a check mark.
-    expect(both).toContain('fill="currentColor" stroke="currentColor"');
-    expect(both).toContain("M8 12.5l2.5 2.5L16 9.5");
-  });
-
-  it("show a recording icon filled with a recording, and crossed out without one", () => {
-    const [with_] = summaries(render([session({ recording: recording() })]));
-    const [without] = summaries(render([session()]));
-    expect(with_).toContain('aria-label="יש הקלטה"');
-    expect(with_).not.toContain("M4 4l16 16");
-    expect(without).toContain('aria-label="אין הקלטה"');
-    expect(without).toContain("M4 4l16 16");
-  });
-
-  it("count an upload with no audio yet as no recording", () => {
-    const [summary] = summaries(render([session({ recording: recording({ status: "uploaded", hasAudio: false, hasTranscript: false, text: null }) })]));
-    expect(summary).toContain('aria-label="אין הקלטה"');
+  it.each([
+    ["no consent yet", session({ consent: NONE })],
+    ["both consented", session({ consent: BOTH })],
+    ["a draft", session({ consent: BOTH, canUpload: false, recording: recording({ status: "draft" }) })],
+    ["a draft with no consent recorded", session({ consent: NONE, canUpload: false, recording: recording({ status: "draft" }) })],
+    ["approved", session({ consent: BOTH, canUpload: false, recording: recording({ status: "approved" }) })],
+    ["shared", session({ consent: BOTH, canUpload: false, recording: recording({ status: "approved", published: true }) })],
+  ])("have exactly one primary action: %s", (_, view) => {
+    expect(render([view]).match(/<button[^>]*class="[^"]*primary[^"]*"/g)).toHaveLength(1);
   });
 });
 
@@ -116,6 +99,10 @@ describe("an opened appointment row", () => {
     const [body] = bodies(render([session({ consent: NONE })]));
     expect(body).toContain("אני מסכים/ה להקלטה: פגישה א, 10:00");
     expect(body).toContain('type="file"');
+    // The browser's own button is in English: ours is shown, and the input stays focusable.
+    expect(body).toMatch(/<input type="file"[^>]*class="visually-hidden"/);
+    expect(body).toContain("בחירת קובץ");
+    expect(body).toContain("לא נבחר קובץ");
     expect(body).toContain("העלאת ההקלטה: פגישה א, 10:00");
   });
 

@@ -88,7 +88,7 @@ afterEach(() => {
 describe("who can use the assistant", () => {
   it("shows the chat to a therapist", async () => {
     const html = renderToStaticMarkup(await Page());
-    expect(html).toContain("העוזר האישי");
+    expect(html).toContain("<h1>Togepy</h1>");
     expect(html).toContain("<textarea");
     expect(html).not.toContain("ai.test");
     expect(html).not.toContain(therapist);
@@ -136,6 +136,17 @@ describe("sending a message", () => {
     expect(messages(screen).map((m) => m.props["data-role"])).toEqual(["user", "assistant"]);
     expect(textOf(messages(screen)[1])).toContain("REPLY-ONE");
     expect(input(screen).props.value).toBe("");
+  });
+
+  // Named: a reply says it was written by the model; the therapist's own message does not.
+  it("puts the AI line under the reply only, signed Togepy", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    const [mine, theirs] = messages(screen).map(textOf);
+    expect(theirs).toContain("Togepy");
+    expect(theirs).toContain("*נוצר על ידי בינה מלאכותית");
+    expect(mine).not.toContain("בינה מלאכותית");
   });
 
   it("limits the input to 2000 characters", () => {

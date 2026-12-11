@@ -1,13 +1,11 @@
 // The therapist's patients: names only, each a link to that patient. Names are never logged.
-import Link from "next/link";
-
 import { Alert } from "../../../components/Alert";
-import { PatientAvatar } from "../../../components/PatientAvatar";
 import { EmptyState } from "../../../components/EmptyState";
 import { ApiError } from "../../../lib/api/client";
 import { listPatients } from "../../../lib/api/records";
 import type { Patient } from "../../../lib/api/schemas";
 import { withSession } from "../../../lib/session";
+import { PatientList } from "./PatientList";
 import styles from "./patients.module.css";
 
 export const dynamic = "force-dynamic";
@@ -32,18 +30,16 @@ export default async function Page() {
       {patients === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את רשימת המטופלים. נסו שוב בעוד רגע.</Alert>
       ) : patients.length === 0 ? (
-        <EmptyState>אין מטופלים עדיין</EmptyState>
+        <EmptyState art>אין מטופלים עדיין</EmptyState>
       ) : (
-        <ul className={styles.list}>
-          {patients.map((patient) => (
-            <li key={patient.patient_id} className={styles.item}>
-              <Link className={styles.link} href={`/therapist/patients/${encodeURIComponent(patient.patient_id)}`}>
-                <PatientAvatar gender={patient.gender} />
-                <bdi>{patient.display_name}</bdi>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        // Id, name and gender only: nothing clinical is sent to the browser.
+        <PatientList
+          patients={patients.map((patient) => ({
+            id: patient.patient_id,
+            name: patient.display_name,
+            gender: patient.gender ?? null,
+          }))}
+        />
       )}
     </section>
   );
