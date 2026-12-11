@@ -49,7 +49,8 @@ describe("NavLinks", () => {
       path = open;
       const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
       expect(html).toContain('aria-expanded="true"');
-      const controls = html.match(/aria-controls="([^"]+)"/)![1];
+      // The first aria-controls is the phone menu button's; the section button is inside the nav.
+      const controls = html.slice(html.indexOf("<nav")).match(/aria-controls="([^"]+)"/)![1];
       expect(html).toContain(`<ul id="${controls}"`);
       expect(html).toMatch(/aria-current="page"[^>]*>(עריכת זמינות|ניהול מקורות רפואיים)</);
     },

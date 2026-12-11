@@ -17,3 +17,21 @@
   line-height: 1.2;
   cursor: help;
 }
+
+/* On a phone a fixed tag would sit on the content and a tooltip cannot be seen by touch: the tag becomes
+   a thin strip above the page that shows its note as text. */
+@media (max-width: 48rem) {
+  .tag {
+    position: static;
+    padding-block: var(--s1);
+    border-width: 0 0 1px;
+    border-radius: 0;
+    text-align: center;
+    cursor: default;
+  }
+
+  .tag::after {
+    content: " · " attr(title);
+    font-weight: 400;
+  }
+}
