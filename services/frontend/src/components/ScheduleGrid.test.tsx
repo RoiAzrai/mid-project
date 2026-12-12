@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { type GridCell, type GridDay, weekDates } from "../lib/grid";
+import { fullWeekDates, type GridCell, type GridDay, weekDates } from "../lib/grid";
 import { gridCellName, OffGridNote, ScheduleGrid } from "./ScheduleGrid";
 
 const cell = (hour: number, over: Partial<GridCell> = {}): GridCell => ({
@@ -144,6 +144,39 @@ describe("ScheduleGrid", () => {
     expect(gridCellName({ date: "2026-12-10" }, cell(16, { state: "open" }))).toBe(
       "יום חמישי, 10 בדצמבר, 16:00 עד 16:50, פנוי להזמנה",
     );
+  });
+});
+
+describe("ScheduleGrid, a whole week and today", () => {
+  const week = fullWeekDates("2026-12-06").map((date) => day(date));
+  const html = (today?: string) => renderToStaticMarkup(<ScheduleGrid days={week} caption="פגישות השבוע" today={today} />);
+
+  it("draws seven columns, Sunday to Saturday, and the narrow-screen class for them", () => {
+    const out = html();
+    expect(out).toContain("--days:7");
+    expect([...out.matchAll(/<h2 id="grid-([\d-]+)"/g)].map((m) => m[1])).toEqual(week.map((d) => d.date));
+    expect(out).toMatch(/class="[^"]*seven/);
+  });
+
+  it("marks only the given date: aria-current on its header, one dot, one tinted column", () => {
+    const out = html("2026-12-09");
+    expect(out.match(/aria-current="date"/g)).toHaveLength(1);
+    expect(out).toMatch(/<h2 id="grid-2026-12-09"[^>]*aria-current="date"/);
+    expect(out.match(/_dot_/g)).toHaveLength(1);
+    expect(out.match(/<section[^>]*_today_/g)).toHaveLength(1);
+  });
+
+  it("marks nothing without a date, or when the date is not in the shown week", () => {
+    for (const out of [html(), html("2026-12-20")]) {
+      expect(out).not.toContain("aria-current");
+      expect(out).not.toMatch(/_dot_|_today_/);
+    }
+  });
+
+  it("keeps five columns, without the seven-day class, for the week the editor draws", () => {
+    const out = renderToStaticMarkup(<ScheduleGrid days={weekDates("2026-12-06").map((date) => day(date))} caption="x" />);
+    expect(out).toContain("--days:5");
+    expect(out).not.toMatch(/class="[^"]*seven/);
   });
 });
 

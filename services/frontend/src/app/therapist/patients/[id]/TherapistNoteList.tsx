@@ -111,14 +111,17 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
         {note.fromBrief && <Badge>נוצר מתקציר</Badge>}
         {note.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}
         <Button
-          variant="quiet"
+          variant="secondary"
           className={styles.toggle}
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-controls={bodyId}
-          aria-label={`תוכן הסיכום: ${note.title}`}
+          aria-label="תוכן הסיכום"
+          title="תוכן הסיכום"
         >
-          תוכן הסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
+          <svg className={styles.chevron} width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+            <path d="M5 8l5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </Button>
       </div>
       <div id={bodyId} className={styles.body} hidden={!open}>
@@ -149,26 +152,27 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
               </div>
             )}
             {note.fromBrief && <p className="ai-line">{AI_FROM_BRIEF_LINE}</p>}
-            {note.printable && (
-              <DownloadSummaryButton
-                ariaLabel={`הורדת הסיכום כ-PDF: ${note.title}`}
-                load={() => downloadTherapistSummaryAction(patientId, note.noteId)}
-              />
-            )}
             {error && <Alert tone="danger">{error}</Alert>}
-            {note.written && (
-              <ShareControl
-                title={note.title}
-                published={note.published}
-                pending={pending}
-                working={pending && !removing}
-                asking={asking}
-                setAsking={setAsking}
-                publish={publish}
-              />
-            )}
-            {(note.editable || note.removable) && (
-              <div className={styles.share}>
+            {/* One row for every action of an open summary, in the order: file, share, edit, delete. */}
+            {(note.printable || note.written || note.editable || note.removable) && (
+              <div className={styles.noteActions}>
+                {note.printable && (
+                  <DownloadSummaryButton
+                    ariaLabel={`הורדת הסיכום כ-PDF: ${note.title}`}
+                    load={() => downloadTherapistSummaryAction(patientId, note.noteId)}
+                  />
+                )}
+                {note.written && (
+                  <ShareControl
+                    title={note.title}
+                    published={note.published}
+                    pending={pending}
+                    working={pending && !removing}
+                    asking={asking}
+                    setAsking={setAsking}
+                    publish={publish}
+                  />
+                )}
                 {note.editable && (
                   <Button variant="secondary" onClick={() => setEditing(true)} disabled={pending} aria-label={`עריכת הסיכום: ${note.title}`}>
                     ערוך

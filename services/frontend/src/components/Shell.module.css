@@ -221,6 +221,12 @@
   padding-inline: var(--s6);
 }
 
+/* <main> is focusable only so the skip link and a script can land on it (tabindex="-1"). It is not a control:
+   a frame around the whole page after a click is noise. Every real control keeps the global :focus-visible ring. */
+.main:focus-visible {
+  outline: none;
+}
+
 .footer {
   padding-block: var(--s4);
   padding-inline: var(--s5);

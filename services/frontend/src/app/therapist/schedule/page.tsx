@@ -10,9 +10,9 @@ import { ApiError } from "../../../lib/api/client";
 import { listPatients } from "../../../lib/api/records";
 import { weekRangeText } from "../../../lib/booking-text";
 import { getConfig } from "../../../lib/config";
-import { buildScheduleGrid, offGridAppointments, weekDates } from "../../../lib/grid";
+import { buildScheduleGrid, fullWeekDates, offGridAppointments } from "../../../lib/grid";
 import { withSession } from "../../../lib/session";
-import { addDays, parseWeekOffset, weekRange, weekStart } from "../../../lib/week";
+import { addDays, FULL_WEEKDAYS, parseWeekOffset, weekRange, weekStart, zonedParts } from "../../../lib/week";
 import styles from "./schedule.module.css";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +24,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
   const { APP_TIME_ZONE: timeZone } = getConfig();
   const now = new Date();
   const startDate = weekStart(now, timeZone, offset);
+  // Today in the clinic zone, computed on the server only: the markup carries it, so nothing differs on hydration.
+  const today = zonedParts(now.toISOString(), timeZone)!.date;
 
   // null means the week could not be loaded.
   const week = await withSession("therapist", async (session) => {
@@ -33,8 +35,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
         listPatients(session.token),
       ]);
       return {
-        days: buildScheduleGrid({ dates: weekDates(startDate), timeZone, now, slots, patients }),
-        offGrid: offGridAppointments({ startDate, timeZone, slots, patients }),
+        days: buildScheduleGrid({ dates: fullWeekDates(startDate), timeZone, now, slots, patients, weekdays: FULL_WEEKDAYS }),
+        offGrid: offGridAppointments({ startDate, timeZone, slots, patients, weekdays: FULL_WEEKDAYS }),
       };
     } catch (error) {
       if (error instanceof ApiError && error.kind !== "unauthorized") return null;
@@ -73,7 +75,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
               <EmptyState>אין פגישות מתוכננות בשבוע זה</EmptyState>
             </div>
           )}
-          <ScheduleGrid days={week.days} caption={`לוח השבוע, ${weekRangeText(startDate, addDays(startDate, 6))}`} />
+          <ScheduleGrid days={week.days} today={today} caption={`לוח השבוע, ${weekRangeText(startDate, addDays(startDate, 6))}`} />
           <OffGridNote appointments={week.offGrid} />
         </>
       )}

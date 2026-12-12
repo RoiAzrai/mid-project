@@ -254,8 +254,26 @@ a.marker:hover {
   font-size: var(--text-sm);
 }
 
+/* An icon-only secondary button at the end of the row: the Button's own border, radius and hover. */
 .toggle {
+  flex: none;
   margin-inline-start: auto;
+  min-inline-size: var(--tap);
+  padding-inline: 0;
+}
+
+.chevron {
+  transition: transform 150ms ease;
+}
+
+.toggle[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
 }
 
 /* One card per appointment: date, status and consent when closed, everything else inside. */
@@ -334,6 +352,37 @@ a.marker:hover {
 /* "ערוך" and "מחק" side by side: 12px apart, so a thumb aimed at one does not hit the other. */
 .share > button + button {
   margin-inline-start: var(--s3);
+}
+
+/* The actions of an open summary: one row, one size, wrapping cleanly (as under a chat reply). */
+.noteActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-block-start: var(--s4);
+}
+
+.noteActions > button,
+.noteActions > .share > button {
+  min-block-size: var(--tap);
+  padding-block: var(--s2);
+  padding-inline: var(--s4);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.noteActions > .share {
+  margin: 0;
+}
+
+/* A download error takes its own line, under the buttons. */
+.noteActions > [role="alert"] {
+  flex: 1 1 100%;
+  order: 1;
 }
 
 .actions {

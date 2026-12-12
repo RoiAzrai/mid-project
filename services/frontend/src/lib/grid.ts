@@ -2,7 +2,7 @@
 // Pure functions. A booking is only "scheduled": the system does not record who attended.
 import type { Patient, Slot } from "./api/schemas";
 import { zonedToIso } from "./time";
-import { ACTIVE_WEEKDAYS, addDays, GRID_HOURS, slotCell, weekdayOf, zonedParts } from "./week";
+import { ACTIVE_WEEKDAYS, addDays, FULL_WEEKDAYS, GRID_HOURS, slotCell, weekdayOf, zonedParts } from "./week";
 
 export const SCHEDULED_LABEL = "מתוכנן";
 export const OPEN_LABEL = "פנוי להזמנה";
@@ -30,7 +30,15 @@ export type GridCell = {
 
 export type GridDay = { date: string; weekday: number; cells: GridCell[] };
 
-type Input = { dates: string[]; timeZone: string; now: Date; slots: Slot[]; patients: Patient[] };
+type Input = {
+  dates: string[];
+  timeZone: string;
+  now: Date;
+  slots: Slot[];
+  patients: Patient[];
+  /** Which weekdays have a column. Sunday to Thursday unless the screen shows the whole week. */
+  weekdays?: readonly number[];
+};
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -38,6 +46,9 @@ export type OffGridAppointment = { slotId: string; date: string; startText: stri
 
 /** Sunday to Thursday of the week that starts at startDate. */
 export const weekDates = (startDate: string): string[] => ACTIVE_WEEKDAYS.map((offset) => addDays(startDate, offset));
+
+/** Sunday to Saturday of the week that starts at startDate. */
+export const fullWeekDates = (startDate: string): string[] => FULL_WEEKDAYS.map((offset) => addDays(startDate, offset));
 
 /** The zone's clock time of an instant: "09:30". */
 function clockIn(iso: string, timeZone: string): string {
@@ -54,11 +65,12 @@ export function offGridAppointments({
   timeZone,
   slots,
   patients,
-}: { startDate: string } & Pick<Input, "timeZone" | "slots" | "patients">): OffGridAppointment[] {
+  weekdays,
+}: { startDate: string } & Pick<Input, "timeZone" | "slots" | "patients" | "weekdays">): OffGridAppointment[] {
   const names = new Map(patients.map((patient) => [patient.patient_id, patient.display_name]));
   const end = addDays(startDate, 7);
   return slots
-    .filter((slot) => slot.status === "booked" && slotCell(slot.start_time, timeZone) === null)
+    .filter((slot) => slot.status === "booked" && slotCell(slot.start_time, timeZone, weekdays) === null)
     .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time))
     .map((slot) => ({
       slotId: slot.slot_id,
@@ -71,11 +83,11 @@ export function offGridAppointments({
 }
 
 /** A cancelled slot never counts, although it keeps its patient_id. A booking wins over a free slot. */
-export function buildScheduleGrid({ dates, timeZone, now, slots, patients }: Input): GridDay[] {
+export function buildScheduleGrid({ dates, timeZone, now, slots, patients, weekdays }: Input): GridDay[] {
   const names = new Map(patients.map((patient) => [patient.patient_id, patient.display_name]));
   const byCell = new Map<string, Slot>();
   for (const slot of slots) {
-    const cell = slot.status === "cancelled" ? null : slotCell(slot.start_time, timeZone);
+    const cell = slot.status === "cancelled" ? null : slotCell(slot.start_time, timeZone, weekdays);
     if (!cell) continue;
     const key = `${cell.date}T${cell.hour}`;
     if (byCell.get(key)?.status !== "booked") byCell.set(key, slot);

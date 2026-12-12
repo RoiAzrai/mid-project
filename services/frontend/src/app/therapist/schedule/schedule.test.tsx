@@ -64,19 +64,87 @@ describe("the weekly schedule page", () => {
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
-  it("shows the week grid, Sunday to Thursday, with the appointment and its link", async () => {
+  it("shows the week grid, Sunday to Saturday, with the appointment and its link", async () => {
     serve([slot]);
     const html = await render();
     expect(html).toContain(">סיכום שבוע</h1>");
-    expect(html).toContain("--days:5");
+    expect(html).toContain("--days:7");
     expect(html).toContain("יום ראשון");
-    expect(html).not.toContain("יום שישי");
+    expect(html).toContain("יום שישי");
+    expect(html).toContain("יום שבת");
     expect(html).toMatch(/<bdi dir="ltr"[^>]*>09:00–09:50<\/bdi>/);
     expect(html).toContain("נועה דמו");
     expect(html).toContain('href="/therapist/patients/patient-1"');
     expect(html).toContain("מקרא");
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(EMPTY_TEXT);
+  });
+
+  it("has seven columns in order, Sunday first and Saturday last", async () => {
+    serve([]);
+    const html = await render();
+    const dates = [...html.matchAll(/<h2 id="grid-(\d{4}-\d{2}-\d{2})"/g)].map((match) => match[1]);
+    expect(dates).toEqual(["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
+    const names = [...html.matchAll(/<h2 id="grid-[^"]*"[^>]*><span[^>]*>(יום [^<]+)<\/span>/g)].map((match) => match[1]);
+    expect(names).toEqual(["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת"]);
+  });
+
+  it("draws a Friday and a Saturday appointment in its own column, not in the off-grid note", async () => {
+    serve([
+      { ...slot, slot_id: "fri", start_time: "2026-12-11T07:00:00Z", end_time: "2026-12-11T07:50:00Z" },
+      { ...slot, slot_id: "sat", start_time: "2026-12-12T08:00:00Z", end_time: "2026-12-12T08:50:00Z" },
+    ]);
+    const html = await render();
+    expect(html).toContain("יום שישי, 11 בדצמבר, 09:00 עד 09:50, מתוכנן, נועה דמו");
+    expect(html).toContain("יום שבת, 12 בדצמבר, 10:00 עד 10:50, מתוכנן, נועה דמו");
+    expect(html).not.toContain("פגישות מחוץ לשעות הטבלה");
+    expect(html).not.toContain(EMPTY_TEXT);
+  });
+
+  describe("the today marker", () => {
+    const marked = (html: string) => [...html.matchAll(/<h2 id="grid-(\d{4}-\d{2}-\d{2})"[^>]*aria-current="date"/g)].map((match) => match[1]);
+
+    it("marks only today's column, with aria-current and a dot", async () => {
+      serve([]);
+      const html = await render();
+      expect(marked(html)).toEqual(["2026-12-07"]);
+      expect(html.match(/aria-current/g)).toHaveLength(1);
+      expect(html.match(/class="[^"]*\bdot\b/g) ?? html.match(/_dot_/g)).toHaveLength(1);
+    });
+
+    it("marks nothing in a later week", async () => {
+      serve([]);
+      const html = await render("1");
+      expect(html).not.toContain("aria-current");
+      expect(html).not.toMatch(/_dot_/);
+    });
+
+    it("uses the Israel date, not the server's: 00:30 Monday in Israel is still Sunday in UTC", async () => {
+      vi.setSystemTime(new Date("2026-12-06T22:30:00Z"));
+      serve([]);
+      expect(marked(await render())).toEqual(["2026-12-07"]);
+    });
+
+    it("still says Monday at 23:59 in Israel, and Tuesday one minute later", async () => {
+      serve([]);
+      vi.setSystemTime(new Date("2026-12-07T21:59:00Z"));
+      expect(marked(await render())).toEqual(["2026-12-07"]);
+      vi.setSystemTime(new Date("2026-12-07T22:00:00Z"));
+      expect(marked(await render())).toEqual(["2026-12-08"]);
+    });
+
+    it("moves to the next week's Sunday when Saturday ends in Israel", async () => {
+      serve([]);
+      vi.setSystemTime(new Date("2026-12-05T21:59:00Z")); // Saturday 23:59 in Israel
+      const saturday = await render();
+      expect(marked(saturday)).toEqual(["2026-12-05"]);
+      expect(saturday).toContain('id="grid-2026-11-29"');
+      vi.setSystemTime(new Date("2026-12-05T22:00:00Z")); // Sunday 00:00
+      const sunday = await render();
+      expect(marked(sunday)).toEqual(["2026-12-06"]);
+      expect(sunday).toContain('id="grid-2026-12-06"');
+      expect(sunday).not.toContain('id="grid-2026-12-05"');
+    });
   });
 
   it("says so when nothing is booked this week, and still shows the open slots", async () => {
