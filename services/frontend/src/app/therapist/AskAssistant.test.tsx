@@ -226,7 +226,7 @@ describe("dictation and layout of the home box", () => {
     const kinds = row.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"] ?? (hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?")));
     expect(kinds).toEqual([CANCEL, "wave", "timer", "polite", FINISH]);
     const wave = screen.nodes().find((n) => hasClass(n, "wave"))!;
-    expect(wave.children).toHaveLength(40);
+    expect(wave.type).toBe("canvas"); // the live strip is painted, not 40 fixed elements
     expect(wave.props["aria-hidden"]).toBe("true");
     expect(textOf(screen.nodes().find((n) => hasClass(n, "timer"))!)).toBe("0:00");
     expect(textOf(screen.nodes().find((n) => n.props["aria-live"] === "polite")!)).toBe("מקשיב");
@@ -236,10 +236,10 @@ describe("dictation and layout of the home box", () => {
 
   it("test_wave_uses_the_send_button_colour_and_stands_still_for_reduced_motion", () => {
     const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.bar \{[^}]*background: var\(--harbor\)/);
-    expect(css).not.toMatch(/--clay|\\bred\\b/);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.bar \{\s*animation: none;/);
-    expect(css).toMatch(/\.bar \{[^}]*transform: scaleY\(var\(--peak\)\)/); // still bars at varied heights
+    expect(css).toMatch(/\.wave \{[^}]*color: var\(--harbor\)/); // the canvas paints in its own text colour
+    expect(css).not.toMatch(/--clay|\bred\b/);
+    // Reduced motion is handled where the animation is: see voice-wave.test.ts (no frame loop, no microphone).
+    expect(readFileSync(new URL("../../lib/voice-wave.ts", import.meta.url), "utf8")).toContain("prefers-reduced-motion: reduce");
   });
 
   it("test_check_puts_the_text_in_the_field_after_what_is_there_and_sends_nothing", () => {

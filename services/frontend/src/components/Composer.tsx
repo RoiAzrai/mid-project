@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import type { SpeechInput } from "../lib/useSpeechInput";
 import { isSendKey } from "../lib/send-key";
@@ -6,19 +6,12 @@ import { Alert } from "./Alert";
 import { Button } from "./Button";
 import styles from "./Composer.module.css";
 import { SendButton } from "./SendButton";
+import { VoiceWave } from "./VoiceWave";
 
 export const DICTATE_LABEL = "הכתבה בקול";
 export const CANCEL_DICTATION_LABEL = "ביטול ההכתבה";
 export const FINISH_DICTATION_LABEL = "סיום ההכתבה";
 export const LISTENING_LABEL = "מקשיב";
-
-const BARS = 40;
-/** Fixed, varied heights and pace, so the strip looks like a waveform and is the same on every render. */
-const WAVE = Array.from({ length: BARS }, (_, at) => ({
-  "--peak": (25 + ((at * 53) % 70)) / 100,
-  "--delay": `${-((at * 0.13) % 1.4).toFixed(2)}s`,
-  "--pace": `${(0.8 + (at % 5) * 0.14).toFixed(2)}s`,
-})) as CSSProperties[];
 
 /** m:ss */
 export function clock(seconds: number): string {
@@ -70,11 +63,7 @@ export function Composer({ value, onChange, onSend, maxLength, dictation, id, se
               <path d="M18 6 6 18M6 6l12 12" />
             </Icon>
           </Button>
-          <div className={styles.wave} aria-hidden="true">
-            {WAVE.map((style, at) => (
-              <span key={at} className={styles.bar} style={style} />
-            ))}
-          </div>
+          <VoiceWave />
           <span className={styles.timer} aria-hidden="true">
             {clock(dictation.seconds)}
           </span>
