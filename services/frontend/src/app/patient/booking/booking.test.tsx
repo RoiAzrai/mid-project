@@ -185,16 +185,17 @@ describe("the booking screen", () => {
 });
 
 describe("calendar links", () => {
-  it("offer Google Calendar and an .ics download", () => {
+  it("offer Google Calendar with the calendar-plus icon before the text, and no .ics download", () => {
     const links = renderToStaticMarkup(
       <CalendarLinks event={{ slotId: "s", startIso: "2026-12-10T07:00:00Z", endIso: "2026-12-10T07:50:00Z", therapistName: null }} />,
     );
     expect(links).toContain("הוסף ליומן Google");
     expect(links).toContain("https://calendar.google.com/calendar/render?");
-    expect(links).toContain('download="therabrief-appointment.ics"');
-    // One element: the link is a flex box, which would split the text and drop the space before ".ics".
-    expect(links).toContain('<span>הורדה כקובץ <bdi dir="ltr">.ics</bdi></span>');
+    expect(links).toContain('target="_blank"');
     expect(links).toContain("noopener");
+    expect(links.indexOf('aria-hidden="true"')).toBeLessThan(links.indexOf("הוסף ליומן Google"));
+    expect(links).toContain('d="M19 16v6"');
+    for (const gone of ["download=", "הורדה כקובץ", ".ics"]) expect(links).not.toContain(gone);
   });
 });
 

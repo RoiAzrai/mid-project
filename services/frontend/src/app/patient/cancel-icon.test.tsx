@@ -43,6 +43,9 @@ describe("the cancel icon button", () => {
     expect(screen.text()).toContain("לבטל את התור?");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.find("השארת התור")).toBeDefined();
+    // A real secondary button, same shape as the yes button, not an underlined text link.
+    expect(String(screen.find("השארת התור")!.props.className)).toMatch(/secondary/);
+    expect(String(screen.find("השארת התור")!.props.className)).not.toMatch(/quiet/);
     screen.click("השארת התור");
     expect(screen.text()).not.toContain("לבטל את התור?");
     expect(fetchMock).not.toHaveBeenCalled();

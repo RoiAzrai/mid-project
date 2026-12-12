@@ -49,11 +49,15 @@ describe("the upcoming appointments row", () => {
     expect(link).toContain('rel="noopener noreferrer"');
   });
 
-  it("hides the G badge from screen readers, and uses plain text in the brand colour, not the Google logo", async () => {
+  it("draws the Tabler calendar-plus icon, hidden from screen readers, with no G badge and no Google logo colours", async () => {
     const out = await html();
-    expect(out).toMatch(/<g aria-hidden="true">.*>G<\/text>/);
+    const link = out.slice(out.indexOf('aria-label="הוספה ליומן Google'), out.indexOf("</a>", out.indexOf('aria-label="הוספה ליומן Google')));
+    expect(link).toContain('aria-hidden="true"');
+    expect(link).toContain('d="M12.5 21h-6.5a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v5"');
+    expect(link).toContain('d="M19 16v6"');
+    expect(link).not.toContain("<text");
     const css = readFileSync(new URL("../../components/CalendarLinks.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.badge \{\s*fill: var\(--harbor\)/);
+    expect(css).not.toMatch(/\.badge/);
     expect(css).not.toMatch(/#(4285f4|ea4335|fbbc05|34a853)/i);
   });
 
