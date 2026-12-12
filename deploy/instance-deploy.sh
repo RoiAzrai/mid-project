@@ -125,7 +125,9 @@ new_release() {
     echo "the images of ${DEPLOY_SHA:0:12} are already here: build skipped"
   else
     # From the checkout, where the build contexts are. The running release keeps serving meanwhile.
-    (cd "$checkout" && IMAGE_TAG="$DEPLOY_SHA" APP_ENV_FILE="$etc_dir/app.env" docker compose build --quiet)
+    # The image tag is the full SHA; the short one is baked into the frontend (build arg DEPLOY_SHA), so
+    # an open tab notices the new release.
+    (cd "$checkout" && env IMAGE_TAG="$DEPLOY_SHA" DEPLOY_SHA="${DEPLOY_SHA:0:12}" APP_ENV_FILE="$etc_dir/app.env" docker compose build --quiet)
   fi
   start_and_check
 }

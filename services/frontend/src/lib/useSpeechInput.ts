@@ -3,6 +3,8 @@
 // not text we keep: only final results are collected, and only the check button puts them in the field.
 import { useEffect, useRef, useState } from "react";
 
+import { holdReload } from "./version-reload";
+
 export const DICTATION_LANG = "he-IL";
 
 /** Fixed texts: the browser's own error text is never shown. */
@@ -70,6 +72,8 @@ export function createDictation(
   let heard = "";
   let ticker: ReturnType<typeof setInterval> | undefined;
   let fallback: ReturnType<typeof setTimeout> | undefined;
+  // A new version waits while dictation runs (version-reload.ts): taken at start, let go on every way out.
+  let letGo: (() => void) | undefined;
 
   const push = (patch: Partial<DictationState>) => {
     state = { ...state, ...patch };
@@ -80,6 +84,8 @@ export function createDictation(
   function release(abort: boolean) {
     clearInterval(ticker);
     clearTimeout(fallback);
+    letGo?.();
+    letGo = undefined;
     const old = recognition;
     recognition = null;
     phase = "idle";
@@ -149,6 +155,7 @@ export function createDictation(
       push({ error: null, seconds: 0 });
       try {
         phase = "listening";
+        letGo = holdReload();
         open();
       } catch {
         return fail("");

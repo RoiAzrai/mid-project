@@ -130,7 +130,9 @@ case "$1 ${2:-}" in
     if [[ " $* " == *" auth.py "* ]]; then echo "$FAKE_TOKEN"
     elif [[ $bad == all || $tag == "$bad" ]]; then echo "http://records:8002/patients 500"; exit 1
     else printf 'http://records:8002/patients 200\nhttp://appointments:8001/slots 200\n'; fi ;;
-  "compose build") [[ ${FAKE_BUILD_FAIL:-0} != 1 ]] || { echo "fake build error" >&2; exit 1; } ;;
+  "compose build")
+    printf 'build arg DEPLOY_SHA=%s\n' "${DEPLOY_SHA:-}" >>"$FAKE_LOG"
+    [[ ${FAKE_BUILD_FAIL:-0} != 1 ]] || { echo "fake build error" >&2; exit 1; } ;;
   "image inspect") image=${!#}; [[ " ${FAKE_PRESENT:-} " == *" ${image##*:} "* ]] || exit 1 ;;
   "image ls") [[ -z ${FAKE_IMAGES:-} ]] || printf '%s\n' "$FAKE_IMAGES" ;;
 esac
@@ -861,6 +863,8 @@ check "deploy passes: the allowed branch is fetched from the repository" \
 check "deploy passes: the commit is checked out detached" grep -q "^git -C .* checkout -q --detach --force $SHA_A$" "$TMP/log"
 check "deploy passes: built once, from the checkout, with the SHA as tag" \
   bash -c "[ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 1 ] && grep -q '^docker compose build --quiet \[tag=$SHA_A\]$' '$TMP/log'"
+check "deploy passes: the build gets the short SHA as DEPLOY_SHA, for the open-tab version check" \
+  grep -q "^build arg DEPLOY_SHA=${SHA_A:0:12}$" "$TMP/log"
 check "deploy passes: started without building or pulling" ups_never_build
 check "deploy passes: last-good-sha is the SHA" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
 check "deploy passes: .env has the tag and no registry" \

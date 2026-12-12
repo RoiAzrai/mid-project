@@ -50,7 +50,11 @@ services:
   frontend:
     <<: *runtime
     image: frontend:${IMAGE_TAG:-local}
-    build: ./services/frontend
+    build:
+      context: ./services/frontend
+      # The release, baked in for the open-tab version check. Unset: "dev", the check is off.
+      args:
+        DEPLOY_SHA: ${DEPLOY_SHA:-dev}
     env_file: ${APP_ENV_FILE:-.env}
     ports: ["80:3000"]
     # The dev logins outlive a deploy and a rollback.
