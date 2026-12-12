@@ -2,8 +2,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { mount, textOf } from "../test/mini-react";
+
+// The recording row holds the sound strip, which uses hooks.
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  ...(await import("../test/mini-react")).hooks,
+}));
 import type { SpeechInput } from "../lib/useSpeechInput";
-import { Composer } from "./Composer";
+const { Composer } = await import("./Composer");
 
 type Screen = ReturnType<typeof mount>;
 const dictation = (over: Partial<SpeechInput> = {}): SpeechInput => ({

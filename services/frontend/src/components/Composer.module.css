@@ -53,42 +53,12 @@
   min-block-size: var(--tap);
 }
 
+/* A canvas: dense thin bars in the send button's colour, painted from the live sound level. */
 .wave {
-  display: flex;
   flex: 1;
-  align-items: center;
-  justify-content: space-between;
   min-inline-size: 0;
   block-size: 32px;
-  overflow: hidden;
-  /* The same for both reading directions: it is a picture, not text. */
-  direction: ltr;
-}
-
-.bar {
-  flex: none;
-  inline-size: 3px;
-  block-size: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--harbor);
-  transform: scaleY(var(--peak));
-  animation: pulse var(--pace) ease-in-out var(--delay) infinite alternate;
-}
-
-@keyframes pulse {
-  from {
-    transform: scaleY(0.12);
-  }
-
-  to {
-    transform: scaleY(var(--peak));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar {
-    animation: none;
-  }
+  color: var(--harbor);
 }
 
 .timer {
