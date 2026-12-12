@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 const { AskAssistant, HANDOFF_FAILED } = await import("./AskAssistant");
 
 const KEY = "tb_assistant_first_message";
-const SEND = "שליחה לעוזר";
+const SEND = "שליחה";
 type Screen = ReturnType<typeof mount>;
 const area = (screen: Screen) => screen.nodes().find((n) => n.type === "textarea")!;
 const type = (screen: Screen, value: string) => (area(screen).props.onChange as (e: object) => void)({ target: { value } });
@@ -42,7 +42,7 @@ describe("the assistant box on the home page", () => {
   it("has a label for screen readers, and nothing points at a hint", () => {
     const screen = mount(<AskAssistant />);
     const label = screen.nodes().find((n) => n.type === "label")!;
-    expect(textOf(label)).toBe("שאל את Togepy");
+    expect(textOf(label)).toBe("Togepy, העוזר האישי");
     expect(label.props.htmlFor).toBe(area(screen).props.id);
     expect(area(screen).props["aria-describedby"]).toBeUndefined();
   });
@@ -126,6 +126,13 @@ describe("the home page has no ready-questions list", () => {
 
   it("still has the one send button, which hands the text over", () => {
     const screen = mount(<AskAssistant />);
-    expect(screen.nodes().filter((n) => n.type === "button").map(textOf)).toEqual([SEND]);
+    expect(screen.nodes().filter((n) => n.type === "button").map((n) => n.props["aria-label"])).toEqual([SEND]);
+  });
+
+  it("has an icon-only round send button with a name and a title, the same one as the chat", () => {
+    const screen = mount(<AskAssistant />);
+    const button = screen.nodes().find((n) => n.type === "button")!;
+    expect([textOf(button), button.props["aria-label"], button.props.title]).toEqual(["", "שליחה", "שליחה"]);
+    expect(readFileSync(new URL("./AskAssistant.tsx", import.meta.url), "utf8")).toContain("<SendButton");
   });
 });

@@ -52,7 +52,7 @@ const serve = (slots: unknown) =>
 /** The assistant box comes after the greeting (who and when), and the old card with its link is gone. */
 const expectAssistantBox = (html: string) => {
   expect(html).toContain('for="ask-assistant"');
-  expect(html).toContain("שאל את Togepy");
+  expect(html).toContain("Togepy, העוזר האישי");
   expect(html.indexOf("שלום דנה דמו")).toBeLessThan(html.indexOf("ask-assistant"));
   expect(html.match(/href="\/therapist\/assistant"/g)).toBeNull();
   expect(html).not.toContain("assistant-title");

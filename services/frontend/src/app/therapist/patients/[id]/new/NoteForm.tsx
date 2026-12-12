@@ -99,7 +99,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false, onSav
             שמירת הסיכום
           </Button>
           {onCancel ? (
-            <Button variant="quiet" onClick={onCancel} disabled={busy}>
+            <Button variant="secondary" onClick={onCancel} disabled={busy}>
               ביטול
             </Button>
           ) : (

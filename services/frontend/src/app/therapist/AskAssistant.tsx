@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Alert } from "../../components/Alert";
-import { Button } from "../../components/Button";
+import { SendButton } from "../../components/SendButton";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
 import { isSendKey } from "../../lib/send-key";
@@ -33,7 +33,7 @@ export function AskAssistant() {
   return (
     <section className={styles.ask} aria-label="שאלה ל-Togepy">
       <label htmlFor="ask-assistant" className={styles.askLabel}>
-        שאל את Togepy
+        Togepy, העוזר האישי
       </label>
       <div className={styles.askBox}>
         <textarea
@@ -50,9 +50,7 @@ export function AskAssistant() {
             send();
           }}
         />
-        <Button variant="secondary" onClick={send}>
-          שליחה לעוזר
-        </Button>
+        <SendButton onClick={send} aria-label="שליחה" title="שליחה" />
       </div>
       {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
     </section>

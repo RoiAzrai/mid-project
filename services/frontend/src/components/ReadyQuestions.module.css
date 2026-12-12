@@ -1,13 +1,21 @@
-/* A wrapping row of chips. Each is a Button, so it is at least 44px tall. */
+/* One row above the composer. When the chips do not fit it scrolls sideways, from the start edge, with no scrollbar. */
 .list {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--s2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.list::-webkit-scrollbar {
+  display: none;
 }
 
 .list .chip {
+  flex: none;
   padding-inline: var(--s4);
   border-radius: var(--radius-pill);
   font-weight: 600;
   text-align: start;
+  white-space: nowrap;
 }
