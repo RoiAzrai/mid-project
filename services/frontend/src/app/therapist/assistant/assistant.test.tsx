@@ -1,8 +1,9 @@
 // The therapist assistant. The real page, chat and action run; only fetch is fake.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { startsGroup } from "../../../lib/assistant";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { takeBriefRequest } from "../../../lib/reminder";
 import { signToken } from "../../../lib/tokens";
@@ -193,8 +194,8 @@ describe("sending a message", () => {
     const status = screen.nodes().filter((n) => n.props.role === "status");
     expect(status).toHaveLength(1);
     expect(status[0].props["aria-label"]).toBe("העוזר חושב. זה יכול להימשך עד שתי דקות.");
-    // The spinner is decoration only (the row arrows are svg, also hidden).
-    expect(screen.nodes().filter((n) => n.type !== "svg" && n.props["aria-hidden"] === "true")).toHaveLength(1);
+    // The spinners are decoration only: the one in the thinking line and the one in the send button (the icons are svg, also hidden).
+    expect(screen.nodes().filter((n) => n.type !== "svg" && n.props["aria-hidden"] === "true")).toHaveLength(2);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
     await done(screen);
@@ -219,53 +220,54 @@ describe("sending a message", () => {
   });
 });
 
-describe("the ready questions on the assistant screen", () => {
-  it("lists them in one card, one full-width row each, with a left-pointing arrow and 24px of room under send", () => {
+describe("the ready questions as chips", () => {
+  const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות");
+  const chips = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
+
+  it("are chips in a wrapping row of real buttons, never shorter than 44px", () => {
     const css = readFileSync(new URL("../../../components/ReadyQuestions.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.list \{[^}]*margin-block-start: var\(--s5\)/); // --s5 is 24px
-    expect(css).toMatch(/\.list \.row \+ \.row \{[^}]*border-block-start: 1px solid/);
+    expect(css).toMatch(/\.list \{[^}]*display: flex;[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.chip \{[^}]*border-radius: var\(--radius-pill\)/);
+    expect(css).not.toMatch(/min-block-size|block-size: [0-9.]+(px|rem)/); // the Button's own var(--tap) is the floor
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
-  const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")!;
-  const buttons = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
-
-  it("shows the four questions below the input, before and after an answer", async () => {
+  // Named: the chips are for the start of a conversation only.
+  it("test_chips_are_shown_only_while_the_chat_is_empty", async () => {
     answer(reply());
     const screen = open();
-    const isBelowTheInput = () => {
-      const types = screen.nodes();
-      expect(group(screen).children.map(textOf)).toEqual(READY_QUESTIONS);
-      expect(types.findIndex((n) => n.props.role === "group")).toBeGreaterThan(types.findIndex((n) => n.type === "textarea"));
-    };
-    isBelowTheInput();
+    expect(group(screen)!.children.map(textOf)).toEqual(READY_QUESTIONS);
+    const types = screen.nodes();
+    // Near the composer: after the log, before the input, and never inside the log.
+    expect(types.findIndex((n) => n.props.role === "group")).toBeGreaterThan(types.findIndex((n) => n.props.role === "log"));
+    expect(types.findIndex((n) => n.props.role === "group")).toBeLessThan(types.findIndex((n) => n.type === "textarea"));
+    expect(screen.nodes().find((n) => n.props.role === "log")!.children.map(textOf).join("")).not.toContain(READY_QUESTIONS[0]);
     await send(screen, "שאלה");
-    isBelowTheInput();
+    expect(group(screen)).toBeUndefined();
+    expect(screen.find(READY_QUESTIONS[0])).toBeUndefined();
   });
 
-  it.each(READY_QUESTIONS)("sends %s in the current conversation", async (question) => {
+  // Named: tapping a chip sends the question at once.
+  it.each(READY_QUESTIONS)("test_tapping_chip_sends_it_at_once: %s", async (question) => {
     answer(reply());
     const screen = open();
-    await send(screen, "ראשונה");
     screen.click(question);
     await done(screen);
-    expect(sent().messages.map((m) => m.content)).toEqual(["ראשונה", "REPLY-ONE", question]);
-    expect(messages(screen)).toHaveLength(4);
+    expect(sent().messages).toEqual([{ role: "user", content: question }]);
+    expect(messages(screen)).toHaveLength(2);
   });
 
-  it("disables them while waiting and sends one request for a double click", async () => {
+  it("sends one request for a double tap", async () => {
     let respond!: (response: Response) => void;
     fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
     const screen = open();
     const onClick = screen.find(READY_QUESTIONS[0])!.props.onClick as () => void;
     onClick();
-    onClick(); // a second click before the screen renders again
-    expect(buttons(screen).map((b) => b.props.disabled)).toEqual([true, true, true, true]);
+    onClick(); // a second tap before the screen renders again
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
     await done(screen);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(buttons(screen).map((b) => b.props.disabled)).toEqual([false, false, false, false]);
   });
 
   it("keeps what was typed in the input", async () => {
@@ -281,7 +283,7 @@ describe("the ready questions on the assistant screen", () => {
   it.each([
     ["an empty input gets the question back", "", READY_QUESTIONS[0]],
     ["a typed draft is not replaced", "טיוטה", "טיוטה"],
-  ])("after a failure, %s", async (_, draft, left) => {
+  ])("after a failure, %s, and the chips are back", async (_, draft, left) => {
     answer({}, 502);
     const screen = open();
     type(screen, draft);
@@ -289,6 +291,7 @@ describe("the ready questions on the assistant screen", () => {
     await done(screen);
     expect(alertText(screen)).toBe(FAILED);
     expect(input(screen).props.value).toBe(left);
+    expect(chips(screen).every(Boolean)).toBe(true);
   });
 });
 
@@ -353,13 +356,10 @@ describe("Enter sends the message", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the send button and shows the hint with the key names as code", () => {
+  it("keeps the send button, and keeps Enter as the way to send without saying so on the screen", () => {
     const screen = open();
     expect(screen.find(SEND)).toBeDefined();
-    const hint = screen.nodes().find((n) => n.props.id === "assistant-hint")!;
-    expect(textOf(hint)).toBe("Enter לשליחה, Shift+Enter לשורה חדשה");
-    expect(screen.nodes().filter((n) => n.type === "code").map(textOf)).toEqual(["Enter", "Shift+Enter"]);
-    expect(input(screen).props["aria-describedby"]).toBe("assistant-hint");
+    expect(typeof input(screen).props.onKeyDown).toBe("function");
   });
 });
 
@@ -775,5 +775,165 @@ describe("a failed message", () => {
     answer({ detail: "RAW-BODY" }, 502);
     await send(open(), "שאלה");
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+type Node = ReturnType<Screen["nodes"]>[number];
+const within = (node: Node | string): Node[] => (typeof node === "string" ? [] : [node, ...node.children.flatMap(within)]);
+const hasClass = (node: Node, name: string) => String(node.props.className ?? "").includes(name);
+const assistantCss = () => readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
+
+describe("the chat header", () => {
+  // Named: the mark, the name as the h1, a tagline, and the unsaved notice as a small muted line.
+  it("test_header_has_the_round_mark_the_name_the_tagline_and_the_unsaved_notice", async () => {
+    const html = renderToStaticMarkup(await Page());
+    expect(html).toContain("<h1>Togepy</h1>");
+    expect(html).toContain("העוזר האישי של הקליניקה");
+    expect(html).toContain('width="40"');
+    expect(html.indexOf("<svg")).toBeLessThan(html.indexOf("<h1>"));
+    expect(html).toContain("השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.");
+    expect(assistantCss()).toMatch(/\.notice \{[^}]*color: var\(--stone\);[^}]*font-size: var\(--text-sm\)/);
+  });
+});
+
+describe("the messages as bubbles", () => {
+  it("keeps the log, the list and the latest-answer focus", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    const log = screen.nodes().find((n) => n.props.role === "log")!;
+    expect(within(log).some((n) => n.type === "ol")).toBe(true);
+    const [mine, theirs] = messages(screen);
+    expect(mine.type).toBe("li");
+    expect(theirs.type).toBe("li");
+    expect(theirs.props.tabIndex).toBe(-1); // the newest answer takes the focus
+    expect(mine.props.tabIndex).toBeUndefined();
+  });
+
+  // Named: the two sides.
+  it("test_bubbles_the_therapist_in_mist_and_togepy_in_surface_with_a_thin_border", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    const [mine, theirs] = messages(screen);
+    expect(hasClass(mine, "user")).toBe(true);
+    expect(hasClass(theirs, "assistant")).toBe(true);
+    const css = assistantCss();
+    expect(css).toMatch(/\.user \.bubble \{[^}]*background: var\(--mist\)/);
+    expect(css).toMatch(/\.assistant \.bubble \{[^}]*background: var\(--surface\);[^}]*border: 1px solid var\(--rule\)/);
+    // Each side has its own edge: the therapist at the start, Togepy at the end.
+    expect(css).toMatch(/\.user \{[^}]*justify-content: flex-start/);
+    expect(css).toMatch(/\.assistant \{[^}]*justify-content: flex-end/);
+    expect(css).not.toMatch(/\b(left|right)\b/);
+  });
+
+  it("has less room inside a group than between groups", () => {
+    const css = assistantCss();
+    expect(css).toMatch(/\.turn \{[^}]*margin-block-start: var\(--s1\)/);
+    expect(css).toMatch(/\.groupStart \{[^}]*margin-block-start: var\(--s4\)/);
+  });
+
+  // Named: the mark is for the first bubble of a Togepy group.
+  it("test_group_mark_is_on_the_first_togepy_bubble_of_a_group_only", async () => {
+    const turns = [{ role: "user" }, { role: "assistant" }, { role: "assistant" }, { role: "user" }] as const;
+    expect(turns.map((_, at) => startsGroup([...turns], at))).toEqual([true, true, false, true]);
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    const [mine, theirs] = messages(screen);
+    expect(within(theirs).some((n) => n.type === "svg")).toBe(true);
+    expect(within(mine).some((n) => n.type === "svg")).toBe(false);
+    // Spoken as a name for a screen reader, in each bubble.
+    expect(textOf(theirs)).toContain("Togepy");
+    expect(textOf(mine)).toContain("אני");
+  });
+
+  // Named: a reply with a brief keeps everything inside its bubble.
+  it("test_brief_sources_caution_and_action_buttons_stay_inside_the_togepy_bubble", async () => {
+    answer(
+      reply({
+        patient_id: "patient-1",
+        brief: BRIEF,
+        handbook_sources: [SOURCE],
+        patients: [
+          { patient_id: "patient-1", display_name: "נועה" },
+          { patient_id: "patient-2", display_name: "יוסי" },
+        ],
+      }),
+    );
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    const bubble = within(messages(screen)[1]).find((n) => hasClass(n, "bubble"))!;
+    const inside = within(bubble);
+    const text = textOf(bubble);
+    expect(text).toContain("תקציר לפני פגישה");
+    expect(text).toContain("SENTENCE-ONE");
+    expect(text).toContain(LABEL); // the caution box
+    expect(inside.some((n) => n.type === "button" && textOf(n) === SAVE)).toBe(true);
+    for (const name of ["לדף המטופל/ת", "לדף של יוסי", "הכנת תקציר"]) {
+      expect(inside.some((n) => n.type === "a" && (textOf(n) === name || n.props["aria-label"]?.toString().startsWith(name)))).toBe(true);
+    }
+    // A bubble with a brief takes the full width.
+    expect(hasClass(bubble, "wide")).toBe(true);
+    expect(assistantCss()).toMatch(/\.wide \{[^}]*inline-size: 100%/);
+  });
+
+  it("does not make a plain reply full width", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    expect(hasClass(within(messages(screen)[1]).find((n) => hasClass(n, "bubble"))!, "wide")).toBe(false);
+  });
+});
+
+describe("the composer", () => {
+  // Named: one row, a hidden label and a round send button.
+  it("test_composer_is_one_row_with_a_hidden_label_and_a_round_send_button", () => {
+    const screen = open();
+    const area = input(screen);
+    const label = screen.nodes().find((n) => n.type === "label")!;
+    expect(textOf(label)).toBe("ההודעה שלך");
+    expect(label.props.className).toBe("visually-hidden");
+    expect(label.props.htmlFor).toBe(area.props.id);
+    expect(area.props.rows).toBe(1);
+    const send = screen.find(SEND)!;
+    expect(send.props["aria-label"]).toBe(SEND);
+    expect(textOf(send)).toBe(""); // an icon, named for a screen reader
+    const css = assistantCss();
+    expect(css).toMatch(/\.compose \{[^}]*display: flex/);
+    expect(css).toMatch(/\.compose \.send \{[^}]*border-radius: 50%/);
+    expect(css).toMatch(/\.input \{[^}]*max-block-size/); // about five rows, then it scrolls
+  });
+
+  it("points the send icon to the inline end, which is the left in right-to-left", () => {
+    expect(assistantCss()).toMatch(/\.sendIcon \{[^}]*transform: scaleX\(-1\)/);
+  });
+
+  it("shows a small spinner in the send button while waiting", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    expect(within(screen.find(SEND)!).some((n) => n.type === "i")).toBe(false);
+    type(screen, "שאלה");
+    screen.click(SEND);
+    expect(within(screen.find(SEND)!).filter((n) => n.type === "i")).toHaveLength(12);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    respond(jsonResponse(reply()));
+    await done(screen);
+  });
+
+  // Named: the helper line is gone, and nothing points at it.
+  it("test_no_hint_text_and_no_dangling_aria_describedby", () => {
+    const screen = open();
+    const all = screen.nodes();
+    expect(screen.text()).not.toContain("לשליחה");
+    expect(screen.text()).not.toContain("Shift+Enter");
+    expect(all.some((n) => n.type === "code")).toBe(false);
+    const ids = new Set(all.map((n) => n.props.id).filter(Boolean));
+    for (const node of all.filter((n) => n.props["aria-describedby"])) expect(ids.has(node.props["aria-describedby"])).toBe(true);
+    expect(input(screen).props["aria-describedby"]).toBeUndefined();
+    const source = readFileSync(new URL("./AssistantChat.tsx", import.meta.url), "utf8");
+    expect(source).not.toContain("SendHint");
+    expect(existsSync(new URL("../../../components/SendHint.tsx", import.meta.url))).toBe(false);
   });
 });

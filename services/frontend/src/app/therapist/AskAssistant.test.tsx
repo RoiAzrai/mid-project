@@ -1,4 +1,5 @@
 // The home page box. The real component runs with a fake router and fake sessionStorage.
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount, textOf } from "../../test/mini-react";
@@ -38,13 +39,12 @@ beforeEach(() => {
 });
 
 describe("the assistant box on the home page", () => {
-  it("has a label for screen readers and the hint", () => {
+  it("has a label for screen readers, and nothing points at a hint", () => {
     const screen = mount(<AskAssistant />);
     const label = screen.nodes().find((n) => n.type === "label")!;
     expect(textOf(label)).toBe("שאל את Togepy");
     expect(label.props.htmlFor).toBe(area(screen).props.id);
-    expect(area(screen).props["aria-describedby"]).toBe("ask-assistant-hint");
-    expect(textOf(screen.nodes().find((n) => n.props.id === "ask-assistant-hint")!)).toBe("Enter לשליחה, Shift+Enter לשורה חדשה");
+    expect(area(screen).props["aria-describedby"]).toBeUndefined();
   });
 
   it("hands the message over and goes to the assistant, with the button", () => {
@@ -110,41 +110,22 @@ describe("the assistant box on the home page", () => {
   });
 });
 
-describe("the ready questions on the home page", () => {
+describe("the home page has no ready-questions list", () => {
   const QUESTIONS = ["מה היום שלי?", "מי המטופל הבא?", "אילו סיכומים מהשבוע מחכים לאישור?", "מה הנוהל לביטול פגישה?"];
 
-  it("shows the four questions as buttons in a named group, in order", () => {
+  // Named: the questions live in the chat only; the home box stays a single way in.
+  it("test_home_page_has_no_ready_questions_and_no_hint", () => {
     const screen = mount(<AskAssistant />);
-    const group = screen.nodes().find((n) => n.props.role === "group")!;
-    expect(group.props["aria-label"]).toBe("שאלות מוכנות");
-    expect(group.children.map(textOf)).toEqual(QUESTIONS);
+    expect(screen.nodes().some((n) => n.props.role === "group")).toBe(false);
+    for (const question of QUESTIONS) expect(screen.find(question)).toBeUndefined();
+    expect(screen.text()).not.toContain("לשליחה");
+    expect(screen.nodes().some((n) => n.type === "code")).toBe(false);
+    const source = readFileSync(new URL("./AskAssistant.tsx", import.meta.url), "utf8");
+    expect(source).not.toMatch(/ReadyQuestions|READY_QUESTIONS|SendHint/);
   });
 
-  it.each(QUESTIONS)("hands %s to a new assistant chat, which can take it only once", async (question) => {
-    const { takeHandoff } = await import("../../lib/assistant-handoff");
-    mount(<AskAssistant />).click(question);
-    expect(push.mock.calls).toEqual([["/therapist/assistant"]]); // the question is not in the URL
-    expect(takeHandoff()).toBe(question);
-    expect(takeHandoff()).toBeNull(); // a refresh or the back button finds nothing to send
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("sends the question, not what was typed in the box", () => {
+  it("still has the one send button, which hands the text over", () => {
     const screen = mount(<AskAssistant />);
-    type(screen, "טיוטה");
-    screen.click(QUESTIONS[0]);
-    expect(store.get(KEY)).toBe(QUESTIONS[0]);
-  });
-
-  it("stays on the page with a fixed message when the question cannot be kept", () => {
-    vi.stubGlobal("sessionStorage", {
-      setItem: () => {
-        throw new Error("blocked");
-      },
-    });
-    const screen = mount(<AskAssistant />);
-    screen.click(QUESTIONS[0]);
-    expect(push).not.toHaveBeenCalled();
-    expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(HANDOFF_FAILED);
+    expect(screen.nodes().filter((n) => n.type === "button").map(textOf)).toEqual([SEND]);
   });
 });

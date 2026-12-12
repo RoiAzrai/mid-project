@@ -5,11 +5,8 @@ import { useState } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Button } from "../../components/Button";
-import { ReadyQuestions } from "../../components/ReadyQuestions";
-import { SendHint } from "../../components/SendHint";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
-import { READY_QUESTIONS } from "../../lib/ready-questions";
 import { isSendKey } from "../../lib/send-key";
 import styles from "./home.module.css";
 
@@ -46,7 +43,6 @@ export function AskAssistant() {
           rows={2}
           maxLength={MESSAGE_MAX_CHARS}
           value={draft}
-          aria-describedby="ask-assistant-hint"
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (!isSendKey(event)) return;
@@ -58,9 +54,7 @@ export function AskAssistant() {
           שליחה לעוזר
         </Button>
       </div>
-      <SendHint id="ask-assistant-hint" />
       {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
-      <ReadyQuestions questions={READY_QUESTIONS} onAsk={ask} />
     </section>
   );
 }

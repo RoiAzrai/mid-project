@@ -28,7 +28,13 @@ export function recentMessages(messages: ChatMessage[], max: number): ChatMessag
     .map(({ role, content }) => ({ role, content: Array.from(content).slice(0, MESSAGE_MAX_CHARS).join("") }));
 }
 
+/** True when the turn at `at` is the first of a run by the same speaker: it gets the mark and more room above it. */
+export function startsGroup(turns: { role: ChatMessage["role"] }[], at: number): boolean {
+  return at === 0 || turns[at - 1].role !== turns[at].role;
+}
+
 export const ASSISTANT_MESSAGES = {
+  tagline: "העוזר האישי של הקליניקה",
   intro: "אפשר לשאול על הפגישות של היום, לבקש תקציר לפני פגישה או לחפש בנוהלי המרפאה.",
   unsaved: "השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.",
   thinking: "העוזר חושב",

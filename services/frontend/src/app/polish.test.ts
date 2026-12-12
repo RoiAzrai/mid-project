@@ -43,12 +43,11 @@ describe("the assistant's next actions", () => {
 });
 
 describe("the ready questions", () => {
-  it("are one shared component on the home page and in the chat", () => {
-    for (const file of ["./therapist/AskAssistant.tsx", "./therapist/assistant/AssistantChat.tsx"]) {
-      const source = read(file);
-      expect(source).toContain("<ReadyQuestions");
-      expect(source).not.toContain("READY_QUESTIONS.map");
-    }
+  // Chat redesign (owner decision 12-12-2026): they are chips in the chat only, not a list on the home page.
+  it("are one shared component, used in the chat and not on the home page", () => {
+    expect(read("./therapist/assistant/AssistantChat.tsx")).toContain("<ReadyQuestions");
+    expect(read("./therapist/assistant/AssistantChat.tsx")).not.toContain("READY_QUESTIONS.map");
+    expect(read("./therapist/AskAssistant.tsx")).not.toContain("ReadyQuestions");
   });
 });
 
