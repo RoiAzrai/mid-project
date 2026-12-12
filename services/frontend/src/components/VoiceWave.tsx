@@ -3,18 +3,24 @@ import { useEffect, useRef } from "react";
 import { barRects, BAR_PITCH, BAR_WIDTH, browserVoiceEnv, startVoiceWave, type WaveFrame } from "../lib/voice-wave";
 import styles from "./Composer.module.css";
 
-/** Paints one frame: thin rounded bars, vertically centred, in the canvas's own text colour (--harbor). */
-function paint(canvas: HTMLCanvasElement, frame: WaveFrame) {
+/**
+ * Paints one frame: thin rounded bars, vertically centred, in the wrapper's text colour (--harbor).
+ * The size comes from the wrapper, which the layout decides. The canvas fills it from outside the flow,
+ * so the pixels we set on it (css size times the pixel ratio) can never change the layout.
+ */
+function paint(wrapper: HTMLElement, canvas: HTMLCanvasElement, frame: WaveFrame) {
   const ratio = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+  const width = wrapper.clientWidth;
+  const height = wrapper.clientHeight;
+  const pixelsWide = Math.round(width * ratio);
+  const pixelsHigh = Math.round(height * ratio);
+  if (canvas.width !== pixelsWide || canvas.height !== pixelsHigh) {
+    canvas.width = pixelsWide;
+    canvas.height = pixelsHigh;
   }
   const context = canvas.getContext("2d");
   if (!context) return;
-  const style = getComputedStyle(canvas);
+  const style = getComputedStyle(wrapper);
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   context.fillStyle = style.color;
@@ -28,15 +34,21 @@ function paint(canvas: HTMLCanvasElement, frame: WaveFrame) {
 
 /** The live sound strip. It lives only while the recording row is shown: leaving the row stops it and frees the microphone. */
 export function VoiceWave() {
+  const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
+    const box = wrapper.current;
     const element = canvas.current;
-    if (!element) return;
+    if (!box || !element) return;
     return startVoiceWave({
       env: browserVoiceEnv(),
-      capacity: () => Math.ceil(element.clientWidth / BAR_PITCH) + 3,
-      draw: (frame) => paint(element, frame),
+      capacity: () => Math.ceil(box.clientWidth / BAR_PITCH) + 3,
+      draw: (frame) => paint(box, element, frame),
     });
   }, []);
-  return <canvas ref={canvas} className={styles.wave} aria-hidden="true" />;
+  return (
+    <div ref={wrapper} className={styles.wave} aria-hidden="true">
+      <canvas ref={canvas} className={styles.canvas} />
+    </div>
+  );
 }
