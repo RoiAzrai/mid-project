@@ -253,7 +253,7 @@ check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SEC
 
 # M7: the recording flow's settings, on the instance and in the Compose example.
 for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0" \
-  "TRANSCRIBE_JOB_PREFIX=therabrief-" "LANGFUSE_HOST=https://cloud.langfuse.com" "LANGFUSE_LOG_CONTENT=true"; do
+  "TRANSCRIBE_JOB_PREFIX=therabrief-" "LANGFUSE_HOST=https://us.cloud.langfuse.com" "LANGFUSE_LOG_CONTENT=true"; do
   check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
   check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
 done
