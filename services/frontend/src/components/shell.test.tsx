@@ -106,6 +106,13 @@ describe("AppShell", () => {
     expect(out.match(/d="M18 15l3 -3"/g)).toHaveLength(2);
   });
 
+  it("test_logout_icon_is_mirrored_for_rtl_in_both_buttons", () => {
+    const out = html();
+    const buttons = [...out.matchAll(/<button[^>]*aria-label="יציאה"[^>]*>.*?<\/button>/g)].map((m) => m[0]);
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) expect(button).toMatch(/<svg[^>]*style="transform:scaleX\(-1\)"/);
+  });
+
   it("draws the narrow header's sign-out inside the sidebar, after the menu button", () => {
     const out = html();
     const sidebar = out.slice(out.indexOf("sidebar"), out.indexOf("<header"));
