@@ -99,7 +99,12 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // About the chosen file itself, shown under its card: gone as soon as another file is chosen or this one is removed.
+  const [fileError, setFileError] = useState<string | null>(null);
   const [pending, startAction] = useTransition();
+  // Which write is running: the spinner turns on its own button; the card's other buttons are only disabled.
+  const [acting, setActing] = useState<string | null>(null);
+  const working = pending ? acting : null;
   // The audio of one recording: a row that stays open can show another one after an upload, so it is keyed by note.
   const [audio, setAudio] = useState<Audio>({});
   const [, startLoading] = useTransition();
@@ -140,11 +145,12 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   }
 
   function upload(slotId: string) {
-    if (!file) return setError(RECORDING_MESSAGES.noFile);
+    if (!file) return setFileError(RECORDING_MESSAGES.noFile);
     const contentType = audioContentType(file.name);
-    if (!contentType) return setError(RECORDING_MESSAGES.badType);
-    if (file.size === 0) return setError(RECORDING_MESSAGES.emptyFile);
+    if (!contentType) return setFileError(RECORDING_MESSAGES.badType);
+    if (file.size === 0) return setFileError(RECORDING_MESSAGES.emptyFile);
     setError(null);
+    setFileError(null);
     setUploading(true);
     // Not inside a transition: a long upload would hold back the status refresh and navigation.
     void send(slotId, file, contentType)
@@ -166,7 +172,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
       const result = await deleteNoteAction(patientId, recording.noteId);
       if (!result.ok) onFailure({ key: session.key, message: result.message });
       return result;
-    }, THERAPIST_SUCCESS.deleted);
+    }, THERAPIST_SUCCESS.deleted, "delete");
   }
 
   /** A new short-lived link each time: an old one stops working. */
@@ -184,8 +190,9 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   }, [recording?.noteId, recording?.hasAudio]);
 
   /** One write, then a reload: the row shows what the service holds, also after a failure. */
-  function act(action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string) {
+  function act(action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string, key: string) {
     setError(null);
+    setActing(key);
     startAction(async () => {
       const result = await action();
       if (result.ok) onSuccess(message);
@@ -211,7 +218,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
           <h3 className={styles.title}>
             {session.day}, <bdi dir="ltr">{session.time}</bdi>
           </h3>
-          <span role="status">{badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
+          <span role="status">{badge ? <Badge tone={badge.tone} busy={recording !== null && isProcessing(recording.status)}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
           <span className={styles.kind}>{CONSENT_LABEL[consentState(consent)]}</span>
         </summary>
         <div className={styles.sessionBody}>
@@ -234,9 +241,9 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
             <div className={styles.upload}>
               <Button
                 variant="secondary"
-                onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing)}
+                onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing, "continue")}
                 disabled={uploading || pending || !consented}
-                aria-busy={pending}
+                busy={working === "continue"}
                 aria-label={`המשך לעיבוד: ${title}`}
               >
                 המשך לעיבוד
@@ -245,13 +252,24 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
           )}
           {session.canUpload && appointmentId && (
             <div className={styles.upload}>
-              <FileField label="קובץ ההקלטה" accept={AUDIO_ACCEPT} disabled={uploading || !consented} file={file} onSelect={setFile} />
+              <FileField
+                id={`recording-file-${appointmentId}`}
+                label="קובץ ההקלטה"
+                accept={AUDIO_ACCEPT}
+                disabled={uploading || !consented}
+                file={file}
+                error={fileError}
+                onSelect={(chosen) => {
+                  setFile(chosen);
+                  setFileError(null);
+                }}
+              />
               {/* While the therapist's own consent is still to be given, that is the one primary action. */}
               <Button
                 variant={consent.therapist || consent.locked ? "primary" : "secondary"}
                 onClick={() => upload(appointmentId)}
-                disabled={uploading || !consented}
-                aria-busy={uploading}
+                disabled={!consented}
+                busy={uploading}
                 aria-label={`העלאת ההקלטה: ${title}`}
               >
                 העלאת ההקלטה
@@ -270,12 +288,12 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
                 />
               )}
               {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
-              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} act={act} />
+              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} working={working} act={act} />
             </>
           )}
           {recording?.removable && (
             <div className={styles.share}>
-              <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} aria-label={`מחיקת ההקלטה: ${title}`}>
+              <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} busy={working === "delete"} aria-label={`מחיקת ההקלטה: ${title}`}>
                 מחק
               </Button>
             </div>
@@ -338,7 +356,7 @@ function TranscriptView({ patientId, noteId }: { patientId: string; noteId: stri
     return (
       <div className={styles.share}>
         {error && <Alert tone="danger">{error}</Alert>}
-        <Button variant="secondary" onClick={load} disabled={pending} aria-busy={pending}>
+        <Button variant="secondary" onClick={load} busy={pending}>
           הצגת התמליל
         </Button>
       </div>
@@ -367,17 +385,19 @@ type SummaryProps = {
   recording: RecordingView;
   title: string;
   pending: boolean;
-  act: (action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string) => void;
+  /** The write that is running, for the spinner. */
+  working: string | null;
+  act: (action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string, key: string) => void;
 };
 
 /** The summary as the model wrote it: approved as it is (no editing), then shared. */
-function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
+function Summary({ patientId, recording, title, pending, working, act }: SummaryProps) {
   const [asking, setAsking] = useState(false);
   const { noteId, status } = recording;
 
   function publish(published: boolean) {
     setAsking(false);
-    act(() => publishNoteAction(patientId, noteId, published), published ? THERAPIST_SUCCESS.shared : THERAPIST_SUCCESS.unshared);
+    act(() => publishNoteAction(patientId, noteId, published), published ? THERAPIST_SUCCESS.shared : THERAPIST_SUCCESS.unshared, "share");
   }
 
   return (
@@ -402,9 +422,9 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
       {status === "draft" && (
         <div className={styles.share}>
           <Button
-            onClick={() => act(() => approveRecordingAction(patientId, noteId), RECORDING_SUCCESS.approved)}
+            onClick={() => act(() => approveRecordingAction(patientId, noteId), RECORDING_SUCCESS.approved, "approve")}
             disabled={pending}
-            aria-busy={pending}
+            busy={working === "approve"}
             aria-label={`אישור הסיכום: ${title}`}
           >
             אישור הסיכום
@@ -415,7 +435,7 @@ function Summary({ patientId, recording, title, pending, act }: SummaryProps) {
         <>
           <div className={styles.share}>{recording.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}</div>
           {/* Sharing is the next step until it is done; after that, the file. */}
-          <ShareControl title={title} published={recording.published} pending={pending} asking={asking} setAsking={setAsking} publish={publish} primary />
+          <ShareControl title={title} published={recording.published} pending={pending} working={working === "share"} asking={asking} setAsking={setAsking} publish={publish} primary />
           <div className={styles.share}>
             <DownloadSummaryButton
               ariaLabel={`הורדת הסיכום כ-PDF: ${title}`}

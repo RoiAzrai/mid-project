@@ -1,39 +1,13 @@
-/* One card, one full-width row per question, a thin divider between rows. */
+/* A wrapping row of chips. Each is a Button, so it is at least 44px tall. */
 .list {
-  display: grid;
-  inline-size: 100%;
-  margin-block-start: var(--s5);
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
 }
 
-.list .row {
-  justify-content: space-between;
-  inline-size: 100%;
+.list .chip {
   padding-inline: var(--s4);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  font-weight: 400;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
   text-align: start;
-}
-
-.list .row + .row {
-  border-block-start: 1px solid var(--rule);
-}
-
-.list .row:hover:not(:disabled) {
-  background: var(--sidebar);
-}
-
-.list .row:focus-visible {
-  outline-offset: -3px;
-}
-
-.arrow {
-  flex: none;
-  color: var(--stone);
 }

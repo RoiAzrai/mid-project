@@ -1,11 +1,12 @@
 .badge {
+  --spinner-color: currentColor;
   display: inline-flex;
   align-items: center;
   gap: calc(var(--s1) * 1.5);
   padding-block: 2px;
   padding-inline: calc(var(--s2) * 1.5);
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-badge);
   font-size: calc(var(--text-sm) * 1.5);
   font-weight: 600;
   white-space: nowrap;

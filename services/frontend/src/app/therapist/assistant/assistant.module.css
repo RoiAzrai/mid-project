@@ -1,44 +1,139 @@
-/* The therapist's own messages are set apart from the replies. */
-.user,
-.assistant {
-  padding-inline: var(--s4);
+/* The header: who you are talking to. */
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.header > div {
+  min-inline-size: 0;
+}
+
+.tagline {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--stone);
+}
+
+.notice {
+  margin-block: var(--s2) var(--s5);
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+/* The conversation: bubbles, the therapist's at the start, Togepy's at the end. */
+.turns {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+  margin-block-start: var(--s1);
+}
+
+/* More room between a group and the one before it than inside it. */
+.groupStart {
+  margin-block-start: var(--s4);
+}
+
+.groupStart:first-child {
+  margin-block-start: 0;
+}
+
+.user {
+  justify-content: flex-start;
 }
 
 /* A new answer is scrolled to the top of the view and takes the focus; the focus ring would only frame text. */
 .assistant {
   scroll-margin-block-start: var(--s4);
+  justify-content: flex-end;
 }
 
 .assistant:focus {
   outline: none;
 }
 
-/* The shared list has a line above it; in the chat that is a stray line over the first message. */
-ol.turns {
-  border-block-start: 0;
+.markSpace {
+  flex: none;
+  inline-size: 32px;
 }
 
-.user {
+.bubble {
+  min-inline-size: 0;
+  max-inline-size: min(100%, 36rem);
+  overflow-wrap: anywhere;
+  padding-block: var(--s3);
+  padding-inline: var(--s4);
   border-radius: var(--radius-card);
+}
+
+/* On a phone the bubble is narrow: less padding, so two buttons still fit side by side. */
+@media (max-width: 48rem) {
+  .bubble {
+    padding-inline: var(--s3);
+  }
+}
+
+.user .bubble {
   background: var(--mist);
+  border-end-start-radius: var(--s1);
+}
+
+.assistant .bubble {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-end-end-radius: var(--s1);
+}
+
+/* A reply with a brief: the brief needs the width. */
+.wide {
+  flex: 1 1 auto;
+  inline-size: 100%;
+  max-inline-size: none;
 }
 
 .brief {
   margin-block-start: var(--s4);
 }
 
-/* The actions for one patient named in a reply: equal-width buttons side by side, wrapping when they do not fit. */
-.next {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
-  gap: var(--s3);
-  margin-block-start: var(--s3);
+/* Every action under a reply (brief and next steps): one row, one button style, wrapping cleanly. */
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-block-start: var(--s4);
 }
 
-.next > a {
-  justify-content: center;
-  padding-inline: var(--s3);
+.actionRow > .action {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--tap);
+  padding-block: var(--s2);
+  padding-inline: var(--s4);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
   text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* A long name is cut with an ellipsis; the full text stays in title and aria-label. */
+.actionLabel {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The summary form, opened under the brief it was filled from. */
@@ -50,9 +145,47 @@ ol.turns {
   background: var(--surface);
 }
 
+.chat > * + * {
+  margin-block-start: var(--s3);
+}
+
+/* The composer: one row, the input and a round send button. */
 .compose {
-  display: grid;
+  display: flex;
+  align-items: flex-end;
   gap: var(--s2);
-  justify-items: start;
   margin-block-start: var(--s4);
+}
+
+.input {
+  flex: 1;
+  min-inline-size: 0;
+  /* About five rows: after that it scrolls. */
+  max-block-size: calc(5 * var(--leading) * 1em + 2 * var(--s2));
+  padding-block: var(--s2);
+  padding-inline: var(--s3);
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  line-height: var(--leading);
+  text-align: start;
+  resize: none;
+}
+
+.compose .send {
+  flex: none;
+  inline-size: var(--tap);
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* The art is drawn for the other reading direction: flipped, it points to the inline end of this page. */
+.sendIcon {
+  transform: scaleX(-1);
+}
+
+.sendIcon:dir(ltr) {
+  transform: none;
 }

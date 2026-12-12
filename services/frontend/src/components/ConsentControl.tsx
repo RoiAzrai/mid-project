@@ -75,11 +75,11 @@ export function ConsentControl({ mine, other, otherName, locked, when, action, s
       {locked ? (
         <p>ההקלטה הועלתה, ולא ניתן לבטל את ההסכמה.</p>
       ) : !mine ? (
-        <Button variant={secondary ? "secondary" : "primary"} onClick={() => setAsking("give")} disabled={pending} aria-busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
+        <Button variant={secondary ? "secondary" : "primary"} onClick={() => setAsking("give")} busy={pending} aria-label={`אני מסכים/ה להקלטה: ${when}`}>
           אני מסכים/ה להקלטה
         </Button>
       ) : (
-        <Button variant="secondary" onClick={() => setAsking("withdraw")} disabled={pending} aria-label={`ביטול ההסכמה שלי: ${when}`}>
+        <Button variant="secondary" onClick={() => setAsking("withdraw")} busy={pending} aria-label={`ביטול ההסכמה שלי: ${when}`}>
           ביטול ההסכמה שלי
         </Button>
       )}

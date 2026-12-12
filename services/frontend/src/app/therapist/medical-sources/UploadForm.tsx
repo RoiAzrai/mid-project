@@ -60,7 +60,7 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
         העלאת מסמך חדש
       </h2>
       <div className={styles.uploadGrid}>
-        <FileField label={SOURCE_TEXT.file} accept={SOURCE_ACCEPT} disabled={pending} file={file} onSelect={setFile} />
+        <FileField id="medical-source-file" label={SOURCE_TEXT.file} accept={SOURCE_ACCEPT} disabled={pending} file={file} onSelect={setFile} />
         <Field id="medical-source-title" label={SOURCE_TEXT.title} value={title} disabled={pending} onChange={(event) => setTitle(event.target.value)} />
       </div>
       <details className={styles.hint}>
@@ -72,7 +72,7 @@ export function UploadForm({ onSaved }: { onSaved: (message: string) => void }) 
       </details>
       {error && <Alert tone="danger">{error}</Alert>}
       <div className={styles.uploadAction}>
-        <Button onClick={send} disabled={pending} aria-busy={pending}>
+        <Button onClick={send} busy={pending}>
           {pending ? SOURCE_TEXT.uploading : SOURCE_TEXT.upload}
         </Button>
       </div>

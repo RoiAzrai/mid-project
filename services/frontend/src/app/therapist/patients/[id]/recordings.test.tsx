@@ -487,6 +487,47 @@ describe("the result view", () => {
   });
 });
 
+describe("the file messages", () => {
+  const REMOVE = "הסרת הקובץ";
+
+  it("test_no_file_message_is_cleared_when_a_file_is_chosen", () => {
+    const screen = open();
+    screen.click(UPLOAD);
+    expect(alertText(screen)).toBe("יש לבחור קובץ הקלטה.");
+    choose(screen, "a.mp3");
+    expect(alertText(screen)).toBe("");
+  });
+
+  it("test_wrong_type_message_is_cleared_when_the_file_is_removed", () => {
+    const screen = open();
+    choose(screen, "a.exe");
+    screen.click(UPLOAD);
+    expect(alertText(screen)).toBe(RECORDING_MESSAGES.badType);
+    screen.click(REMOVE);
+    expect(alertText(screen)).toBe("");
+    expect(screen.find(REMOVE)).toBeUndefined();
+  });
+
+  it("shows the empty-file message under the card and clears it with the next file", () => {
+    const screen = open();
+    choose(screen, "a.mp3", "");
+    screen.click(UPLOAD);
+    expect(alertText(screen)).toBe(RECORDING_MESSAGES.emptyFile);
+    choose(screen, "b.mp3");
+    expect(alertText(screen)).toBe("");
+  });
+
+  it("keeps the chosen file when the upload fails, so it can be sent again", async () => {
+    services();
+    s3 = async () => new Response("", { status: 500 });
+    const screen = open();
+    choose(screen, "a.mp3");
+    await upload(screen);
+    expect(alertText(screen)).toBe(RECORDING_MESSAGES.uploadFailed);
+    expect(screen.find(REMOVE)).toBeDefined();
+  });
+});
+
 describe("a new recording on the same appointment", () => {
   it("does not keep the file of the upload that succeeded", async () => {
     const screen = open();

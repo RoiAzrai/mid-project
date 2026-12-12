@@ -1,7 +1,9 @@
+import { Spinner } from "../components/Spinner";
+
 export default function Loading() {
   return (
-    <p role="status" style={{ padding: "var(--s6) var(--s5)", color: "var(--stone)" }}>
-      טוען…
-    </p>
+    <div style={{ display: "flex", justifyContent: "center", padding: "var(--s7) var(--s5)" }}>
+      <Spinner size="lg" />
+    </div>
   );
 }

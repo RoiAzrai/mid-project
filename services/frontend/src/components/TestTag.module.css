@@ -9,7 +9,7 @@
   padding-block: var(--s1);
   padding-inline: var(--s3);
   border: 1px solid var(--rule);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-badge);
   background: var(--surface);
   color: var(--clay);
   font-size: var(--text-sm);

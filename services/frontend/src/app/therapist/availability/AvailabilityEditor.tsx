@@ -67,18 +67,23 @@ export function AvailabilityEditor({ days, week, caption }: Props) {
           const when = `${weekdayName(day.date)}, ${dayMonth(day.date)}, ${cell.startText}`;
           return (
             <div className={styles.actions} role="group" aria-label={gridCellName(day, cell, true)}>
-              {actions.map((action) => (
-                <Button
-                  key={action}
-                  id={buttonId({ date: day.date, hour: cell.hour, action })}
-                  variant="secondary"
-                  aria-label={`${LABELS[action]}: ${when}`}
-                  disabled={pending}
-                  onClick={() => run(action, day, cell)}
-                >
-                  {LABELS[action]}
-                </Button>
-              ))}
+              {actions.map((action) => {
+                const id = buttonId({ date: day.date, hour: cell.hour, action });
+                return (
+                  <Button
+                    key={action}
+                    id={id}
+                    variant="secondary"
+                    aria-label={`${LABELS[action]}: ${when}`}
+                    disabled={pending}
+                    // The spinner turns only on the button that was pressed; the others are disabled.
+                    busy={pending && written.current !== null && buttonId(written.current) === id}
+                    onClick={() => run(action, day, cell)}
+                  >
+                    {LABELS[action]}
+                  </Button>
+                );
+              })}
             </div>
           );
         }}

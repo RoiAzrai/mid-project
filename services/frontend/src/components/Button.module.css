@@ -11,6 +11,7 @@
   font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
+  --spinner-color: currentColor;
 }
 
 .button:disabled {
@@ -56,4 +57,25 @@
   color: var(--harbor);
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+
+/* Busy: the spinner sits in the button's own padding, so the button is as wide as it was and the label does not move. */
+.busy {
+  position: relative;
+  /* Room for the spinner at the start, taken from the end: the button is as wide as it was. */
+  padding-inline-start: calc(var(--s5) + var(--s2));
+  padding-inline-end: calc(var(--s5) - var(--s2));
+}
+
+.spin {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--s2);
+  display: inline-flex;
+  margin-block-start: -9px;
+}
+
+/* The text button has almost no padding: it gives the spinner room instead. */
+.quiet.busy {
+  padding-inline: calc(var(--s2) + 26px) var(--s2);
 }

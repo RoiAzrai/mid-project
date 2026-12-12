@@ -1,44 +1,96 @@
 .field {
   display: grid;
-  gap: var(--s1);
-  cursor: pointer;
+  flex: 1 1 20rem;
+  gap: var(--s2);
+  min-inline-size: 0;
+  max-inline-size: 34rem;
 }
 
 .label {
   font-weight: 600;
 }
 
-.row {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--tap);
-  padding-inline: var(--s4);
-  border: 1px solid var(--button-line);
-  border-radius: var(--radius-control);
+/* Nothing chosen: a dashed card, all of it one tap. */
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: var(--s1);
+  padding: var(--s4);
+  border: 2px dashed var(--button-line);
+  border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--harbor);
+  text-align: center;
+  cursor: pointer;
+}
+
+.drop:hover {
+  border-color: var(--harbor);
+  background: var(--mist);
+}
+
+.field input:focus-visible + .drop {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.title {
   font-weight: 700;
 }
 
-.field input:focus-visible + .button {
-  outline: 3px solid var(--harbor);
-  outline-offset: 2px;
+.none,
+.formats {
+  color: var(--stone);
+  font-size: var(--text-sm);
 }
 
-.field input:disabled ~ span {
-  cursor: default;
-  opacity: 0.6;
+.icon {
+  flex: none;
+}
+
+/* A file is chosen: its name and size, and the way to take it away. */
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--harbor);
+}
+
+.file {
+  display: grid;
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.name,
+.size {
+  justify-self: start;
 }
 
 .name {
-  color: var(--stone);
+  color: var(--ink);
+  font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.size {
+  color: var(--stone);
+  font-size: var(--text-sm);
+}
+
+/* A file is going up, or the step before it is not done: the card stays, dimmed, and cannot be used. */
+.field[data-disabled="true"] .drop,
+.field[data-disabled="true"] .chosen {
+  opacity: 0.6;
+}
+
+.field[data-disabled="true"] .drop {
+  border-color: var(--button-line);
+  background: var(--surface);
+  cursor: default;
 }

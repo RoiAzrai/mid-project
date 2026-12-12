@@ -20,11 +20,14 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<SourceRow | null>(null);
   const [pending, start] = useTransition();
+  // Which write is running: the spinner turns on that button only, the others are disabled.
+  const [working, setWorking] = useState<{ id: string; kind: "remove" | "download" } | null>(null);
 
   function remove(row: SourceRow) {
     setAsking(null);
     setNotice(null);
     setError(null);
+    setWorking({ id: row.id, kind: "remove" });
     start(async () => {
       const result = await deleteMedicalSourceAction(row.id);
       if (result.ok) setNotice(SOURCE_TEXT.deleted);
@@ -36,6 +39,7 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
   function download(row: SourceRow) {
     setNotice(null);
     setError(null);
+    setWorking({ id: row.id, kind: "download" });
     start(async () => {
       // The tab opens inside the click, before the link is asked for: a later open is often blocked.
       const opened = window.open("", "_blank");
@@ -101,10 +105,10 @@ export function SourcesScreen({ rows }: { rows: SourceRow[] }) {
                   <td className={styles.cellActions}>
                     {/* The flex box is inside the cell: a flex cell no longer lines up with its row. */}
                     <div className={styles.rowActions}>
-                      <Button variant="secondary" onClick={() => download(row)} disabled={pending} aria-label={`הורדת ${row.name}`}>
+                      <Button variant="secondary" onClick={() => download(row)} disabled={pending} busy={pending && working?.id === row.id && working.kind === "download"} aria-label={`הורדת ${row.name}`}>
                         הורדה
                       </Button>
-                      <Button variant="danger" onClick={() => setAsking(row)} disabled={pending} aria-label={`מחיקת ${row.name}`}>
+                      <Button variant="danger" onClick={() => setAsking(row)} disabled={pending} busy={pending && working?.id === row.id && working.kind === "remove"} aria-label={`מחיקת ${row.name}`}>
                         מחיקה
                       </Button>
                     </div>

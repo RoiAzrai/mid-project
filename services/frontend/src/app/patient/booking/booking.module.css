@@ -118,7 +118,7 @@
   padding-block: 0;
   padding-inline: var(--s2);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--radius-badge);
   font-size: var(--text-sm);
   font-weight: 600;
   white-space: nowrap;

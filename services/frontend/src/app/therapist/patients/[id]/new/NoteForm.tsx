@@ -95,7 +95,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false, onSav
           />
         </label>
         <div className={styles.actions}>
-          <Button type="submit" disabled={busy} aria-busy={pending}>
+          <Button type="submit" disabled={busy} busy={pending}>
             שמירת הסיכום
           </Button>
           {onCancel ? (

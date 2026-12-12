@@ -112,7 +112,7 @@ export function BookingScreen({ week, caption, timeZone, therapistName }: Props)
           <Panel aria-label="אישור קביעת תור">
             <p className={styles.confirmText}>{confirmText(picked.day, picked.cell)}</p>
             <div className={styles.actions}>
-              <Button onClick={confirm} disabled={pending} aria-busy={pending}>
+              <Button onClick={confirm} busy={pending}>
                 קביעת התור
               </Button>
               <Button variant="secondary" onClick={() => setPicked(null)} disabled={pending}>

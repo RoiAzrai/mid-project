@@ -9,7 +9,7 @@ import { Button, type ButtonVariant } from "./Button";
 export function SubmitButton({ children, variant }: { children: ReactNode; variant?: ButtonVariant }) {
   const { pending } = useFormStatus();
   return (
-    <Button type="submit" variant={variant} disabled={pending} aria-busy={pending}>
+    <Button type="submit" variant={variant} busy={pending}>
       {children}
     </Button>
   );
