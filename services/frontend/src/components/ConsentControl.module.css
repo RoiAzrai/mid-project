@@ -9,3 +9,15 @@
 .consent bdi {
   white-space: nowrap;
 }
+
+/* The states as icons: a mark and its label on one line. */
+.statusList {
+  display: grid;
+  gap: var(--s1);
+}
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
