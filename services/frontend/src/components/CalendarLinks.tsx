@@ -1,4 +1,5 @@
 import { googleCalendarUrl, icsDataUrl, type CalendarEvent } from "../lib/calendar";
+import buttonStyles from "./Button.module.css";
 import styles from "./CalendarLinks.module.css";
 
 /** Google Calendar and .ics links for one appointment. The entry holds no clinical text (lib/calendar.ts). */
@@ -15,5 +16,33 @@ export function CalendarLinks({ event }: { event: CalendarEvent }) {
         </span>
       </a>
     </span>
+  );
+}
+
+/**
+ * "Add to Google Calendar" as an icon-only secondary button (a link): a calendar with a plus and a round "G"
+ * badge, in plain text, not the Google logo. The same link, new tab and rel as the text version.
+ */
+export function GoogleCalendarIconLink({ event, className = "" }: { event: CalendarEvent; className?: string }) {
+  return (
+    <a
+      href={googleCalendarUrl(event)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.iconLink} ${className}`.trim()}
+      aria-label="הוספה ליומן Google"
+      title="הוספה ליומן Google"
+    >
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <rect x="3" y="5" width="16" height="14" rx="2" />
+        <path d="M3 10h16M8 3v4M14 3v4M9 14.5h4M11 12.5v4" />
+        <g aria-hidden="true">
+          <circle className={styles.badge} cx="18" cy="18" r="5.5" strokeWidth="1.5" />
+          <text className={styles.badgeLetter} x="18" y="20.8" textAnchor="middle" fontSize="7.5" fontWeight="700" stroke="none">
+            G
+          </text>
+        </g>
+      </svg>
+    </a>
   );
 }

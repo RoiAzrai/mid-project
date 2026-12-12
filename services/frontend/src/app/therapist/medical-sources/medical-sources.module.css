@@ -40,41 +40,20 @@
   border-block-end: 1px solid var(--rule);
 }
 
+/* One column, the title first and the file below it, at every width. */
 .uploadGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: var(--s3);
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+}
+
+.uploadGrid > div {
+  max-inline-size: none;
 }
 
 .uploadAction {
   display: flex;
   justify-content: flex-start;
-}
-
-.hint {
-  color: var(--stone);
-}
-
-.hint summary {
-  align-content: center;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.hint p {
-  margin-block: var(--s2);
-}
-
-.example {
-  margin: 0;
-  padding-block: var(--s2);
-  padding-inline: var(--s3);
-  border-inline-start: 3px solid var(--rule);
-  background: var(--paper);
-  color: var(--ink);
-  text-align: start;
-  white-space: pre-wrap;
 }
 
 /* Positioned, so the hidden header label scrolls with the table instead of widening the page. */

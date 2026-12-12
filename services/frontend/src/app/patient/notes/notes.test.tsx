@@ -89,7 +89,7 @@ describe("the summaries page", () => {
   it("has no TXT file any more: the button saves a PDF, and the list shows no file name", async () => {
     fetchMock.mockResolvedValue(jsonResponse([note()]));
     const html = await render();
-    expect(html).toContain('aria-label="הורדה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
+    expect(html).toContain('aria-label="הורדת הסיכום: סיכום מתאריך 7 בדצמבר 2026"');
     expect(html).not.toContain(".txt");
     expect(html).not.toContain("therabrief-summary-");
     expect(html).not.toContain("<a ");
@@ -196,8 +196,33 @@ describe("one summary", () => {
   it("names the toggle and the PDF download with the note's title", () => {
     const html = item(false);
     expect(html).toContain('aria-label="תוכן הסיכום: סיכום מתאריך 7 בדצמבר 2026"');
-    expect(html).toContain('aria-label="הורדה כ-PDF: סיכום מתאריך 7 בדצמבר 2026"');
+    expect(html).toContain('aria-label="הורדת הסיכום: סיכום מתאריך 7 בדצמבר 2026"');
     expect(html).not.toContain("<a ");
+  });
+
+  it("makes the toggle and the download icon-only secondary buttons with a tooltip, toggle first", () => {
+    const html = item(false);
+    const toggle = html.match(/<button[^>]*aria-label="תוכן הסיכום: [^"]*"[^>]*>/)![0];
+    const download = html.match(/<button[^>]*aria-label="הורדת הסיכום: [^"]*"[^>]*>/)![0];
+    expect(toggle).toContain('title="תוכן הסיכום"');
+    expect(toggle).toContain('aria-controls="');
+    expect(download).toContain('title="הורדה"');
+    for (const button of [toggle, download]) expect(button).toMatch(/class="[^"]*secondary/);
+    expect(html.indexOf(toggle)).toBeLessThan(html.indexOf(download));
+    // No visible text in either: only an icon, hidden from screen readers.
+    expect(html).not.toContain(">הורדה<");
+    expect(html).not.toContain("▾");
+    expect(html).not.toContain("▴");
+    expect(html.match(/<svg[^>]*aria-hidden="true"/g)!.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("flips aria-expanded of the toggle with the state, and the chevron turns by CSS", () => {
+    expect(item(false)).toMatch(/aria-expanded="false"[^>]*aria-controls|aria-controls[^>]*aria-expanded="false"/);
+    expect(item(true)).toMatch(/aria-expanded="true"/);
+    const css = readFileSync(new URL("./notes.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.toggle\[aria-expanded="true"\] \.chevron\s*\{\s*transform: rotate\(180deg\)/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.chevron\s*\{\s*transition: none/);
+    expect(css).toMatch(/\.toggle \{[^}]*min-inline-size: var\(--tap\)/);
   });
 
   it("labels the homework part, only when there is homework", () => {

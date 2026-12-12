@@ -66,7 +66,7 @@ const UNSHARE = "ביטול השיתוף: סיכום א";
 const SAVED = "הסיכום נשמר בהצלחה";
 const SHARED = "הסיכום שותף עם המטופל/ת";
 const UNSHARED = "השיתוף בוטל";
-const EXPAND = "תוכן הסיכום";
+const EXPAND = "תוכן הסיכום: סיכום א";
 
 type Screen = ReturnType<typeof mount>;
 const list = (note = view()) => mount(<PatientNotes patientId="patient-1" notes={[note]} />);
@@ -217,7 +217,7 @@ describe("a note row", () => {
   it("toggles with an icon-only secondary button: a name, a title, and aria-expanded that follows the state", () => {
     const screen = list();
     const toggle = () => screen.find(EXPAND)!;
-    expect(toggle().props["aria-label"]).toBe("תוכן הסיכום");
+    expect(toggle().props["aria-label"]).toBe("תוכן הסיכום: סיכום א");
     expect(toggle().props.title).toBe("תוכן הסיכום");
     expect(textOf(toggle())).toBe(""); // no visible text: only the chevron
     expect(toggle().props["aria-controls"]).toBe(bodyOf(screen).props.id);

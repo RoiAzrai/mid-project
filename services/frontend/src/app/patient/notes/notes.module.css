@@ -58,9 +58,31 @@
 
 .tools {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--s2) var(--s4);
+  gap: var(--s2);
+  margin-inline-start: auto;
+}
+
+/* An icon-only secondary button: the Button's own border, radius and hover. */
+.toggle {
+  flex: none;
+  min-inline-size: var(--tap);
+  padding-inline: 0;
+}
+
+.chevron {
+  transition: transform 150ms ease;
+}
+
+.toggle[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
 }
 
 /* No display here: it would override the hidden attribute of a closed note. */
@@ -95,10 +117,5 @@
 
   .art {
     display: none;
-  }
-
-  .row {
-    flex-direction: column;
-    align-items: stretch;
   }
 }

@@ -116,7 +116,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-controls={bodyId}
-          aria-label="תוכן הסיכום"
+          aria-label={`תוכן הסיכום: ${note.title}`}
           title="תוכן הסיכום"
         >
           <svg className={styles.chevron} width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">

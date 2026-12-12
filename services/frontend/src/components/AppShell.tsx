@@ -17,6 +17,22 @@ type Props = {
   children: ReactNode;
 };
 
+/**
+ * The sign-out form: one icon-only secondary button, the same server action as before. The shell draws it twice
+ * (top bar on wide screens, header row on narrow ones) and CSS shows one, so the other is out of the accessibility tree too.
+ */
+function Logout({ className }: { className: string }) {
+  return (
+    <form action={logout} className={className}>
+      <Button type="submit" variant="secondary" className={styles.logoutButton} aria-label="יציאה" title="יציאה">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          <path d="M15 4h4v16h-4M9 8l-4 4 4 4M5 12h10" />
+        </svg>
+      </Button>
+    </form>
+  );
+}
+
 /** The frame of every signed-in screen: sidebar on the right (a top bar on narrow screens), who is signed in, logout. */
 export function AppShell({ label, links, displayName, footer, children }: Props) {
   return (
@@ -33,6 +49,7 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
             <bdi dir="ltr">TheraBrief</bdi>
           </span>
           <NavLinks label={label} links={links} />
+          <Logout className={styles.logoutHeader} />
         </div>
         <div className={styles.content}>
           <header className={styles.bar}>
@@ -42,11 +59,7 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
               </span>
               {displayName}
             </span>
-            <form action={logout}>
-              <Button type="submit" variant="quiet">
-                יציאה
-              </Button>
-            </form>
+            <Logout className={styles.logoutBar} />
           </header>
           <main id="main-content" tabIndex={-1} className={styles.main}>
             {children}

@@ -32,7 +32,7 @@ export const SOURCE_TEXT = {
   empty: "עדיין אין מקורות במאגר. העלו קובץ .md, .txt או .pdf כדי שהעוזר יוכל להשתמש בו.",
   upload: "העלאה למאגר",
   uploading: "מעלה ומעדכן את מאגר המקורות…",
-  file: "קובץ (.md, .txt או .pdf)",
+  file: "קובץ (PDF, MD או TXT)",
   title: "כותרת",
   saved: "המסמך נוסף למאגר. העוזר וההכנה לפגישה ישתמשו בו מעכשיו.",
   deleted: "המסמך הוסר. העוזר וההכנה לפגישה לא ישתמשו בו עוד. סיכומים שנשמרו יישארו עם ההפניות שלהם.",
@@ -61,14 +61,7 @@ export const SOURCE_MESSAGES = {
   popupBlocked: "הדפדפן חסם את החלון. אפשרו חלונות קופצים ונסו שוב.",
   refused: "המסמך לא נשמר: התוכן שלו לא תקין.",
   noSection:
-    "המסמך לא נשמר כי אין בו אף סעיף. כל סעיף צריך להתחיל בשורה שמתחילה ב-## ואחריה שם הסעיף. הדוגמה מתחת לטופס מראה איך.",
-} as const;
-
-/** The hint under the upload form: how a file must be built, with a two-line example. */
-export const SOURCE_HINT = {
-  summary: "איך בנוי מסמך?",
-  rule: "המסמך חייב להכיל לפחות סעיף אחד. כל סעיף מתחיל בשורה שמתחילה ב-## ואחריה שם הסעיף, והתוכן בשורות שמתחת לה.",
-  example: ["## שם הסעיף הראשון", "התוכן של הסעיף הראשון."],
+    "המסמך לא נשמר כי אין בו אף סעיף. כל סעיף צריך להתחיל בשורה שמתחילה ב-## ואחריה שם הסעיף.",
 } as const;
 
 /** The service's 422 text for a file without a section (ai-service handbook_loader.py, copied by records-service). */

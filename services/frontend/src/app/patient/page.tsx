@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { CalendarLinks } from "../../components/CalendarLinks";
+import { GoogleCalendarIconLink } from "../../components/CalendarLinks";
 import { EmptyState } from "../../components/EmptyState";
 import { Greeting } from "../../components/Greeting";
 import buttonStyles from "../../components/Button.module.css";
@@ -41,22 +41,24 @@ export default async function PatientHome() {
               const label = `${when.day}, ${when.range}`;
               return (
                 <li key={appointment.slot_id} className={styles.item}>
-                  <div className={styles.when}>
-                    <span className={styles.day}>{when.day}</span>
-                    <span className={styles.range}>
-                      <bdi dir="ltr">{when.range}</bdi>
-                    </span>
-                  </div>
-                  <div className={styles.tools}>
-                    <CalendarLinks
-                      event={{
-                        slotId: appointment.slot_id,
-                        startIso: appointment.start_time,
-                        endIso: appointment.end_time,
-                        therapistName: session.therapistName,
-                      }}
-                    />
-                    <CancelControl slotId={appointment.slot_id} when={label} />
+                  <div className={styles.row}>
+                    <div className={styles.when}>
+                      <span className={styles.day}>{when.day}</span>
+                      <span className={styles.range}>
+                        <bdi dir="ltr">{when.range}</bdi>
+                      </span>
+                    </div>
+                    <div className={styles.iconTools}>
+                      <GoogleCalendarIconLink
+                        event={{
+                          slotId: appointment.slot_id,
+                          startIso: appointment.start_time,
+                          endIso: appointment.end_time,
+                          therapistName: session.therapistName,
+                        }}
+                      />
+                      <CancelControl slotId={appointment.slot_id} when={label} iconOnly />
+                    </div>
                   </div>
                 </li>
               );

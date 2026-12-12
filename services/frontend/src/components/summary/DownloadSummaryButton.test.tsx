@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import type { SummaryDocumentData, SummaryDownload } from "../../lib/summary-print";
-import { mount, textOf } from "../../test/mini-react";
+import { mount, settle, textOf } from "../../test/mini-react";
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), ...(await import("../../test/mini-react")).hooks }));
 vi.mock("react-dom", () => ({ flushSync: (work: () => void) => work() }));
@@ -112,5 +112,22 @@ describe("the download button", () => {
     await finish();
     expect(screen.nodes().some((n) => n.type === "article")).toBe(false);
     expect(screen.nodes().some((n) => n.props["aria-hidden"] === "true")).toBe(true);
+  });
+});
+
+describe("the icon-only variant (the patient's list)", () => {
+  it("has the given name, a tooltip, no visible text and the same download behaviour", async () => {
+    const screen = mount(<DownloadSummaryButton iconOnly ariaLabel="הורדת הסיכום: סיכום א" load={load} />);
+    const button = screen.find("הורדת הסיכום: סיכום א")!;
+    expect(button.props.title).toBe("הורדה");
+    expect(textOf(button)).toBe("");
+    expect(String(button.props.className)).toMatch(/secondary/);
+    screen.click("הורדת הסיכום: סיכום א");
+    await settle();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the text button as it was when the variant is not asked for", () => {
+    expect(textOf(render().find(LABEL)!)).toBe("הורדה");
   });
 });

@@ -247,6 +247,18 @@
   display: none;
 }
 
+/* Sign out: an icon-only secondary button (the Button's own border, radius and hover). Wide screens show it in the
+   top bar, narrow ones in the header row; the other copy is display: none, so it is not in the accessibility tree. */
+.logoutButton {
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  padding: 0;
+}
+
+.logoutHeader {
+  display: none;
+}
+
 /* Narrow screens (below 52rem): the sidebar becomes a top bar, and the links a panel behind "תפריט". */
 @media (max-width: 52rem) {
   .frame {
@@ -266,6 +278,24 @@
 
   .sidebar .brand {
     flex: 1;
+  }
+
+  .logoutBar {
+    display: none;
+  }
+
+  .logoutHeader {
+    display: block;
+    order: 2; /* after the menu button, before the opened panel: the end of the row */
+  }
+
+  .logoutButton {
+    min-inline-size: var(--tap);
+    min-block-size: var(--tap);
+  }
+
+  .panel {
+    order: 3;
   }
 
   .menuButton {
@@ -309,5 +339,15 @@
   .main {
     padding-block: var(--s5);
     padding-inline: var(--s4);
+  }
+}
+
+/* Phones (up to 30rem): the logo, "תפריט" and sign-out must share one row at 360px, so the name is a little smaller. */
+@media (max-width: 30rem) {
+  .sidebar .brand {
+    min-inline-size: 0;
+    padding-inline: 0;
+    gap: var(--s2);
+    font-size: var(--text-lg);
   }
 }

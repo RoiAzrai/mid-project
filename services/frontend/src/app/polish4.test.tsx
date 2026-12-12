@@ -65,3 +65,55 @@ describe("seven days on a narrow screen", () => {
     expect(today).not.toMatch(/#[0-9a-f]{3,6}\b/i);
   });
 });
+
+describe("the sign-out button", () => {
+  const css = read("../components/Shell.module.css");
+  const narrow = css.slice(css.indexOf("@media (max-width: 52rem)"));
+  const wide = css.slice(0, css.indexOf("@media (max-width: 52rem)"));
+
+  it("shows exactly one copy per size: the other is display: none, so it is not in the accessibility tree", () => {
+    expect(wide).toMatch(/\.logoutHeader \{\s*display: none/);
+    expect(narrow).toMatch(/\.logoutBar \{\s*display: none/);
+    expect(narrow).toMatch(/\.logoutHeader \{\s*display: block/);
+  });
+
+  it("is 36px on wide screens and the tap size on narrow ones, after the menu button", () => {
+    expect(block(wide, ".logoutButton")).toContain("min-inline-size: 2.25rem");
+    expect(narrow).toMatch(/\.logoutButton \{\s*min-inline-size: var\(--tap\);\s*min-block-size: var\(--tap\)/);
+    expect(narrow).toMatch(/\.logoutHeader \{[^}]*order: 2/);
+    expect(narrow).toMatch(/\.panel \{\s*order: 3/);
+  });
+});
+
+describe("the upload form of the sources page", () => {
+  const source = read("./therapist/medical-sources/UploadForm.tsx");
+
+  it("lists the title first and the file below it, in one full-width column", () => {
+    expect(source.indexOf("<Field")).toBeGreaterThan(-1);
+    expect(source.indexOf("<Field")).toBeLessThan(source.indexOf("<FileField"));
+    const css = read("./therapist/medical-sources/medical-sources.module.css");
+    expect(block(css, ".uploadGrid")).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(block(css, ".uploadGrid > div")).toContain("max-inline-size: none");
+  });
+
+  it("has no collapsible help, and no styles or text left for it", () => {
+    expect(source).not.toContain("<details");
+    expect(read("../lib/medical-sources.ts")).not.toContain("SOURCE_HINT");
+    expect(read("./therapist/medical-sources/medical-sources.module.css")).not.toMatch(/\.hint|\.example/);
+  });
+
+  it("reads the file types as words: PDF, MD or TXT", async () => {
+    const { SOURCE_TEXT } = await import("../lib/medical-sources");
+    expect(SOURCE_TEXT.file).toBe("קובץ (PDF, MD או TXT)");
+    const { acceptText } = await import("../components/FileField");
+    expect(acceptText(".md,.txt,.pdf")).toBe("MD, TXT, PDF");
+  });
+
+  it("shows a stronger dashed border and a tint while a file is dragged over", () => {
+    const css = read("../components/FileField.module.css");
+    const over = block(css, '.field[data-dragging="true"] .drop,\n.field[data-dragging="true"] .chosen');
+    expect(over).toContain("border-style: dashed");
+    expect(over).toContain("var(--harbor)");
+    expect(over).toContain("var(--mist)");
+  });
+});
