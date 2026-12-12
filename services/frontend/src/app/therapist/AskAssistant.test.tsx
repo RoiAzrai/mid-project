@@ -226,7 +226,9 @@ describe("dictation and layout of the home box", () => {
     const kinds = row.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"] ?? (hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?")));
     expect(kinds).toEqual([CANCEL, "wave", "timer", "polite", FINISH]);
     const wave = screen.nodes().find((n) => hasClass(n, "wave"))!;
-    expect(wave.type).toBe("canvas"); // the live strip is painted, not 40 fixed elements
+    // The live strip is painted on a canvas that sits inside a layout-neutral wrapper, not 40 fixed elements.
+    expect(wave.type).toBe("div");
+    expect(wave.children.map((c) => (typeof c === "string" ? c : c.type))).toEqual(["canvas"]);
     expect(wave.props["aria-hidden"]).toBe("true");
     expect(textOf(screen.nodes().find((n) => hasClass(n, "timer"))!)).toBe("0:00");
     expect(textOf(screen.nodes().find((n) => n.props["aria-live"] === "polite")!)).toBe("מקשיב");
@@ -240,6 +242,25 @@ describe("dictation and layout of the home box", () => {
     expect(css).not.toMatch(/--clay|\bred\b/);
     // Reduced motion is handled where the animation is: see voice-wave.test.ts (no frame loop, no microphone).
     expect(readFileSync(new URL("../../lib/voice-wave.ts", import.meta.url), "utf8")).toContain("prefers-reduced-motion: reduce");
+  });
+
+  // Named: a canvas's pixel size (css size times the pixel ratio) must never feed back into the layout.
+  it("test_wave_canvas_cannot_change_the_layout", () => {
+    const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
+    const rule = (name: string) => new RegExp(`\\.${name} \\{([^}]*)\\}`).exec(css)![1];
+    const wrapper = rule("wave");
+    for (const part of [/position: relative;/, /flex: 1 1 0;/, /min-inline-size: 0;/, /block-size: 32px;/, /overflow: hidden;/]) expect(wrapper).toMatch(part);
+    const canvas = rule("canvas");
+    for (const part of [/position: absolute;/, /inset: 0;/, /inline-size: 100%;/, /block-size: 100%;/, /display: block;/]) expect(canvas).toMatch(part);
+    // Every flex or grid box above it can shrink below its content.
+    expect(rule("box")).toMatch(/grid-template-columns: minmax\(0, 1fr\);/);
+    expect(rule("box")).toMatch(/min-inline-size: 0;/);
+    expect(rule("recording")).toMatch(/min-inline-size: 0;/);
+    // The painter measures the wrapper, and sets the canvas pixels only when they change.
+    const source = readFileSync(new URL("../../components/VoiceWave.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/wrapper\.clientWidth/);
+    expect(source).not.toMatch(/canvas\.clientWidth|canvas\.clientHeight/);
+    expect(source).toMatch(/if \(canvas\.width !== pixelsWide \|\| canvas\.height !== pixelsHigh\)/);
   });
 
   it("test_check_puts_the_text_in_the_field_after_what_is_there_and_sends_nothing", () => {

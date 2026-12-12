@@ -1,6 +1,8 @@
 /* One bordered box: the field across its full width, then a row with the buttons at the inline end. */
 .box {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
   gap: var(--s2);
   padding: var(--s3);
   border: 1px solid var(--rule);
@@ -48,17 +50,29 @@
 /* While dictating the field gives way to one row: cancel, the sound strip, the time, done. */
 .recording {
   display: flex;
+  min-inline-size: 0;
   align-items: center;
   gap: var(--s3);
   min-block-size: var(--tap);
 }
 
-/* A canvas: dense thin bars in the send button's colour, painted from the live sound level. */
+/* The wave's room in the row. It takes the room that remains and never asks for more: its size does not
+   depend on the canvas inside, which is laid over it, out of the flow. */
 .wave {
-  flex: 1;
+  position: relative;
+  flex: 1 1 0;
   min-inline-size: 0;
   block-size: 32px;
+  overflow: hidden;
   color: var(--harbor);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
 }
 
 .timer {
