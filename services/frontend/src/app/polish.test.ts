@@ -38,7 +38,7 @@ describe("the delete buttons", () => {
 describe("the assistant's next actions", () => {
   it("make the patient link a button like the brief button", () => {
     const source = read("./therapist/assistant/AssistantChat.tsx");
-    expect(source).toMatch(/className=\{`\$\{buttonStyles\.button\} \$\{buttonStyles\.secondary\} \$\{reminderStyles\.open\}`\}>\s*\n\s*לדף של/);
+    expect(source).toMatch(/className=\{`\$\{buttonStyles\.button\} \$\{buttonStyles\.secondary\} \$\{reminderStyles\.open\} \$\{styles\.action\}`\}>\s*\n\s*<span className=\{styles\.actionLabel\}>לדף של/);
   });
 });
 

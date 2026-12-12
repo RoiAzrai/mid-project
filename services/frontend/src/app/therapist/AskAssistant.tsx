@@ -40,7 +40,7 @@ export function AskAssistant() {
           id="ask-assistant"
           className={styles.askArea}
           dir="auto"
-          rows={2}
+          rows={1}
           maxLength={MESSAGE_MAX_CHARS}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

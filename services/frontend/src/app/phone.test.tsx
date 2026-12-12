@@ -68,9 +68,11 @@ describe("item 3: the summary card buttons", () => {
 });
 
 describe("item 4: the buttons under a chat answer", () => {
-  it("are equal-width buttons that wrap, and the brief's patient link is a button too", () => {
+  it("share one row that wraps, one button style, and the brief's patient link is a button too", () => {
     const css = read("./therapist/assistant/assistant.module.css");
-    expect(css).toMatch(/\.next \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 6rem\), 1fr\)\)/);
+    expect(css).toMatch(/\.actionRow \{\s*display: flex;\s*flex-wrap: wrap;/);
+    expect(css).toMatch(/\.actionRow > \.action \{[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.actionLabel \{[^}]*text-overflow: ellipsis;/);
     const source = read("./therapist/assistant/AssistantChat.tsx");
     expect(source).not.toContain("tap-link");
     expect(source.match(/buttonStyles\.secondary/g)!.length).toBe(3);

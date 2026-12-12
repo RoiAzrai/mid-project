@@ -42,8 +42,8 @@
 
 .ask {
   display: grid;
-  gap: var(--s3);
-  margin-block-end: var(--s6);
+  gap: var(--s2);
+  margin-block-end: var(--s5);
 }
 
 .askLabel {
@@ -55,9 +55,9 @@
 .askBox {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--s3);
-  padding: var(--s3);
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--rule);
   border-radius: var(--radius-card);
   background: var(--surface);
@@ -69,6 +69,7 @@
 
 .askArea {
   flex: 1 1 16rem;
+  min-block-size: var(--tap);
   padding-block: var(--s2);
   padding-inline: var(--s2);
   border: 0;

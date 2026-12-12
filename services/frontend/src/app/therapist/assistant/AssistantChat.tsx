@@ -194,16 +194,16 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
           <h2 className={shared.title}>תקציר לפני פגישה</h2>
           <BriefText brief={brief} noteIds={[]} notesPage={patientId ? `/therapist/patients/${patientId}` : undefined} />
           {patientId && (
-            <div className={shared.actions}>
+            <div className={styles.actionRow}>
               {/* The therapist saves it with the patient page's form: the assistant writes nothing. */}
               {brief.sentences.length > 0 && !editing && !saved && (
-                <Button variant="secondary" onClick={() => setEditing(true)}>
-                  שמור כסיכום
+                <Button variant="secondary" className={styles.action} onClick={() => setEditing(true)}>
+                  <span className={styles.actionLabel}>שמור כסיכום</span>
                 </Button>
               )}
               {/* A new tab: leaving the page would lose the conversation, which is not stored. */}
-              <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener" className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open}`}>
-                לדף המטופל/ת
+              <a href={`/therapist/patients/${patientId}`} target="_blank" rel="noopener" className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}>
+                <span className={styles.actionLabel}>לדף המטופל/ת</span>
               </a>
             </div>
           )}
@@ -255,19 +255,20 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
 function NextActions({ patientId, name }: { patientId: string; name: string }) {
   const href = `/therapist/patients/${patientId}`;
   return (
-    <div className={styles.next}>
-      <a href={href} target="_blank" rel="noopener" className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open}`}>
-        לדף של {name}
+    <div className={styles.actionRow}>
+      <a href={href} target="_blank" rel="noopener" title={`לדף של ${name}`} className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}>
+        <span className={styles.actionLabel}>לדף של {name}</span>
       </a>
       <a
         href={href}
         target="_blank"
         rel="noopener"
-        className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open}`}
+        className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}
         aria-label={`הכנת תקציר ל${name}`}
+        title={`הכנת תקציר ל${name}`}
         onClick={() => putBriefRequest(patientId, "create")}
       >
-        הכנת תקציר
+        <span className={styles.actionLabel}>הכנת תקציר</span>
       </a>
     </div>
   );

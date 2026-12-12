@@ -5,8 +5,13 @@
   gap: var(--s3);
 }
 
+.header > div {
+  min-inline-size: 0;
+}
+
 .tagline {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--stone);
 }
 
@@ -63,6 +68,7 @@
 .bubble {
   min-inline-size: 0;
   max-inline-size: min(100%, 36rem);
+  overflow-wrap: anywhere;
   padding-block: var(--s3);
   padding-inline: var(--s4);
   border-radius: var(--radius-card);
@@ -97,18 +103,37 @@
   margin-block-start: var(--s4);
 }
 
-/* The actions for one patient named in a reply: equal-width buttons side by side, wrapping when they do not fit. */
-.next {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
-  gap: var(--s3);
-  margin-block-start: var(--s3);
+/* Every action under a reply (brief and next steps): one row, one button style, wrapping cleanly. */
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-block-start: var(--s4);
 }
 
-.next > a {
-  justify-content: center;
-  padding-inline: var(--s3);
+.actionRow > .action {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--tap);
+  padding-block: var(--s2);
+  padding-inline: var(--s4);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
   text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* A long name is cut with an ellipsis; the full text stays in title and aria-label. */
+.actionLabel {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The summary form, opened under the brief it was filled from. */
