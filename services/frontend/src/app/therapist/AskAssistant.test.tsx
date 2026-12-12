@@ -2,7 +2,10 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mount, textOf } from "../../test/mini-react";
+import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
+import { READY_QUESTIONS } from "../../lib/ready-questions";
+import { FakeRecognition } from "../../test/fake-recognition";
+import { flushEffects, mount, textOf } from "../../test/mini-react";
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -159,6 +162,140 @@ describe("the home page shows the ready questions", () => {
     const screen = mount(<AskAssistant />);
     const button = screen.nodes().find((n) => n.type === "button")!;
     expect([textOf(button), button.props["aria-label"], button.props.title]).toEqual(["", "שליחה", "שליחה"]);
-    expect(readFileSync(new URL("./AskAssistant.tsx", import.meta.url), "utf8")).toContain("<SendButton");
+    // The send button now lives in the shared Composer, which the home box and the chat both use.
+    expect(readFileSync(new URL("./AskAssistant.tsx", import.meta.url), "utf8")).toContain("<Composer");
+    expect(readFileSync(new URL("../../components/Composer.tsx", import.meta.url), "utf8")).toContain("<SendButton");
   });
 });
+
+describe("dictation and layout of the home box", () => {
+  const MIC = "הכתבה בקול";
+  const CANCEL = "ביטול ההכתבה";
+  const FINISH = "סיום ההכתבה";
+  const hasClass = (node: ReturnType<Screen["nodes"]>[number], name: string) => String(node.props.className ?? "").includes(name);
+  const supported = () => {
+    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    FakeRecognition.instances = [];
+    const screen = mount(<AskAssistant />);
+    screen.nodes(); // the first render queues the effect
+    flushEffects();
+    return screen;
+  };
+  const box = (screen: Screen) => screen.nodes().find((n) => hasClass(n, "box"))!;
+
+  it("test_home_composer_is_one_box_field_then_actions_then_divider_then_chips", () => {
+    const screen = mount(<AskAssistant />);
+    const parts = box(screen).children.filter((c) => typeof c !== "string");
+    expect(parts.map((part) => (part as { type: string }).type)).toEqual(["textarea", "div", "div"]);
+    const [field, actions, footer] = parts as ReturnType<Screen["nodes"]>;
+    expect(hasClass(actions, "actions")).toBe(true);
+    expect(hasClass(footer, "footer")).toBe(true);
+    // The chips are inside that same box, below the field.
+    expect(footer.children.some((c) => typeof c !== "string" && c.props.role === "group" && c.props["aria-label"] === "שאלות מוכנות")).toBe(true);
+    expect(field.props.rows).toBe(1);
+    const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.footer \{[^}]*border-block-start: 1px solid var\(--rule\)/);
+    expect(css).toMatch(/\.area \{[^}]*inline-size: 100%[^}]*padding-inline: var\(--s2\)/);
+    expect(css).toMatch(/\.actions \{[^}]*justify-content: flex-end/);
+    expect(css).not.toMatch(/\b(left|right)\b/);
+  });
+
+  it("shows no microphone when the browser has no speech recognition", () => {
+    const screen = mount(<AskAssistant />);
+    screen.nodes();
+    flushEffects();
+    expect(screen.find(MIC)).toBeUndefined();
+  });
+
+  it("test_home_mic_sits_before_send_in_the_actions_row", () => {
+    const screen = supported();
+    const mic = screen.find(MIC)!;
+    expect([mic.props["aria-label"], mic.props.title]).toEqual([MIC, MIC]);
+    const actions = screen.nodes().find((n) => hasClass(n, "actions"))!;
+    expect(actions.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([MIC, SEND]);
+    const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.round \{[^}]*inline-size: var\(--tap\)[^}]*border-radius: 50%/);
+  });
+
+  it("test_recording_row_has_cancel_wave_timer_and_check", () => {
+    const screen = supported();
+    screen.click(MIC);
+    expect(FakeRecognition.last().lang).toBe("he-IL");
+    expect(area(screen)).toBeUndefined();
+    const row = screen.nodes().find((n) => hasClass(n, "recording"))!;
+    const kinds = row.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"] ?? (hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?")));
+    expect(kinds).toEqual([CANCEL, "wave", "timer", "polite", FINISH]);
+    const wave = screen.nodes().find((n) => hasClass(n, "wave"))!;
+    expect(wave.children).toHaveLength(40);
+    expect(wave.props["aria-hidden"]).toBe("true");
+    expect(textOf(screen.nodes().find((n) => hasClass(n, "timer"))!)).toBe("0:00");
+    expect(textOf(screen.nodes().find((n) => n.props["aria-live"] === "polite")!)).toBe("מקשיב");
+    expect(screen.find(MIC)).toBeUndefined();
+    expect(screen.find(SEND)).toBeUndefined();
+  });
+
+  it("test_wave_uses_the_send_button_colour_and_stands_still_for_reduced_motion", () => {
+    const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.bar \{[^}]*background: var\(--harbor\)/);
+    expect(css).not.toMatch(/--clay|\\bred\\b/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.bar \{\s*animation: none;/);
+    expect(css).toMatch(/\.bar \{[^}]*transform: scaleY\(var\(--peak\)\)/); // still bars at varied heights
+  });
+
+  it("test_check_puts_the_text_in_the_field_after_what_is_there_and_sends_nothing", () => {
+    const screen = supported();
+    type(screen, "שלום");
+    screen.click(MIC);
+    FakeRecognition.last().say("עולם יפה");
+    screen.click(FINISH);
+    expect(area(screen).props.value).toBe("שלום עולם יפה");
+    expect(push).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+    expect(screen.find(MIC)).toBeDefined();
+  });
+
+  it("test_x_leaves_the_field_as_it_was", () => {
+    const screen = supported();
+    type(screen, "שלום");
+    screen.click(MIC);
+    FakeRecognition.last().say("עולם");
+    screen.click(CANCEL);
+    expect(area(screen).props.value).toBe("שלום");
+    expect(FakeRecognition.last().aborted).toBe(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("test_chip_tap_stops_dictation_and_hands_off_only_the_question", () => {
+    const screen = supported();
+    screen.click(MIC);
+    FakeRecognition.last().say("לא לשלוח");
+    screen.click(QUESTION);
+    expect(FakeRecognition.last().aborted).toBe(1);
+    expect(store.get(KEY)).toBe(QUESTION);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["not-allowed", "אין הרשאה למיקרופון. אפשר לאשר אותה בהגדרות הדפדפן."],
+    ["no-speech", "לא שמענו דבר. נסו שוב."],
+    ["network", "ההכתבה לא זמינה כרגע."],
+  ])("test_home_dictation_error_%s_is_a_fixed_alert", (code, message) => {
+    const screen = supported();
+    type(screen, "נשמר");
+    screen.click(MIC);
+    FakeRecognition.last().fail(code);
+    expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(message);
+    expect(area(screen).props.value).toBe("נשמר");
+  });
+
+  it("test_dictation_respects_the_max_length_in_the_box", () => {
+    const screen = supported();
+    type(screen, "א".repeat(MESSAGE_MAX_CHARS - 3));
+    screen.click(MIC);
+    FakeRecognition.last().say("בבבבבבבב");
+    screen.click(FINISH);
+    expect((area(screen).props.value as string).length).toBe(MESSAGE_MAX_CHARS);
+  });
+});
+
+const QUESTION = READY_QUESTIONS[0];

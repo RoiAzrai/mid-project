@@ -149,27 +149,7 @@
   margin-block-start: var(--s3);
 }
 
-/* The composer: one row, the input and a round send button. */
+/* The composer box itself is the shared Composer; this is its room in the chat. */
 .compose {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--s2);
   margin-block-start: var(--s4);
-}
-
-.input {
-  flex: 1;
-  min-inline-size: 0;
-  /* About five rows: after that it scrolls. */
-  max-block-size: calc(5 * var(--leading) * 1em + 2 * var(--s2));
-  padding-block: var(--s2);
-  padding-inline: var(--s3);
-  overflow-y: auto;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  font: inherit;
-  line-height: var(--leading);
-  text-align: start;
-  resize: none;
 }

@@ -4,12 +4,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Alert } from "../../components/Alert";
+import { Composer } from "../../components/Composer";
 import { ReadyQuestions } from "../../components/ReadyQuestions";
-import { SendButton } from "../../components/SendButton";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
 import { READY_QUESTIONS } from "../../lib/ready-questions";
-import { isSendKey } from "../../lib/send-key";
+import { useSpeechInput } from "../../lib/useSpeechInput";
 import styles from "./home.module.css";
 
 export const ASSISTANT_PATH = "/therapist/assistant";
@@ -20,9 +20,11 @@ export function AskAssistant() {
   const router = useRouter();
   const [draft, setDraft] = useState("");
   const [failed, setFailed] = useState(false);
+  const dictation = useSpeechInput({ setDraft, maxChars: MESSAGE_MAX_CHARS });
 
   /** Opens the assistant screen, a new chat, with this as its first message. */
   function ask(content: string) {
+    dictation.cancel();
     if (!putHandoff(content)) return setFailed(true);
     router.push(ASSISTANT_PATH);
   }
@@ -37,24 +39,17 @@ export function AskAssistant() {
       <label htmlFor="ask-assistant" className={styles.askLabel}>
         Togepy, העוזר האישי
       </label>
-      <div className={styles.askBox}>
-        <textarea
-          id="ask-assistant"
-          className={styles.askArea}
-          dir="auto"
-          rows={1}
-          maxLength={MESSAGE_MAX_CHARS}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (!isSendKey(event)) return;
-            event.preventDefault();
-            send();
-          }}
-        />
-        <SendButton onClick={send} aria-label="שליחה" title="שליחה" />
-      </div>
-      <ReadyQuestions questions={READY_QUESTIONS} onAsk={ask} />
+      <Composer
+        id="ask-assistant"
+        value={draft}
+        onChange={setDraft}
+        onSend={send}
+        maxLength={MESSAGE_MAX_CHARS}
+        dictation={dictation}
+        sendLabel="שליחה"
+        sendTitle="שליחה"
+        footer={<ReadyQuestions questions={READY_QUESTIONS} onAsk={ask} />}
+      />
       {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
     </section>
   );
