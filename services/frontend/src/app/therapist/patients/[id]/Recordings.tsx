@@ -28,6 +28,7 @@ import {
   type SessionView,
 } from "../../../../lib/recordings";
 import { NOTE_DELETE_TEXT, THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
+import { holdReload } from "../../../../lib/version-reload";
 import { deleteNoteAction, publishNoteAction, setTherapistConsentAction } from "../../actions";
 import styles from "./patient.module.css";
 import { PATIENT_TITLE_ID } from "./PatientTitle";
@@ -152,6 +153,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
     setError(null);
     setFileError(null);
     setUploading(true);
+    const letGo = holdReload(); // a new version waits until the upload ends
     // Not inside a transition: a long upload would hold back the status refresh and navigation.
     void send(slotId, file, contentType)
       // A redirect to /login (401) has to reach Next's boundary.
@@ -159,6 +161,7 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
         throw failure;
       }))
       .finally(() => {
+        letGo();
         setUploading(false);
         router.refresh();
       });

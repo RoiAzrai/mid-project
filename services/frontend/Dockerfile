@@ -8,7 +8,11 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-# No settings here: the build needs none, and the production guard runs only at server startup.
+# The release this image is (deploy/instance-deploy.sh), baked into the build for the open-tab version
+# check (src/components/VersionWatch.tsx). "dev" turns the check off.
+ARG DEPLOY_SHA=dev
+ENV NEXT_PUBLIC_BUILD_SHA=$DEPLOY_SHA
+# No other settings here: the build needs none, and the production guard runs only at server startup.
 RUN npm run build
 
 FROM node:22-slim

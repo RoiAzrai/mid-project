@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
 
+import { VersionWatch } from "../components/VersionWatch";
 import "./globals.css";
 
 // Self-hosted (SIL OFL, src/app/fonts/OFL-Assistant.txt). next/font bundles the file into
@@ -18,7 +19,10 @@ export const metadata: Metadata = { title: "TheraBrief" };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="he" dir="rtl" className={assistant.variable}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <VersionWatch />
+      </body>
     </html>
   );
 }
