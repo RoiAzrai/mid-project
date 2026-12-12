@@ -48,7 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
     <section className={styles.card} aria-labelledby="schedule-title">
       <header className={styles.head}>
         <div>
-          <h1 id="schedule-title">סיכום שבוע</h1>
+          <h1 id="schedule-title">לוח עבודה שבועי</h1>
           <p className={styles.range}>{weekRangeText(startDate, addDays(startDate, 6))}</p>
         </div>
         <nav className={styles.weekNav} aria-label="מעבר בין שבועות">
@@ -67,7 +67,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
         </nav>
       </header>
       {week === null ? (
-        <Alert tone="danger">לא הצלחנו לטעון את סיכום השבוע. נסו שוב בעוד רגע.</Alert>
+        <Alert tone="danger">לא הצלחנו לטעון את לוח העבודה השבועי. נסו שוב בעוד רגע.</Alert>
       ) : (
         <>
           {week.offGrid.length === 0 && !week.days.some((day) => day.cells.some((cell) => cell.state === "booked")) && (

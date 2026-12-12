@@ -17,7 +17,7 @@ describe("sidebar items", () => {
     ]);
     expect(NAV.therapist.map((item) => [item.href, item.text])).toEqual([
       ["/therapist", "מסך ראשי"],
-      ["/therapist/schedule", "סיכום שבועי"],
+      ["/therapist/schedule", "לוח עבודה שבועי"],
       ["/therapist/patients", "מטופלים וסיכומים"],
       ["/therapist/assistant", "Togepy"],
       ["/therapist/availability", "עריכת זמינות"],

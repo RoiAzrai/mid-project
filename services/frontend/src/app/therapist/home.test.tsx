@@ -200,7 +200,7 @@ describe("the therapist home", () => {
     serve([]);
     const html = await render();
     expect(html).toContain(NONE_TODAY);
-    expect(html).toContain('<a href="/therapist/schedule">לסיכום השבוע</a>');
+    expect(html).toContain('<a href="/therapist/schedule">ללוח עבודה שבועי</a>');
     expect(html).not.toContain("--days");
     expect(html).not.toContain(NONE_PLANNED);
     expectAssistantBox(html);

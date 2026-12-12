@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 const pageModule = await import("./page");
 const Page = pageModule.default;
 
-const ERROR_TEXT = "לא הצלחנו לטעון את סיכום השבוע. נסו שוב בעוד רגע.";
+const ERROR_TEXT = "לא הצלחנו לטעון את לוח העבודה השבועי. נסו שוב בעוד רגע.";
 const EMPTY_TEXT = "אין פגישות מתוכננות בשבוע זה";
 const render = async (week?: string) => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ week }) }));
 
@@ -67,7 +67,7 @@ describe("the weekly schedule page", () => {
   it("shows the week grid, Sunday to Saturday, with the appointment and its link", async () => {
     serve([slot]);
     const html = await render();
-    expect(html).toContain(">סיכום שבוע</h1>");
+    expect(html).toContain(">לוח עבודה שבועי</h1>");
     expect(html).toContain("--days:7");
     expect(html).toContain("יום ראשון");
     expect(html).toContain("יום שישי");
