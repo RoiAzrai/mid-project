@@ -131,6 +131,8 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 ### Manual steps for CD
 
+> **Why the trust `sub` has numbers in it.** GitHub's immutable subject claims put the numeric owner and repo IDs into `sub` (`repo:<owner>@<owner-id>/<repo>@<repo-id>:...`), so a renamed, deleted-and-recreated or transferred repo can't inherit the role. To see the real `sub` after a denied login, open the CloudTrail event `AssumeRoleWithWebIdentity` (`userIdentity.userName`, or `requestParameters`/error message) and copy it exactly.
+
 | # | MANUAL | When |
 |---|---|---|
 | G1 | `DRY_RUN=1 deploy/45-github-oidc.sh`, read it, then run it for real: `DRY_RUN=0 deploy/45-github-oidc.sh` | After instructor approval, after `40-iam.sh` |
@@ -139,7 +141,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 | G4 | **Branch protection on `main`:** require a pull request, require the check `ci / all checks passed`, block force-pushes and deletion, no bypass. The deploy role can run commands as root on the instance, so check this is really on | Before G5 |
 | G5 | **Variable** `CD_ENABLED` = `true` | After the first manual deploy passed (so `last-good-sha` exists) |
 | G6 | Settings → Actions → General: workflow permissions **read**; fork pull request workflows **require approval** | Any time |
-| G7 | No GitHub environment: it would change the OIDC subject the role trusts. If you add one, the trust `sub` must become `repo:RoiAzrai/mid-project:environment:<name>` | — |
+| G7 | No GitHub environment: it would change the OIDC subject the role trusts. If you add one, the trust `sub` must become `repo:RoiAzrai@117102958/mid-project@1478361317:environment:<name>` | — |
 | G8 | Teardown day: set `CD_ENABLED` = `false` **before** running the teardown | Wed 16-12 |
 
 ## How settings reach the instance
