@@ -72,7 +72,7 @@ export default async function TherapistHome() {
             {!working && (
               <>
                 {" "}
-                <Link href="/therapist/schedule">לסיכום השבוע</Link>
+                <Link href="/therapist/schedule">ללוח עבודה שבועי</Link>
               </>
             )}
           </p>

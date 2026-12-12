@@ -6,3 +6,9 @@
   inline-size: 180mm;
   pointer-events: none;
 }
+
+/* The icon-only version: as wide as it is tall, the tap size. */
+.icon {
+  min-inline-size: var(--tap);
+  padding: 0;
+}

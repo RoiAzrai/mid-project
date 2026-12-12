@@ -29,6 +29,15 @@
   background: var(--mist);
 }
 
+/* A file is being dragged over the field: a stronger dashed border and a light tint. */
+.field[data-dragging="true"] .drop,
+.field[data-dragging="true"] .chosen {
+  border-style: dashed;
+  border-width: 2px;
+  border-color: var(--harbor);
+  background: var(--mist);
+}
+
 .field input:focus-visible + .drop {
   outline: var(--focus);
   outline-offset: var(--focus-offset);

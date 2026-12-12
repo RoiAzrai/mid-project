@@ -22,13 +22,17 @@ export function NoteItem({ summary, open, onToggle }: Props) {
             onClick={onToggle}
             aria-expanded={open}
             aria-controls={bodyId}
+            className={styles.toggle}
             aria-label={`תוכן הסיכום: ${summary.title}`}
+            title="תוכן הסיכום"
           >
-            תוכן הסיכום<span aria-hidden="true">{open ? "▴" : "▾"}</span>
+            <svg className={styles.chevron} width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+              <path d="M5 8l5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </Button>
           <DownloadSummaryButton
-            variant="quiet"
-            ariaLabel={`הורדה כ-PDF: ${summary.title}`}
+            iconOnly
+            ariaLabel={`הורדת הסיכום: ${summary.title}`}
             load={() => downloadPatientSummaryAction(summary.noteId)}
           />
         </div>

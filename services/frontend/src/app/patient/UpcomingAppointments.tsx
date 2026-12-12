@@ -8,10 +8,16 @@ import { Button } from "../../components/Button";
 import { cancelAppointmentAction, type CancelResult } from "./actions";
 import styles from "./appointments.module.css";
 
-type Props = { slotId: string; when: string; onDone?: (result: CancelResult) => void };
+type Props = {
+  slotId: string;
+  when: string;
+  onDone?: (result: CancelResult) => void;
+  /** In an appointment's row: the first step is an icon-only button. The two steps and their texts are the same. */
+  iconOnly?: boolean;
+};
 
 /** Two steps: "ביטול התור" asks, and only "כן, לבטל את התור" cancels. With onDone, the caller shows the result. */
-export function CancelControl({ slotId, when, onDone }: Props) {
+export function CancelControl({ slotId, when, onDone, iconOnly = false }: Props) {
   const router = useRouter();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +34,7 @@ export function CancelControl({ slotId, when, onDone }: Props) {
   }
 
   return (
-    <div className={styles.cancel}>
+    <div className={iconOnly ? styles.cancelInRow : styles.cancel}>
       {error && <Alert tone="danger">{error}</Alert>}
       {asking ? (
         <div role="group" aria-label={`אישור ביטול התור: ${when}`} className={styles.confirm}>
@@ -40,6 +46,22 @@ export function CancelControl({ slotId, when, onDone }: Props) {
             השארת התור
           </Button>
         </div>
+      ) : iconOnly ? (
+        <Button
+          variant="danger"
+          className={styles.iconButton}
+          onClick={() => {
+            setError(null);
+            setAsking(true);
+          }}
+          aria-label={`ביטול התור: ${when}`}
+          title={`ביטול התור: ${when}`}
+        >
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <rect x="4" y="5" width="16" height="15" rx="2" />
+            <path d="M4 10h16M8 3v4M16 3v4M3 3l18 18" />
+          </svg>
+        </Button>
       ) : (
         <Button variant="quiet" onClick={() => { setError(null); setAsking(true); }} aria-label={`ביטול התור: ${when}`}>
           ביטול התור

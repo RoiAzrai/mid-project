@@ -23,9 +23,47 @@
   border-block-start: 1px solid var(--rule);
 }
 
+/* A closed row is one line: the date and time, the two marks, the chevron at the end. The date may wrap on a phone. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
 .when {
-  margin-block-end: var(--s2);
+  flex: 1 1 0;
+  min-inline-size: 0;
   font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+/* The time range never breaks at its dash. */
+.when bdi {
+  white-space: nowrap;
+}
+
+.marks {
+  display: flex;
+  flex: none;
+  gap: var(--s3);
+}
+
+.markItem {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.markLabel {
+  color: var(--stone);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* No display here: it would override the hidden attribute of a closed row. */
+.body {
+  padding-block-start: var(--s2);
 }
 
 @media (max-width: 52rem) {

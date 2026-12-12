@@ -15,6 +15,8 @@ const HIDDEN_LABEL = "מוסתר";
 type Props = {
   days: GridDay[];
   caption: string;
+  /** The date (YYYY-MM-DD, in the clinic zone) to mark as today. Given by the server, so the markup never differs on hydration. */
+  today?: string;
   /** For the availability editor: a control under a cell's content. With it, hidden slots are drawn too. */
   renderAction?: (day: GridDay, cell: GridCell) => ReactNode;
 };
@@ -73,7 +75,7 @@ function CellContent({ day, cell, editing }: { day: GridDay; cell: GridCell; edi
   );
 }
 
-export function ScheduleGrid({ days, caption, renderAction }: Props) {
+export function ScheduleGrid({ days, caption, today, renderAction }: Props) {
   const editing = renderAction !== undefined;
   const columns = days.map((day) => ({
     day,
@@ -85,9 +87,10 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
   }));
   return (
     <>
+      <div className={styles.frame}>
       <section
         aria-label={caption}
-        className={`${styles.grid} ${days.length === 1 ? styles.single : ""}`}
+        className={`${styles.grid} ${days.length === 1 ? styles.single : ""} ${days.length > 5 ? styles.seven : ""}`}
         style={{ "--days": days.length, "--hours": GRID_HOURS.length } as CSSProperties}
       >
         <div className={styles.axis} aria-hidden="true">
@@ -102,10 +105,17 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
           </bdi>
         </div>
         {columns.map(({ day, cells }) => (
-          <section key={day.date} className={styles.day} aria-labelledby={`grid-${day.date}`}>
-            <h2 id={`grid-${day.date}`} className={styles.dayHead}>
-              <span>{weekdayName(day.date)}</span>
-              <span className={styles.date}>{dayMonth(day.date)}</span>
+          <section
+            key={day.date}
+            className={`${styles.day} ${day.date === today ? styles.today : ""}`}
+            aria-labelledby={`grid-${day.date}`}
+          >
+            <h2 id={`grid-${day.date}`} className={styles.dayHead} aria-current={day.date === today ? "date" : undefined}>
+              <span className={styles.dayName}>{weekdayName(day.date)}</span>
+              <span className={styles.date}>
+                {dayMonth(day.date)}
+                {day.date === today && <span className={styles.dot} aria-hidden="true" />}
+              </span>
             </h2>
             <ul className={styles.cells}>
               {cells.map(({ cell, action, look, drawn }) => (
@@ -120,6 +130,7 @@ export function ScheduleGrid({ days, caption, renderAction }: Props) {
           </section>
         ))}
       </section>
+      </div>
       <div className={styles.legend}>
         <p id="schedule-legend" className={styles.legendTitle}>מקרא</p>
         <ul aria-labelledby="schedule-legend">

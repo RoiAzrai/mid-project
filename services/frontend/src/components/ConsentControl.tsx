@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { Alert } from "./Alert";
 import { Button } from "./Button";
+import { ConsentMark } from "./ConsentMark";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CONSENT_NOTICE, CONSENT_SAVED } from "../lib/recordings";
 import styles from "./ConsentControl.module.css";
@@ -24,6 +25,8 @@ type Props = {
   action: (consent: boolean) => Promise<Result>;
   /** Set where something else is the main thing to do: giving consent is then not the primary button. */
   secondary?: boolean;
+  /** Each side's state as an icon with an accessible name, not as words. The therapist's screen keeps the words. */
+  marks?: boolean;
 };
 
 /** Wraps each time ("10:00", "10:00–10:50") in its own LTR run, so a range keeps its order in an RTL line. */
@@ -42,7 +45,7 @@ function withTimes(text: string) {
 const word = (granted: boolean) => (granted ? "ניתנה" : "לא ניתנה");
 
 /** Both sides' consent to recording one appointment. Giving and withdrawing both ask first, in a dialog. */
-export function ConsentControl({ mine, other, otherName, locked, when, action, secondary = false }: Props) {
+export function ConsentControl({ mine, other, otherName, locked, when, action, secondary = false, marks = false }: Props) {
   const router = useRouter();
   // Which question is open. Nothing is sent until it is confirmed.
   const [asking, setAsking] = useState<"give" | "withdraw" | null>(null);
@@ -64,12 +67,25 @@ export function ConsentControl({ mine, other, otherName, locked, when, action, s
 
   return (
     <div className={styles.consent}>
-      <div>
-        <p>ההסכמה שלך: {word(mine)}</p>
-        <p>
-          {otherName}: {word(other)}
-        </p>
-      </div>
+      {marks ? (
+        <div className={styles.statusList}>
+          <p className={styles.statusLine}>
+            <ConsentMark granted={mine} name={`ההסכמה שלך: ${word(mine)}`} />
+            ההסכמה שלך
+          </p>
+          <p className={styles.statusLine}>
+            <ConsentMark granted={other} name={`${otherName}: ${word(other)}`} />
+            {otherName}
+          </p>
+        </div>
+      ) : (
+        <div>
+          <p>ההסכמה שלך: {word(mine)}</p>
+          <p>
+            {otherName}: {word(other)}
+          </p>
+        </div>
+      )}
       {error && <Alert tone="danger">{error}</Alert>}
       {saved && <Alert tone="success">{saved}</Alert>}
       {locked ? (

@@ -214,6 +214,53 @@ describe("a note row", () => {
     expect(bodyOf(screen).props.hidden).toBe(true);
   });
 
+  it("toggles with an icon-only secondary button: a name, a title, and aria-expanded that follows the state", () => {
+    const screen = list();
+    const toggle = () => screen.find(EXPAND)!;
+    expect(toggle().props["aria-label"]).toBe("תוכן הסיכום: סיכום א");
+    expect(toggle().props.title).toBe("תוכן הסיכום");
+    expect(textOf(toggle())).toBe(""); // no visible text: only the chevron
+    expect(toggle().props["aria-controls"]).toBe(bodyOf(screen).props.id);
+    expect(String(toggle().props.className)).toMatch(/secondary/);
+    expect(String(toggle().props.className)).not.toMatch(/quiet/);
+    expect(toggle().props["aria-expanded"]).toBe(false);
+    screen.click(EXPAND);
+    expect(toggle().props["aria-expanded"]).toBe(true);
+    screen.click(EXPAND);
+    expect(toggle().props["aria-expanded"]).toBe(false);
+  });
+
+  it("puts every action of an open summary in one row: file, share, edit, delete", () => {
+    const screen = list(view({ printable: true, editable: true, removable: true }));
+    screen.click(EXPAND);
+    const row = screen.nodes().filter((n) => n.type === "div" && /noteActions/.test(String(n.props.className)));
+    expect(row).toHaveLength(1);
+    const within = (node: { type: string; children: unknown[] }): { type: string; props: Record<string, unknown> }[] =>
+      node.children.flatMap((child) =>
+        typeof child === "string" ? [] : [child as never, ...within(child as never)],
+      ) as never;
+    const labels = (within(row[0] as never) as { type: string }[])
+      .filter((n) => n.type === "button")
+      .map((n) => textOf(n as never));
+    expect(labels).toEqual(["הורדה", "שיתוף עם המטופל/ת", "ערוך", "מחק"]);
+    // No action button is left outside the row (the toggle is above the body).
+    const body = bodyOf(screen);
+    const inBody = (within(body as never) as { type: string }[]).filter((n) => n.type === "button");
+    expect(inBody).toHaveLength(4);
+    // Delete keeps its danger-outline variant; the others are secondary.
+    const cls = (label: string) => String(screen.find(new RegExp(label))!.props.className);
+    expect(cls("^מחיקת")).toMatch(/danger/);
+    expect(cls("^עריכת")).toMatch(/secondary/);
+  });
+
+  it("keeps the share confirmation as it was: אישור and an outlined ביטול", () => {
+    const screen = list();
+    screen.click(EXPAND);
+    screen.click(SHARE);
+    expect(String(screen.find("אישור")!.props.className)).toMatch(/primary/);
+    expect(String(screen.find("ביטול")!.props.className)).toMatch(/secondary/);
+  });
+
   it("keeps the text, the homework and the share control inside the collapsed part", () => {
     const screen = list(view({ text: "BODY-TEXT", homework: "HOMEWORK" }));
     const body = textOf(bodyOf(screen));

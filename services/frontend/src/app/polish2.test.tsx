@@ -207,7 +207,8 @@ describe("the file card", () => {
     expect(html).toContain('accept=".mp3,.m4a"');
     expect(html).toContain("בחירת קובץ");
     expect(html).toContain("לא נבחר קובץ");
-    expect(html).toContain('<bdi dir="ltr">.mp3, .m4a</bdi>');
+    // Words, not dotted extensions: ".mp3, .m4a" lost its order and its period in a Hebrew line.
+    expect(html).toContain('<bdi dir="ltr">MP3, M4A</bdi>');
     expect(html).not.toContain("הסרת הקובץ");
     expect(read("../components/FileField.module.css")).toMatch(/\.drop \{[^}]*border: 2px dashed/);
   });

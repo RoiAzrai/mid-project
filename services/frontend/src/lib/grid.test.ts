@@ -7,6 +7,7 @@ import {
   cellActions,
   dayBounds,
   focusAfter,
+  fullWeekDates,
   type GridDay,
   isWorkingDay,
   offGridAppointments,
@@ -15,6 +16,7 @@ import {
   UNKNOWN_PATIENT,
   weekDates,
 } from "./grid";
+import { FULL_WEEKDAYS } from "./week";
 
 const ZONE = "Asia/Jerusalem";
 const patient = (patient_id: string, display_name: string): Patient => ({
@@ -367,5 +369,25 @@ describe("where the keyboard goes after a write in the editor", () => {
   it("goes to the nearest day when that day has no control, and nowhere when the week has none", () => {
     expect(target([], "open", new Date("2026-12-07T15:00:00Z"))).toEqual({ date: "2026-12-08", hour: 12, action: "open" });
     expect(target([], "open", new Date("2027-01-01T00:00:00Z"))).toBeNull();
+  });
+});
+
+describe("the whole week (the weekly summary page)", () => {
+  const FRIDAY = "2026-12-11T07:00:00Z"; // 09:00 in Israel
+  const SATURDAY = "2026-12-12T07:00:00Z";
+
+  it("lists Sunday to Saturday, and the editor's list stays Sunday to Thursday", () => {
+    expect(fullWeekDates("2026-12-06")).toEqual(["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
+    expect(weekDates("2026-12-06")).toHaveLength(5);
+  });
+
+  it("places a Friday and a Saturday booking in a cell when asked for the whole week, and not by default", () => {
+    const now = new Date("2026-12-06T08:00:00Z");
+    const input = { timeZone: ZONE, now, slots: [slot(FRIDAY), slot(SATURDAY)], patients: PATIENTS };
+    const booked = (days: GridDay[]) => days.flatMap((d) => d.cells.filter((c) => c.state === "booked").map(() => d.date));
+    expect(booked(buildScheduleGrid({ ...input, dates: fullWeekDates("2026-12-06"), weekdays: FULL_WEEKDAYS }))).toEqual(["2026-12-11", "2026-12-12"]);
+    expect(booked(buildScheduleGrid({ ...input, dates: weekDates("2026-12-06") }))).toEqual([]);
+    expect(offGridAppointments({ startDate: "2026-12-06", ...input, weekdays: FULL_WEEKDAYS })).toEqual([]);
+    expect(offGridAppointments({ startDate: "2026-12-06", ...input })).toHaveLength(2);
   });
 });

@@ -85,6 +85,27 @@ describe("AppShell", () => {
     expect(first).toMatch(/>דילוג לתוכן הראשי$/);
   });
 
+  // Named: sign out is an icon-only button found by its accessible name, still a form submit of the same action.
+  it("test_logout_is_an_icon_button_named יציאה, with the same title, and no text link", () => {
+    const out = html();
+    const buttons = [...out.matchAll(/<button[^>]*aria-label="יציאה"[^>]*>/g)].map((m) => m[0]);
+    expect(buttons).toHaveLength(2); // the top bar and the narrow header; CSS shows one
+    for (const button of buttons) {
+      expect(button).toContain('type="submit"');
+      expect(button).toContain('title="יציאה"');
+    }
+    expect(out).not.toMatch(/>יציאה</); // no visible text
+    expect(out).not.toMatch(/<a[^>]*>\s*יציאה/);
+    expect(out.match(/<form/g)).toHaveLength(2);
+  });
+
+  it("draws the narrow header's sign-out inside the sidebar, after the menu button", () => {
+    const out = html();
+    const sidebar = out.slice(out.indexOf("sidebar"), out.indexOf("<header"));
+    expect(sidebar.indexOf("תפריט")).toBeLessThan(sidebar.indexOf('aria-label="יציאה"'));
+    expect(out.slice(out.indexOf("<header"), out.indexOf("</header>"))).toContain('aria-label="יציאה"');
+  });
+
   it("points the skip link at the main content, which can take the focus", () => {
     const main = html().match(/<main[^>]*>/)![0];
     expect(main).toContain('id="main-content"');

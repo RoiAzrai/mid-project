@@ -38,11 +38,43 @@
   font-weight: 700;
 }
 
-.tools {
+/* Date and time at the start, the two icon buttons at the end of the same row. The cancel control's own box and the
+   tools box add no box of their own (display: contents), so the confirmation can take a full row of its own below. */
+.row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2) var(--s5);
+  gap: var(--s2);
+}
+
+/* No minimum width: on a phone the date and time wrap, and the two icons stay on this row. */
+.row > .when {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.iconTools,
+.cancelInRow {
+  display: contents;
+}
+
+.row .cancelInRow > .confirm,
+.row .cancelInRow > [role="alert"] {
+  order: 1;
+  flex: 1 1 100%;
+}
+
+.iconButton {
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  padding: 0;
+}
+
+@media (max-width: 52rem) {
+  .iconButton {
+    min-inline-size: var(--tap);
+    min-block-size: var(--tap);
+  }
 }
 
 .cancel {

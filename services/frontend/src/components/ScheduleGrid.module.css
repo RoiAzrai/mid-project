@@ -1,3 +1,8 @@
+/* The grid's own width, not the screen's, decides when a week of seven days must stack (the sidebar takes room). */
+.frame {
+  container-type: inline-size;
+}
+
 /* An hour axis and one column per day. In RTL the first column (the axis) is on the right, Sunday next. */
 .grid {
   display: grid;
@@ -32,9 +37,30 @@
 }
 
 .date {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
   color: var(--stone);
   font-size: var(--text-sm);
   font-weight: 400;
+}
+
+/* Today, only when the shown week has it: the accent colour, a dot by the date, a faint tint. */
+.today {
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--sidebar) 70%, transparent);
+}
+
+.today .dayName {
+  color: var(--clay);
+}
+
+.dot {
+  display: inline-block;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--clay);
 }
 
 .cells {
@@ -272,5 +298,54 @@ a.booked:focus-visible {
   .nothing {
     display: block;
     padding-block-start: var(--s2);
+  }
+
+  .today {
+    padding: var(--s2) var(--s3);
+  }
+}
+
+/* Seven days need about 44rem of grid: narrower than that they stack as well, as on a phone. */
+@container (max-width: 44rem) {
+  .seven,
+  .seven .day {
+    display: block;
+  }
+
+  .seven .cells {
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    grid-template-rows: none;
+    gap: var(--s2);
+    padding-block-start: var(--s2);
+  }
+
+  .seven .axis,
+  .seven .emptyCell {
+    display: none;
+  }
+
+  .seven .day + .day {
+    margin-block-start: var(--s5);
+  }
+
+  .seven .dayHead {
+    display: flex;
+    gap: var(--s3);
+    align-items: center;
+    text-align: start;
+  }
+
+  .seven .cell {
+    padding-block: 0;
+    border-block-end: 0;
+  }
+
+  .seven .nothing {
+    display: block;
+    padding-block-start: var(--s2);
+  }
+
+  .seven .today {
+    padding: var(--s2) var(--s3);
   }
 }

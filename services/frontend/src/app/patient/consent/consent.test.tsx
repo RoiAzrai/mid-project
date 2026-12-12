@@ -1,5 +1,6 @@
 // The patient's consent screen, and the two consent actions. The service picks the side by the token's
 // role, so what matters here is whose token, which patient and which appointment the request carries.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../../lib/tokens";
@@ -56,7 +57,11 @@ const serve = (appointments: unknown[], consents: object = {}) =>
 const puts = () => fetchMock.mock.calls.filter(([, init]) => init.method === "PUT");
 const statuses = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.props.role === "status").map(textOf);
 const dialogOf = (screen: ReturnType<typeof mount>) => screen.nodes().find((n) => n.type === "dialog");
-const buttons = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.type === "button");
+const allButtons = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.type === "button");
+/** The consent buttons only: each row's chevron toggle (aria-expanded) is not one of them. */
+const buttons = (screen: ReturnType<typeof mount>) => allButtons(screen).filter((n) => n.props["aria-expanded"] === undefined);
+const toggles = (screen: ReturnType<typeof mount>) => allButtons(screen).filter((n) => n.props["aria-expanded"] !== undefined);
+const marks = (screen: ReturnType<typeof mount>) => screen.nodes().filter((n) => n.props.role === "img").map((n) => n.props["aria-label"] as string);
 
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
@@ -180,8 +185,9 @@ describe("the patient's consent screen", () => {
   it("shows each side's state, and no control over the therapist's", async () => {
     serve([appointment(PAST)], { [PAST]: entry(false, true) });
     const screen = mount(await Page());
-    expect(screen.text()).toContain("ההסכמה שלך: לא ניתנה");
-    expect(screen.text()).toContain("הסכמת המטפל/ת: ניתנה");
+    // Icons with names, not words (the collapsed row and the open part each show the pair).
+    expect(marks(screen)).toEqual(["ההסכמה שלך: לא ניתנה", "הסכמת המטפל/ת: ניתנה", "ההסכמה שלך: לא ניתנה", "הסכמת המטפל/ת: ניתנה"]);
+    expect(screen.text()).not.toContain("ניתנה");
     expect(buttons(screen)).toHaveLength(1);
   });
 
@@ -217,6 +223,77 @@ describe("the patient's consent screen", () => {
     await settle();
     expect(screen.text()).toContain(message);
     expect(screen.text()).not.toContain("RAW-BODY");
+  });
+});
+
+describe("the collapsed rows", () => {
+  const FUTURE_NAME = /^פרטי ההסכמה: .*5 בינואר/;
+
+  it("starts with every row closed, each toggle a named button that controls its own region", async () => {
+    serve([appointment(PAST), appointment(FUTURE)]);
+    const screen = mount(await Page());
+    const rows = toggles(screen);
+    expect(rows).toHaveLength(2);
+    for (const toggle of rows) {
+      expect(toggle.props["aria-expanded"]).toBe(false);
+      const region = screen.nodes().find((n) => n.props.id === toggle.props["aria-controls"])!;
+      expect(region.props.hidden).toBe(true);
+    }
+    expect(rows[0].props["aria-label"]).toMatch(FUTURE_NAME);
+    expect(rows[0].props.title).toBe(rows[0].props["aria-label"]);
+    expect(rows[1].props["aria-label"]).toMatch(/^פרטי ההסכמה: .*1 בדצמבר/);
+    expect(new Set(rows.map((n) => n.props["aria-controls"])).size).toBe(2);
+  });
+
+  it("opens and closes one row only, and flips aria-expanded", async () => {
+    serve([appointment(PAST), appointment(FUTURE)]);
+    const screen = mount(await Page());
+    screen.click(FUTURE_NAME);
+    expect(toggles(screen).map((n) => n.props["aria-expanded"])).toEqual([true, false]);
+    screen.click(FUTURE_NAME);
+    expect(toggles(screen).map((n) => n.props["aria-expanded"])).toEqual([false, false]);
+  });
+
+  it("shows two marks with short labels in the closed row, and no word for the state", async () => {
+    serve([appointment(PAST)], { [PAST]: entry(true, false) });
+    const screen = mount(await Page());
+    expect(marks(screen).slice(0, 2)).toEqual(["ההסכמה שלך: ניתנה", "הסכמת המטפל/ת: לא ניתנה"]);
+    const text = screen.text();
+    expect(text).toContain("את/ה");
+    expect(text).toContain("מטפל/ת");
+    expect(text).not.toMatch(/ניתנה/);
+  });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])("names the marks for patient %s, therapist %s", async (mine, theirs) => {
+    serve([appointment(PAST)], { [PAST]: entry(mine, theirs) });
+    const screen = mount(await Page());
+    const word = (given: boolean) => (given ? "ניתנה" : "לא ניתנה");
+    expect(marks(screen).slice(0, 2)).toEqual([`ההסכמה שלך: ${word(mine)}`, `הסכמת המטפל/ת: ${word(theirs)}`]);
+  });
+
+  it("keeps the row open after a consent is saved (the state belongs to the row, not to the data)", async () => {
+    serve([appointment(PAST)], { [PAST]: entry(false, true) });
+    const screen = mount(await Page());
+    screen.click(/^פרטי ההסכמה/);
+    screen.click(GRANT);
+    screen.click(CONFIRM_GIVE);
+    await settle();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(toggles(screen)[0].props["aria-expanded"]).toBe(true);
+  });
+
+  it("is made of tokens and a chevron that turns, and the closed row is one flex line", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(read("../../../components/ChevronToggle.module.css")).toMatch(/\.toggle\[aria-expanded="true"\] \.chevron\s*\{\s*transform: rotate\(180deg\)/);
+    expect(read("../../../components/ChevronToggle.module.css")).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.chevron\s*\{\s*transition: none/);
+    expect(read("../../../components/ChevronToggle.module.css")).toContain("min-inline-size: var(--tap)");
+    expect(read("../../../components/ConsentMark.module.css")).not.toMatch(/#[0-9a-f]{3,6}\b/i);
+    expect(read("./consent.module.css")).toMatch(/\.row \{\s*display: flex/);
   });
 });
 

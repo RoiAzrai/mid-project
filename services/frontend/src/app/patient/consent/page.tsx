@@ -1,6 +1,5 @@
 // The patient's own consent to recording, one per booked appointment, past and upcoming.
 import { Alert } from "../../../components/Alert";
-import { ConsentControl } from "../../../components/ConsentControl";
 import { EmptyState } from "../../../components/EmptyState";
 import { listAppointments } from "../../../lib/api/appointments";
 import { ApiError } from "../../../lib/api/client";
@@ -10,6 +9,7 @@ import { getConfig } from "../../../lib/config";
 import { CONSENT_NOTICE, NO_CONSENT } from "../../../lib/recordings";
 import { withSession } from "../../../lib/session";
 import { setPatientConsentAction } from "../actions";
+import { ConsentRow } from "./ConsentRow";
 import styles from "./consent.module.css";
 
 export const dynamic = "force-dynamic";
@@ -49,19 +49,14 @@ export default async function Page() {
       ) : (
         <ul className={styles.list}>
           {rows.map((row) => (
-            <li key={row.slotId} className={styles.item}>
-              <h2 className={styles.when}>
-                {row.day}, <bdi dir="ltr">{row.range}</bdi>
-              </h2>
-              <ConsentControl
-                mine={row.consent.patient}
-                other={row.consent.therapist}
-                otherName="הסכמת המטפל/ת"
-                locked={row.consent.locked}
-                when={`${row.day}, ${row.range}`}
-                action={setPatientConsentAction.bind(null, row.slotId)}
-              />
-            </li>
+            <ConsentRow
+              key={row.slotId}
+              slotId={row.slotId}
+              day={row.day}
+              range={row.range}
+              consent={row.consent}
+              action={setPatientConsentAction.bind(null, row.slotId)}
+            />
           ))}
         </ul>
       )}

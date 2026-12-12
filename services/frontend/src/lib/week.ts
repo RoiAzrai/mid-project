@@ -6,6 +6,8 @@ import { zonedToIso } from "./time";
 
 /** Sunday to Saturday: 0 is Sunday. */
 export const ACTIVE_WEEKDAYS = [0, 1, 2, 3, 4] as const; // Sunday to Thursday
+/** The therapist's weekly summary shows the whole week, so a Friday or Saturday appointment has a column. */
+export const FULL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const;
 export const FIRST_HOUR = 8;
 export const LAST_HOUR = 16;
 export const GRID_HOURS = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, index) => FIRST_HOUR + index); // 08..16: nine
@@ -90,11 +92,15 @@ export function weekRange(startDate: string, timeZone: string): { from: string; 
  * full hour, or is outside Sunday to Thursday 08:00 to 16:00, is ignored: the screen shows only
  * the schedule the clinic publishes, so a stray slot never becomes a button the table cannot place.
  */
-export function slotCell(startIso: string, timeZone: string): { date: string; hour: number } | null {
+export function slotCell(
+  startIso: string,
+  timeZone: string,
+  weekdays: readonly number[] = ACTIVE_WEEKDAYS,
+): { date: string; hour: number } | null {
   const ms = Date.parse(startIso);
   const parts = zonedParts(startIso, timeZone);
   if (!parts || ms % MINUTE_MS !== 0 || parts.minute !== 0) return null;
-  if (!(ACTIVE_WEEKDAYS as readonly number[]).includes(weekdayOf(parts.date))) return null;
+  if (!weekdays.includes(weekdayOf(parts.date))) return null;
   if (parts.hour < FIRST_HOUR || parts.hour > LAST_HOUR) return null;
   return { date: parts.date, hour: parts.hour };
 }
