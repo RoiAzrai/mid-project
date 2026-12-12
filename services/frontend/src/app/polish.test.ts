@@ -43,11 +43,12 @@ describe("the assistant's next actions", () => {
 });
 
 describe("the ready questions", () => {
-  // Chat redesign (owner decision 12-12-2026): they are chips in the chat only, not a list on the home page.
-  it("are one shared component, used in the chat and not on the home page", () => {
+  // Owner decision 12-12-2026 reverses 38(c): the same chips show on the home page and in the chat.
+  it("are one shared component, used in the chat and on the home page", () => {
     expect(read("./therapist/assistant/AssistantChat.tsx")).toContain("<ReadyQuestions");
     expect(read("./therapist/assistant/AssistantChat.tsx")).not.toContain("READY_QUESTIONS.map");
-    expect(read("./therapist/AskAssistant.tsx")).not.toContain("ReadyQuestions");
+    expect(read("./therapist/AskAssistant.tsx")).toContain("<ReadyQuestions");
+    expect(read("./therapist/AskAssistant.tsx")).toContain("questions={READY_QUESTIONS}");
   });
 });
 

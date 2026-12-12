@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Alert } from "../../components/Alert";
+import { ReadyQuestions } from "../../components/ReadyQuestions";
 import { SendButton } from "../../components/SendButton";
 import { putHandoff } from "../../lib/assistant-handoff";
 import { MESSAGE_MAX_CHARS } from "../../lib/assistant";
+import { READY_QUESTIONS } from "../../lib/ready-questions";
 import { isSendKey } from "../../lib/send-key";
 import styles from "./home.module.css";
 
@@ -52,6 +54,7 @@ export function AskAssistant() {
         />
         <SendButton onClick={send} aria-label="שליחה" title="שליחה" />
       </div>
+      <ReadyQuestions questions={READY_QUESTIONS} onAsk={ask} />
       {failed && <Alert tone="danger">{HANDOFF_FAILED}</Alert>}
     </section>
   );

@@ -1,21 +1,15 @@
-/* One row above the composer. When the chips do not fit it scrolls sideways, from the start edge, with no scrollbar. */
+/* The chips wrap onto as many rows as they need, so none is cut off at the edge. */
 .list {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--s2);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.list::-webkit-scrollbar {
-  display: none;
 }
 
 .list .chip {
-  flex: none;
+  flex: 0 1 auto;
+  max-inline-size: 100%;
   padding-inline: var(--s4);
   border-radius: var(--radius-pill);
   font-weight: 600;
   text-align: start;
-  white-space: nowrap;
 }

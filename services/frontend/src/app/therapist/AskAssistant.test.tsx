@@ -110,23 +110,49 @@ describe("the assistant box on the home page", () => {
   });
 });
 
-describe("the home page has no ready-questions list", () => {
+describe("the home page shows the ready questions", () => {
   const QUESTIONS = ["מה היום שלי?", "מי המטופל הבא?", "אילו סיכומים מהשבוע מחכים לאישור?", "מה הנוהל לביטול פגישה?"];
+  const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות");
 
-  // Named: the questions live in the chat only; the home box stays a single way in.
-  it("test_home_page_has_no_ready_questions_and_no_hint", () => {
+  // Named: replaces test_home_page_has_no_ready_questions_and_no_hint. The hint line stays removed.
+  it("test_home_page_shows_ready_questions_and_no_hint", () => {
     const screen = mount(<AskAssistant />);
-    expect(screen.nodes().some((n) => n.props.role === "group")).toBe(false);
-    for (const question of QUESTIONS) expect(screen.find(question)).toBeUndefined();
+    expect(group(screen)!.children.map(textOf)).toEqual(QUESTIONS);
     expect(screen.text()).not.toContain("לשליחה");
     expect(screen.nodes().some((n) => n.type === "code")).toBe(false);
+    expect(area(screen)).toBeDefined();
     const source = readFileSync(new URL("./AskAssistant.tsx", import.meta.url), "utf8");
-    expect(source).not.toMatch(/ReadyQuestions|READY_QUESTIONS|SendHint/);
+    expect(source).not.toMatch(/SendHint/);
+    expect(source).toContain("questions={READY_QUESTIONS}");
+  });
+
+  it.each(QUESTIONS)("test_home_chip_hands_off_its_question_once: %s", (question) => {
+    const screen = mount(<AskAssistant />);
+    screen.click(question);
+    expect(store.get(KEY)).toBe(question);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/therapist/assistant");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("test_home_chip_shows_the_fixed_error_when_the_handoff_fails", () => {
+    vi.stubGlobal("sessionStorage", { getItem: () => null, removeItem: () => {}, setItem: () => { throw new Error("full"); } });
+    const screen = mount(<AskAssistant />);
+    screen.click(QUESTIONS[0]);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(HANDOFF_FAILED);
+  });
+
+  it("test_chips_wrap_and_never_scroll_sideways", () => {
+    const css = readFileSync(new URL("../../components/ReadyQuestions.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.list \{[^}]*flex-wrap: wrap;/);
+    expect(css).not.toMatch(/overflow-x|nowrap|\b(left|right)\b/);
   });
 
   it("still has the one send button, which hands the text over", () => {
     const screen = mount(<AskAssistant />);
-    expect(screen.nodes().filter((n) => n.type === "button").map((n) => n.props["aria-label"])).toEqual([SEND]);
+    // The chips are buttons too, but only the send button has an accessible name of its own.
+    expect(screen.nodes().filter((n) => n.type === "button" && n.props["aria-label"]).map((n) => n.props["aria-label"])).toEqual([SEND]);
   });
 
   it("has an icon-only round send button with a name and a title, the same one as the chat", () => {
