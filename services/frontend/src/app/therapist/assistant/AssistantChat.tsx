@@ -9,7 +9,7 @@ import buttonStyles from "../../../components/Button.module.css";
 import { EmptyState } from "../../../components/EmptyState";
 import { Logo } from "../../../components/Illustrations";
 import { ReadyQuestions } from "../../../components/ReadyQuestions";
-import { Spinner } from "../../../components/Spinner";
+import { SendButton } from "../../../components/SendButton";
 import { Thinking } from "../../../components/Thinking";
 import {
   ASSISTANT_MESSAGES,
@@ -143,8 +143,8 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
       </div>
       {waiting && <Thinking label={ASSISTANT_MESSAGES.thinking} note={ASSISTANT_MESSAGES.slow} />}
       {error && <Alert tone="danger">{error}</Alert>}
-      {/* Only at the start: once there is a conversation, the chips would be in the way. */}
-      {turns.length === 0 && <ReadyQuestions questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />}
+      {/* Always there, in one row just above the input. */}
+      <ReadyQuestions questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />
       <div className={styles.compose}>
         <label htmlFor="assistant-message" className="visually-hidden">
           ההודעה שלך
@@ -165,15 +165,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
             send();
           }}
         />
-        <Button className={styles.send} onClick={send} disabled={waiting} aria-busy={waiting} aria-label="שליחת ההודעה">
-          {waiting ? (
-            <Spinner size="sm" decorative />
-          ) : (
-            <svg className={styles.sendIcon} viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              <path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />
-            </svg>
-          )}
-        </Button>
+        <SendButton onClick={send} disabled={waiting} waiting={waiting} aria-busy={waiting} aria-label="שליחת ההודעה" />
       </div>
     </section>
   );

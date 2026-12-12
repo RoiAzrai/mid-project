@@ -224,27 +224,43 @@ describe("the ready questions as chips", () => {
   const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות");
   const chips = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
 
-  it("are chips in a wrapping row of real buttons, never shorter than 44px", () => {
+  it("are chips in one scrolling row of real buttons, never shorter than 44px", () => {
     const css = readFileSync(new URL("../../../components/ReadyQuestions.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.list \{[^}]*display: flex;[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.list \{[^}]*display: flex;[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;[^}]*scrollbar-width: none/);
+    expect(css).toMatch(/\.list::-webkit-scrollbar \{[^}]*display: none/);
+    expect(css).toMatch(/\.chip \{[^}]*flex: none/);
     expect(css).toMatch(/\.chip \{[^}]*border-radius: var\(--radius-pill\)/);
     expect(css).not.toMatch(/min-block-size|block-size: [0-9.]+(px|rem)/); // the Button's own var(--tap) is the floor
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
-  // Named: the chips are for the start of a conversation only.
-  it("test_chips_are_shown_only_while_the_chat_is_empty", async () => {
+  // Named: the chips stay in one row above the composer, also once the conversation has started.
+  it("test_chips_stay_in_one_row_above_the_composer", async () => {
     answer(reply());
     const screen = open();
+    expect(screen.nodes().filter((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")).toHaveLength(1);
     expect(group(screen)!.children.map(textOf)).toEqual(READY_QUESTIONS);
     const types = screen.nodes();
-    // Near the composer: after the log, before the input, and never inside the log.
+    // Next to the composer: after the log, before the input, and never inside the log.
     expect(types.findIndex((n) => n.props.role === "group")).toBeGreaterThan(types.findIndex((n) => n.props.role === "log"));
     expect(types.findIndex((n) => n.props.role === "group")).toBeLessThan(types.findIndex((n) => n.type === "textarea"));
     expect(screen.nodes().find((n) => n.props.role === "log")!.children.map(textOf).join("")).not.toContain(READY_QUESTIONS[0]);
     await send(screen, "שאלה");
-    expect(group(screen)).toBeUndefined();
-    expect(screen.find(READY_QUESTIONS[0])).toBeUndefined();
+    expect(group(screen)!.children.map(textOf)).toEqual(READY_QUESTIONS);
+  });
+
+  // Named: like the composer, the chips are off while the assistant is thinking.
+  it("test_chips_are_disabled_while_thinking", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = open();
+    expect(chips(screen).every((chip) => !chip.props.disabled)).toBe(true);
+    screen.click(READY_QUESTIONS[0]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(chips(screen).every((chip) => chip.props.disabled)).toBe(true);
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(chips(screen).every((chip) => !chip.props.disabled)).toBe(true);
   });
 
   // Named: tapping a chip sends the question at once.
@@ -781,6 +797,7 @@ describe("a failed message", () => {
 type Node = ReturnType<Screen["nodes"]>[number];
 const within = (node: Node | string): Node[] => (typeof node === "string" ? [] : [node, ...node.children.flatMap(within)]);
 const hasClass = (node: Node, name: string) => String(node.props.className ?? "").includes(name);
+const sendCss = () => readFileSync(new URL("../../../components/SendButton.module.css", import.meta.url), "utf8");
 const assistantCss = () => readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
 
 describe("the chat header", () => {
@@ -901,12 +918,12 @@ describe("the composer", () => {
     expect(textOf(send)).toBe(""); // an icon, named for a screen reader
     const css = assistantCss();
     expect(css).toMatch(/\.compose \{[^}]*display: flex/);
-    expect(css).toMatch(/\.compose \.send \{[^}]*border-radius: 50%/);
+    expect(sendCss()).toMatch(/\.send \{[^}]*border-radius: 50%/);
     expect(css).toMatch(/\.input \{[^}]*max-block-size/); // about five rows, then it scrolls
   });
 
   it("points the send icon to the inline end, which is the left in right-to-left", () => {
-    expect(assistantCss()).toMatch(/\.sendIcon \{[^}]*transform: scaleX\(-1\)/);
+    expect(sendCss()).toMatch(/\.icon \{[^}]*transform: scaleX\(-1\)/);
   });
 
   it("shows a small spinner in the send button while waiting", async () => {

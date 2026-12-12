@@ -383,7 +383,7 @@ a.marker:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s4);
 }
 
 .note {

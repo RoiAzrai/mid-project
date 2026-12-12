@@ -173,19 +173,3 @@
   text-align: start;
   resize: none;
 }
-
-.compose .send {
-  flex: none;
-  inline-size: var(--tap);
-  padding: 0;
-  border-radius: 50%;
-}
-
-/* The art is drawn for the other reading direction: flipped, it points to the inline end of this page. */
-.sendIcon {
-  transform: scaleX(-1);
-}
-
-.sendIcon:dir(ltr) {
-  transform: none;
-}

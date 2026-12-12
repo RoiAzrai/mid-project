@@ -264,7 +264,7 @@ function EditNote({
         <Button type="submit" busy={pending}>
           {NOTE_EDIT_TEXT.save}
         </Button>
-        <Button variant="quiet" onClick={onCancel} disabled={pending}>
+        <Button variant="secondary" onClick={onCancel} disabled={pending}>
           {NOTE_EDIT_TEXT.cancel}
         </Button>
       </div>
@@ -299,7 +299,7 @@ export function ShareControl({ title, published, pending, working = pending, ask
           <Button onClick={() => publish(true)} disabled={pending} busy={working}>
             אישור
           </Button>
-          <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>
+          <Button variant="secondary" onClick={() => setAsking(false)} disabled={pending}>
             ביטול
           </Button>
         </div>
