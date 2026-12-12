@@ -23,15 +23,17 @@ export function CalendarLinks({ event }: { event: CalendarEvent }) {
  * "Add to Google Calendar" as an icon-only secondary button (a link): a calendar with a plus and a round "G"
  * badge, in plain text, not the Google logo. The same link, new tab and rel as the text version.
  */
-export function GoogleCalendarIconLink({ event, className = "" }: { event: CalendarEvent; className?: string }) {
+export function GoogleCalendarIconLink({ event, when, className = "" }: { event: CalendarEvent; when: string; className?: string }) {
+  // The name says which appointment, so several rows can be told apart: "הוספה ליומן Google: יום שלישי, 09:00–09:50".
+  const name = `הוספה ליומן Google: ${when}`;
   return (
     <a
       href={googleCalendarUrl(event)}
       target="_blank"
       rel="noopener noreferrer"
       className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.iconLink} ${className}`.trim()}
-      aria-label="הוספה ליומן Google"
-      title="הוספה ליומן Google"
+      aria-label={name}
+      title={name}
     >
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
         <rect x="3" y="5" width="16" height="14" rx="2" />

@@ -24,12 +24,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const NAME = "ביטול התור: יום ג׳, 09:00"; // the appointment is named, so rows can be told apart
+
 describe("the cancel icon button", () => {
   const view = () => mount(<CancelControl slotId="s1" when="יום ג׳, 09:00" iconOnly />);
 
   it("is named, titled and has no visible text", () => {
-    const button = view().find("ביטול התור")!;
-    expect(button.props.title).toBe("ביטול התור");
+    const button = view().find(NAME)!;
+    expect(button.props.title).toBe(NAME);
     expect(textOf(button)).toBe("");
     expect(String(button.props.className)).toMatch(/danger/);
   });
@@ -37,14 +39,14 @@ describe("the cancel icon button", () => {
   // Named: one click never cancels; the confirmation with "השארת התור" comes first.
   it("test_icon_cancel_asks_first_and_cancels_only_on_the_second_step", async () => {
     const screen = view();
-    screen.click("ביטול התור");
+    screen.click(NAME);
     expect(screen.text()).toContain("לבטל את התור?");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.find("השארת התור")).toBeDefined();
     screen.click("השארת התור");
     expect(screen.text()).not.toContain("לבטל את התור?");
     expect(fetchMock).not.toHaveBeenCalled();
-    screen.click("ביטול התור");
+    screen.click(NAME);
     screen.click("כן, לבטל את התור");
     await settle();
     expect(fetchMock).toHaveBeenCalledOnce();

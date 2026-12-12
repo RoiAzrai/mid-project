@@ -50,6 +50,7 @@ export default async function PatientHome() {
                     </div>
                     <div className={styles.iconTools}>
                       <GoogleCalendarIconLink
+                        when={label}
                         event={{
                           slotId: appointment.slot_id,
                           startIso: appointment.start_time,

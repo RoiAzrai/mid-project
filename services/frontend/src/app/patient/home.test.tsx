@@ -29,15 +29,19 @@ describe("the upcoming appointments row", () => {
 
   it("has the two icon buttons, named and titled, and none of the three text links", async () => {
     const out = await html();
-    expect(out).toMatch(/<a[^>]*aria-label="הוספה ליומן Google"[^>]*title="הוספה ליומן Google"|<a[^>]*title="הוספה ליומן Google"[^>]*aria-label="הוספה ליומן Google"/);
-    expect(out).toMatch(/<button[^>]*aria-label="ביטול התור"[^>]*title="ביטול התור"|<button[^>]*title="ביטול התור"[^>]*aria-label="ביטול התור"/);
+    // Each name carries the appointment as the row shows it, so several rows can be told apart.
+    const when = out.match(/<span class="[^"]*day[^"]*">([^<]+)<\/span>/)![1] + ", 19:15–20:05";
+    const google = out.match(/<a[^>]*aria-label="([^"]+)"[^>]*title="([^"]+)"/)!;
+    expect([google[1], google[2]]).toEqual([`הוספה ליומן Google: ${when}`, `הוספה ליומן Google: ${when}`]);
+    const cancel = out.match(/<button[^>]*aria-label="(ביטול התור[^"]*)"[^>]*title="([^"]+)"/)!;
+    expect([cancel[1], cancel[2]]).toEqual([`ביטול התור: ${when}`, `ביטול התור: ${when}`]);
     for (const gone of ["הוסף ליומן Google", "הורדה כקובץ", ".ics", "download="]) expect(out).not.toContain(gone);
     expect(out).not.toMatch(/>ביטול התור</);
   });
 
   it("keeps the Google link as it was: same address, a new tab, noopener", async () => {
     const out = await html();
-    const link = out.match(/<a[^>]*aria-label="הוספה ליומן Google"[^>]*>/)![0];
+    const link = out.match(/<a[^>]*aria-label="הוספה ליומן Google: [^"]*"[^>]*>/)![0];
     const { googleCalendarUrl } = await import("../../lib/calendar");
     const expected = googleCalendarUrl({ slotId: "s1", startIso: "2099-12-10T17:15:00Z", endIso: "2099-12-10T18:05:00Z", therapistName: null });
     expect(link.match(GOOGLE_HREF)![1].replaceAll("&amp;", "&")).toBe(expected);
@@ -56,8 +60,8 @@ describe("the upcoming appointments row", () => {
   it("puts the date and time and the two buttons in one row", async () => {
     const out = await html();
     const row = out.slice(out.indexOf("<li"), out.indexOf("</li>"));
-    expect(row.indexOf("19:15–20:05")).toBeLessThan(row.indexOf('aria-label="הוספה ליומן Google"'));
-    expect(row.indexOf('aria-label="הוספה ליומן Google"')).toBeLessThan(row.indexOf('aria-label="ביטול התור"'));
+    expect(row.indexOf("19:15–20:05")).toBeLessThan(row.indexOf('aria-label="הוספה ליומן Google: '));
+    expect(row.indexOf('aria-label="הוספה ליומן Google: ')).toBeLessThan(row.indexOf('aria-label="ביטול התור: '));
   });
 
   it("has the tap size on phones and 36px on wide screens", () => {
