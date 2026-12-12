@@ -99,6 +99,13 @@ describe("AppShell", () => {
     expect(out.match(/<form/g)).toHaveLength(2);
   });
 
+  it("draws the Tabler logout icon, not mirrored", () => {
+    const out = html();
+    expect(out.match(/d="M14 8v-2a2 2 0 0 0 -2 -2h-7a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2 -2v-2"/g)).toHaveLength(2);
+    expect(out.match(/d="M9 12h12l-3 -3"/g)).toHaveLength(2);
+    expect(out.match(/d="M18 15l3 -3"/g)).toHaveLength(2);
+  });
+
   it("draws the narrow header's sign-out inside the sidebar, after the menu button", () => {
     const out = html();
     const sidebar = out.slice(out.indexOf("sidebar"), out.indexOf("<header"));

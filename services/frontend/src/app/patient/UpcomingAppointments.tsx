@@ -42,7 +42,7 @@ export function CancelControl({ slotId, when, onDone, iconOnly = false }: Props)
           <Button variant="secondary" onClick={cancel} busy={pending}>
             כן, לבטל את התור
           </Button>
-          <Button variant="quiet" onClick={() => setAsking(false)} disabled={pending}>
+          <Button variant="secondary" onClick={() => setAsking(false)} disabled={pending}>
             השארת התור
           </Button>
         </div>
