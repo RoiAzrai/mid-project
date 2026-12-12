@@ -8,7 +8,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:RoiAzrai/mid-project:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub": "repo:RoiAzrai@117102958/mid-project@1478361317:ref:refs/heads/main"
         }
       }
     }

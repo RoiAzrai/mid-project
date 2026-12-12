@@ -296,7 +296,9 @@ check "github trust: only AssumeRoleWithWebIdentity from the GitHub OIDC provide
   'len(st) == 1 and st[0]["Effect"] == "Allow" and actions == ["sts:AssumeRoleWithWebIdentity"]
    and st[0]["Principal"] == {"Federated": "arn:aws:iam::ACCT:oidc-provider/token.actions.githubusercontent.com"}'
 check "github trust: sub is exactly this repo's main branch" json_check "$TRUST" \
-  'st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:sub"] == "repo:RoiAzrai/mid-project:ref:refs/heads/main"'
+  'st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:sub"] == "repo:RoiAzrai@117102958/mid-project@1478361317:ref:refs/heads/main"'
+check "github trust: sub carries the numeric owner and repo IDs, no wildcard" json_check "$TRUST" \
+  'bool(__import__("re").fullmatch(r"repo:RoiAzrai@[0-9]+/mid-project@[0-9]+:ref:refs/heads/main", st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:sub"]))'
 check "github trust: StringEquals only, never StringLike" json_check "$TRUST" 'list(st[0]["Condition"]) == ["StringEquals"]'
 check "github trust: the audience is sts.amazonaws.com" json_check "$TRUST" \
   'st[0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"'
