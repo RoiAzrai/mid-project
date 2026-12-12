@@ -224,11 +224,11 @@ describe("the ready questions as chips", () => {
   const group = (screen: Screen) => screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות");
   const chips = (screen: Screen) => READY_QUESTIONS.map((question) => screen.find(question)!);
 
-  it("are chips in one scrolling row of real buttons, never shorter than 44px", () => {
+  it("are chips in wrapping rows of real buttons, never shorter than 44px", () => {
     const css = readFileSync(new URL("../../../components/ReadyQuestions.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.list \{[^}]*display: flex;[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;[^}]*scrollbar-width: none/);
-    expect(css).toMatch(/\.list::-webkit-scrollbar \{[^}]*display: none/);
-    expect(css).toMatch(/\.chip \{[^}]*flex: none/);
+    expect(css).toMatch(/\.list \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*gap: var\(--s2\)/);
+    expect(css).not.toMatch(/overflow-x|nowrap/); // test_chips_wrap_and_never_scroll_sideways
+    expect(css).toMatch(/\.chip \{[^}]*max-inline-size: 100%/);
     expect(css).toMatch(/\.chip \{[^}]*border-radius: var\(--radius-pill\)/);
     expect(css).not.toMatch(/min-block-size|block-size: [0-9.]+(px|rem)/); // the Button's own var(--tap) is the floor
     expect(css).not.toMatch(/\b(left|right)\b/);
