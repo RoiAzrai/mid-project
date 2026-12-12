@@ -1,0 +1,104 @@
+/* One bordered box: the field across its full width, then a row with the buttons at the inline end. */
+.box {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.box:focus-within {
+  border-color: var(--harbor);
+}
+
+.area {
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  /* About five rows: after that it scrolls. */
+  max-block-size: calc(5 * var(--leading) * 1em + 2 * var(--s2));
+  padding-block: var(--s2);
+  padding-inline: var(--s2);
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: inherit;
+  line-height: var(--leading);
+  text-align: start;
+  resize: vertical;
+}
+
+/* Inline end of the row. */
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+/* Round and as wide as tall: the Button's own var(--tap) is the floor. */
+.round {
+  flex: none;
+  inline-size: var(--tap);
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* While dictating the field gives way to one row: cancel, the sound strip, the time, done. */
+.recording {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-block-size: var(--tap);
+}
+
+.wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+  block-size: 32px;
+  overflow: hidden;
+  /* The same for both reading directions: it is a picture, not text. */
+  direction: ltr;
+}
+
+.bar {
+  flex: none;
+  inline-size: 3px;
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--harbor);
+  transform: scaleY(var(--peak));
+  animation: pulse var(--pace) ease-in-out var(--delay) infinite alternate;
+}
+
+@keyframes pulse {
+  from {
+    transform: scaleY(0.12);
+  }
+
+  to {
+    transform: scaleY(var(--peak));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+  }
+}
+
+.timer {
+  flex: none;
+  color: var(--stone);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+}
+
+.footer {
+  padding-block-start: var(--s3);
+  border-block-start: 1px solid var(--rule);
+}

@@ -8,6 +8,7 @@ import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { takeBriefRequest } from "../../../lib/reminder";
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
+import { FakeRecognition } from "../../../test/fake-recognition";
 import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
@@ -798,6 +799,7 @@ type Node = ReturnType<Screen["nodes"]>[number];
 const within = (node: Node | string): Node[] => (typeof node === "string" ? [] : [node, ...node.children.flatMap(within)]);
 const hasClass = (node: Node, name: string) => String(node.props.className ?? "").includes(name);
 const sendCss = () => readFileSync(new URL("../../../components/SendButton.module.css", import.meta.url), "utf8");
+const composerCss = () => readFileSync(new URL("../../../components/Composer.module.css", import.meta.url), "utf8");
 const assistantCss = () => readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
 
 describe("the chat header", () => {
@@ -917,9 +919,12 @@ describe("the composer", () => {
     expect(send.props["aria-label"]).toBe(SEND);
     expect(textOf(send)).toBe(""); // an icon, named for a screen reader
     const css = assistantCss();
-    expect(css).toMatch(/\.compose \{[^}]*display: flex/);
+    // The composer is the shared Composer now: a full-width field, then a row of buttons (decision 38(d) replaced).
+    const composer = composerCss();
+    expect(css).toMatch(/\.compose \{[^}]*margin-block-start/);
+    expect(composer).toMatch(/\.actions \{[^}]*display: flex[^}]*justify-content: flex-end/);
     expect(sendCss()).toMatch(/\.send \{[^}]*border-radius: 50%/);
-    expect(css).toMatch(/\.input \{[^}]*max-block-size/); // about five rows, then it scrolls
+    expect(composer).toMatch(/\.area \{[^}]*inline-size: 100%[^}]*max-block-size/); // about five rows, then it scrolls
   });
 
   it("points the send icon to the inline end, which is the left in right-to-left", () => {
@@ -952,5 +957,93 @@ describe("the composer", () => {
     const source = readFileSync(new URL("./AssistantChat.tsx", import.meta.url), "utf8");
     expect(source).not.toContain("SendHint");
     expect(existsSync(new URL("../../../components/SendHint.tsx", import.meta.url))).toBe(false);
+  });
+});
+
+describe("dictation in the chat", () => {
+  const MIC = "הכתבה בקול";
+  const FINISH = "סיום ההכתבה";
+  const CANCEL = "ביטול ההכתבה";
+  const hasClass = (node: ReturnType<Screen["nodes"]>[number], name: string) => String(node.props.className ?? "").includes(name);
+  const supported = () => {
+    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    FakeRecognition.instances = [];
+    const screen = open();
+    screen.nodes();
+    flushEffects();
+    return screen;
+  };
+
+  it("test_chat_composer_is_a_full_width_field_then_the_mic_and_send_row", () => {
+    const screen = supported();
+    const box = screen.nodes().find((n) => hasClass(n, "compose"))!;
+    const parts = box.children.filter((c): c is ReturnType<Screen["nodes"]>[number] => typeof c !== "string");
+    expect(parts.map((part) => part.type)).toEqual(["textarea", "div"]);
+    expect(parts[1].children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([MIC, SEND]);
+    expect(screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")).toBeDefined(); // the chips are as before
+  });
+
+  it("shows no microphone without browser support", () => {
+    const screen = open();
+    screen.nodes();
+    flushEffects();
+    expect(screen.find(MIC)).toBeUndefined();
+  });
+
+  it("test_chat_recording_row_then_check_fills_the_field_and_sending_is_still_a_tap", async () => {
+    answer(reply());
+    const screen = supported();
+    type(screen, "שלום");
+    screen.click(MIC);
+    expect(input(screen)).toBeUndefined();
+    expect(screen.find(CANCEL)).toBeDefined();
+    FakeRecognition.last().say("עולם");
+    screen.click(FINISH);
+    expect(input(screen).props.value).toBe("שלום עולם");
+    expect(fetchMock).not.toHaveBeenCalled(); // dictation never sends
+    screen.click(SEND);
+    await done(screen);
+    expect(sent().messages).toEqual([{ role: "user", content: "שלום עולם" }]);
+  });
+
+  it("test_chat_x_discards", () => {
+    const screen = supported();
+    type(screen, "שלום");
+    screen.click(MIC);
+    FakeRecognition.last().say("עולם");
+    screen.click(CANCEL);
+    expect(input(screen).props.value).toBe("שלום");
+  });
+
+  it("test_chat_chip_tap_stops_dictation", async () => {
+    answer(reply());
+    const screen = supported();
+    screen.click(MIC);
+    FakeRecognition.last().say("טיוטה");
+    screen.click(READY_QUESTIONS[0]);
+    await done(screen);
+    expect(FakeRecognition.last().aborted).toBe(1);
+    expect(sent().messages.map((m) => m.content)).toEqual([READY_QUESTIONS[0]]);
+    expect(input(screen).props.value).toBe(""); // what was heard is not kept
+  });
+
+  it("test_chat_mic_is_off_while_waiting", async () => {
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const screen = supported();
+    type(screen, "שאלה");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.find(MIC)!.props.disabled).toBe(true);
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(screen.find(MIC)!.props.disabled).toBe(false);
+  });
+
+  it("test_chat_dictation_error_is_a_fixed_alert", () => {
+    const screen = supported();
+    screen.click(MIC);
+    FakeRecognition.last().fail("not-allowed");
+    expect(alertText(screen)).toBe("אין הרשאה למיקרופון. אפשר לאשר אותה בהגדרות הדפדפן.");
   });
 });

@@ -6,10 +6,10 @@ import { startTransition, useEffect, useRef, useState } from "react";
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
 import buttonStyles from "../../../components/Button.module.css";
+import { Composer } from "../../../components/Composer";
 import { EmptyState } from "../../../components/EmptyState";
 import { Logo } from "../../../components/Illustrations";
 import { ReadyQuestions } from "../../../components/ReadyQuestions";
-import { SendButton } from "../../../components/SendButton";
 import { Thinking } from "../../../components/Thinking";
 import {
   ASSISTANT_MESSAGES,
@@ -23,7 +23,7 @@ import { takeHandoff } from "../../../lib/assistant-handoff";
 import { BRIEF_MESSAGES, briefViewText, SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { putBriefRequest } from "../../../lib/reminder";
-import { isSendKey } from "../../../lib/send-key";
+import { useSpeechInput } from "../../../lib/useSpeechInput";
 import { BriefText } from "../patients/[id]/BriefSection";
 import { NoteForm } from "../patients/[id]/new/NoteForm";
 import shared from "../patients/[id]/patient.module.css";
@@ -45,6 +45,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   const latest = useRef<HTMLLIElement>(null);
   // The input grows with what is typed, up to the height the style allows, then it scrolls.
   const area = useRef<HTMLTextAreaElement>(null);
+  const dictation = useSpeechInput({ setDraft, maxChars: MESSAGE_MAX_CHARS });
   useEffect(() => {
     const box = area.current;
     if (!box) return;
@@ -74,6 +75,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   function submit(content: string, keep = "") {
     if (!content || running.current) return;
     running.current = true;
+    dictation.cancel();
     const asked: Turn[] = [...turns, { role: "user", content }];
     const takeBack = (message: string) => {
       setTurns(turns);
@@ -145,28 +147,22 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
       {error && <Alert tone="danger">{error}</Alert>}
       {/* Always there, in one row just above the input. */}
       <ReadyQuestions questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />
-      <div className={styles.compose}>
-        <label htmlFor="assistant-message" className="visually-hidden">
-          ההודעה שלך
-        </label>
-        <textarea
-          id="assistant-message"
-          ref={area}
-          className={styles.input}
-          dir="auto"
-          rows={1}
-          maxLength={MESSAGE_MAX_CHARS}
-          readOnly={waiting}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (!isSendKey(event)) return;
-            event.preventDefault();
-            send();
-          }}
-        />
-        <SendButton onClick={send} disabled={waiting} waiting={waiting} aria-busy={waiting} aria-label="שליחת ההודעה" />
-      </div>
+      <label htmlFor="assistant-message" className="visually-hidden">
+        ההודעה שלך
+      </label>
+      <Composer
+        id="assistant-message"
+        areaRef={area}
+        className={styles.compose}
+        value={draft}
+        onChange={setDraft}
+        onSend={send}
+        maxLength={MESSAGE_MAX_CHARS}
+        dictation={dictation}
+        waiting={waiting}
+        announceBusy
+        sendLabel="שליחת ההודעה"
+      />
     </section>
   );
 }
