@@ -33,11 +33,13 @@ BODIES = {
     ("POST", "/slots/{slot_id}/booking"): None,
     ("DELETE", "/slots/{slot_id}/booking"): None,
     ("GET", "/patients/{patient_id}/appointments"): None,
+    ("GET", "/therapist/patients/{patient_id}/appointments"): None,
 }
 THERAPIST_ROUTES = [
     ("POST", "/slots"),
     ("PUT", "/slots/{slot_id}/publish"),
     ("POST", "/slots/{slot_id}/cancel"),
+    ("GET", "/therapist/patients/{patient_id}/appointments"),
 ]
 PATIENT_ROUTES = [
     ("POST", "/slots/{slot_id}/booking"),

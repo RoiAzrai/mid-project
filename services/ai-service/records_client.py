@@ -27,6 +27,7 @@ class PatientName(BaseModel):
 
     patient_id: str
     display_name: str = Field(repr=False)  # never in a log or a traceback
+    gender: str | None = None  # the only profile field besides the name that list_patients gives the model
 
 
 class Note(BaseModel):
@@ -46,6 +47,36 @@ class RecordedNote(BaseModel):
     type: str
     status: str
     appointment_id: str | None = None
+
+
+class SourceNote(BaseModel):
+    """What list_patient_sources and the summary tool read of a note. The file key is not here."""
+
+    note_id: str
+    type: str
+    status: str
+    text: str | None = Field(None, repr=False)
+    created_at: str
+    published: bool = False
+    from_brief: bool = False
+    files_deleted_at: str | None = None
+
+
+class SavedBrief(BaseModel):
+    """Only when the saved brief was made. Never its text."""
+
+    generated_at: str
+
+
+class ClinicFile(BaseModel):
+    """A handbook file's listing: no content, no internal id."""
+
+    name: str
+    title: str
+    version: str
+    size: int
+    uploaded_at: str
+    uploaded_by: str
 
 
 class RecordsError(ServiceError):
@@ -70,6 +101,21 @@ class RecordsClient(ServiceClient):
 
     def list_recordings(self, token: str, patient_id: str) -> list[RecordedNote]:
         return self._parse(list[RecordedNote], self._send("GET", token, patient_id, "/notes"))
+
+    def list_source_notes(self, token: str, patient_id: str) -> list[SourceNote]:
+        return self._parse(list[SourceNote], self._send("GET", token, patient_id, "/notes"))
+
+    def get_saved_brief(self, token: str, patient_id: str) -> SavedBrief | None:
+        """When the saved brief was made, or None when there is none."""
+        try:
+            return self._parse(SavedBrief, self._send("GET", token, patient_id, "/brief"))
+        except RecordsError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def list_clinic_files(self, token: str) -> list[ClinicFile]:
+        return self._parse(list[ClinicFile], self._request("GET", token, "/clinic/files"))
 
     def save_brief(self, token: str, patient_id: str, brief: dict) -> None:
         # A PUT replaces the saved brief, so sending it again is safe.

@@ -116,3 +116,20 @@ def test_appointments_client_never_logs_the_token_or_content(caplog, outcome):
         client.list_slots(TOKEN, FIRST, LAST)
     shown = "".join(traceback.format_exception(excinfo.value)) + caplog.text
     assert TOKEN not in shown and MARKER not in shown
+
+
+def test_list_patient_appointments_calls_the_therapist_route_with_only_the_callers_token():
+    client, requests = client_for((200, [{"start_time": "2026-12-08T07:00:00Z", "status": "booked"}]))
+    [appointment] = client.list_patient_appointments(TOKEN, "P1")
+    assert (appointment.status, appointment.start_time.hour) == ("booked", 7)
+    [request] = requests
+    assert (request.method, request.url.path) == ("GET", "/therapist/patients/P1/appointments")
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize("patient_id", ["../x", "a/b", "", "a.b"])
+def test_a_patient_id_that_is_not_plain_is_refused_as_403_without_a_call(patient_id):
+    client, requests = client_for((200, []))
+    with pytest.raises(AppointmentsError) as raised:
+        client.list_patient_appointments(TOKEN, patient_id)
+    assert raised.value.status == 403 and requests == []

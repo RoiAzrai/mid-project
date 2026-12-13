@@ -47,6 +47,9 @@ class Services:
         self.notes = [note(text=SLEEP)]
         # Recordings per patient id, as records-service returns them. None means `notes`.
         self.patient_notes: dict[str, list[dict]] = {}
+        # The saved brief per patient id, as records-service returns it; none means 404.
+        self.briefs: dict[str, dict] = {}
+        self.clinic_files: list[dict] = []
         self.fail: dict[str, int | Exception] = {}
         self.requests: list[httpx.Request] = []
         self.saved: list[dict] = []
@@ -70,7 +73,21 @@ class Services:
             low, high = request.url.params["from"], request.url.params["to"]
             own = self.slots.get(therapist, [])
             return httpx.Response(200, json=[s for s in own if low <= s["start_time"] <= high])
+        if path.startswith("/therapist/patients/"):
+            assert request.url.host == "appointments.test"
+            patient_id = path.split("/")[3]
+            own = self.slots.get(therapist, [])
+            return httpx.Response(
+                200,
+                json=[
+                    {"start_time": s["start_time"], "status": s["status"]}
+                    for s in own
+                    if s["patient_id"] == patient_id
+                ],
+            )
         assert request.url.host == "records.test"
+        if path == "/clinic/files":
+            return httpx.Response(200, json=self.clinic_files)
         own = self.patients.get(therapist, {})
         if path == "/patients":
             return httpx.Response(200, json=[self._patient(i, name) for i, name in own.items()])
@@ -83,6 +100,10 @@ class Services:
             if patient_id in self.patient_notes:
                 return httpx.Response(200, json=self.patient_notes[patient_id])
             return httpx.Response(200, json=[item.model_dump() for item in self.notes])
+        if suffix == "brief" and request.method == "GET":
+            if patient_id in self.briefs:
+                return httpx.Response(200, json=self.briefs[patient_id])
+            return httpx.Response(404, json={"detail": "No brief saved"})
         self.saved.append(json.loads(request.content))
         return httpx.Response(200, content=request.content)
 
@@ -90,6 +111,7 @@ class Services:
         return {
             "patient_id": patient_id,
             "display_name": name,
+            "gender": "female",
             "treatment_approaches": [],
             "focus_topics": [],
             "index_event": None,
@@ -111,6 +133,26 @@ def recording(appointment_id: str, status: str, number: int = 1) -> dict:
         "appointment_id": appointment_id,
         "created_at": "2026-12-01T07:00:00Z",
         "updated_at": "2026-12-01T07:00:00Z",
+    }
+
+
+def stored_note(
+    kind: str, status: str, created_at: str, text: str | None = None, number: int = 1, **fields
+) -> dict:
+    """A note as records-service returns it to the therapist: kind is written, pdf or audio."""
+    return {
+        "note_id": f"{created_at[:4]}{number:04d}T070000000000Z-{number:016x}",
+        "patient_id": "P1",
+        "type": kind,
+        "status": status,
+        "text": text,
+        "homework": None,
+        "s3_key": f"{kind}/P1/secret-key.bin" if kind != "written" else None,
+        "published": False,
+        "created_at": created_at,
+        "updated_at": created_at,
+        "from_brief": False,
+        **fields,
     }
 
 

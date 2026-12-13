@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from pydantic import BaseModel, BeforeValidator, ConfigDict, StrictBool, field_validator
 
 from auth import Principal, require_patient_access, require_role
@@ -69,6 +69,13 @@ class PatientSlot(BaseModel):
 class Appointment(PatientSlot):
     """A patient's own appointment."""
 
+    status: SlotStatus
+
+
+class TherapistAppointment(BaseModel):
+    """One appointment with a patient, as their therapist sees it: when, and its status."""
+
+    start_time: str
     status: SlotStatus
 
 
@@ -220,6 +227,21 @@ def register(app: FastAPI) -> None:
         items = request.app.state.db.list_patient_slots(principal.patient_id)
         return [
             view(Appointment, item)
+            for item in items
+            if item["therapist_id"] == principal.therapist_id
+        ]
+
+    @app.get("/therapist/patients/{patient_id}/appointments")
+    def list_patient_appointments(
+        request: Request,
+        patient_id: Annotated[str, Path(pattern=r"^[0-9A-Za-z_-]{1,64}$")],
+        principal: Principal = Depends(require_role("therapist")),
+    ) -> list[TherapistAppointment]:
+        # Read-only. The index is keyed by patient only, so the token's therapist filters it:
+        # another therapist's appointments with the same id never show.
+        items = request.app.state.db.list_patient_slots(patient_id)
+        return [
+            TherapistAppointment(start_time=item["start_time"], status=item["status"])
             for item in items
             if item["therapist_id"] == principal.therapist_id
         ]

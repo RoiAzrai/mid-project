@@ -183,8 +183,8 @@ def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
     assert (settings.brief_max_tokens, settings.brief_temperature) == (5000, 0.2)
     assert not hasattr(settings, "brief_top_k")
     assert (settings.brief_records_max_chars, settings.brief_newest_notes) == (60_000, 3)
-    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1000, 0.1)
-    assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (3, 12)
+    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1500, 0.1)
+    assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (4, 12)
 
 
 @pytest.mark.parametrize(
