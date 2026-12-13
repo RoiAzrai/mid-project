@@ -417,9 +417,11 @@ def test_new_tools_take_no_therapist_id_and_no_extra_argument():
 
 
 def test_the_graph_refuses_a_call_with_an_extra_argument(tmp_path):
-    setup = make(tmp_path, calls(("list_patients", {"therapist_id": "dev-t2"})))
-    with pytest.raises(InvalidOutput):
-        setup.run("מי המטופלים?")
+    setup = make(tmp_path, calls(("list_patients", {"therapist_id": "dev-t2"})), says("סליחה."))
+    setup.run("מי המטופלים?")
+    result = setup.model.calls[1]["messages"][-1]["content"][0]["toolResult"]
+    assert result["status"] == "error"
+    assert setup.services.calls() == ["GET /patients"]  # only the lookup of the names in the reply
 
 
 @pytest.mark.parametrize(

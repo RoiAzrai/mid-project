@@ -119,6 +119,13 @@ class AssistantTrace:
                 "tools": report.tools,
                 "retrieved_handbook": _hits(report.retrieved_handbook),
             }
+            if report.invalid_calls:
+                metadata["invalid_calls"] = {
+                    "count": len(report.invalid_calls),
+                    "reasons": report.invalid_calls,
+                }
+            if report.empty_retries:
+                metadata["empty_retries"] = report.empty_retries
             input_tokens, output_tokens = report.input_tokens, report.output_tokens
             brief = report.brief
             if brief is not None:

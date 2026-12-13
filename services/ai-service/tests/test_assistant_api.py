@@ -24,6 +24,7 @@ from assistant_fakes import (
     YOAV,
     brief_of,
     calls,
+    model_response,
     handbook,
     says,
 )
@@ -291,10 +292,10 @@ def converse_error() -> ClientError:
         lambda: Bedrock(converse_error()),
         lambda: Bedrock(ReadTimeoutError(endpoint_url="https://bedrock.test")),
         lambda: Bedrock(says(ANSWER_MARKER, "max_tokens")),
-        lambda: Bedrock(calls(("delete_everything", {}))),
+        lambda: Bedrock(model_response([], "tool_use")),
         lambda: Bedrock(calls(brief_of("P1")), says("מוצג."), writer=converse_error()),
     ],
-    ids=["client-error", "timeout", "cut-off", "unknown-tool", "brief-writer-error"],
+    ids=["client-error", "timeout", "cut-off", "no-tool-calls", "brief-writer-error"],
 )
 def test_bedrock_failure_returns_502_fixed_body(monkeypatch, caplog, bedrock):
     with caplog.at_level(logging.DEBUG):
@@ -310,11 +311,11 @@ def test_bedrock_failure_returns_502_fixed_body(monkeypatch, caplog, bedrock):
     "bedrock,reason",
     [
         (lambda: Bedrock(says(ANSWER_MARKER, "max_tokens")), "stop_reason:max_tokens"),
-        (lambda: Bedrock(calls(("delete_everything", {}))), "unknown_tool"),
+        (lambda: Bedrock(model_response([], "tool_use")), "no_tool_calls"),
         (lambda: Bedrock(says("", "end_turn")), "empty_text"),
         (lambda: Bedrock(converse_error()), None),
     ],
-    ids=["cut-off", "unknown-tool", "empty", "client-error"],
+    ids=["cut-off", "no-tool-calls", "empty", "client-error"],
 )
 def test_the_failure_log_line_has_the_invalid_output_reason_and_no_text(monkeypatch, caplog, bedrock, reason):
     with caplog.at_level(logging.DEBUG):

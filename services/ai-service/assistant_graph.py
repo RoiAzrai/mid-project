@@ -1,4 +1,4 @@
-"""The therapist assistant as a small graph. Nothing here logs.
+"""The therapist assistant as a small graph. The only log line is a reason code for a malformed tool call.
 
 model → tools → model … → check (→ model once more)
 
@@ -11,6 +11,7 @@ LangSmith tracing is forced off: its runs would carry names, messages and tool r
 """
 
 import json
+import logging
 import os
 import re
 from dataclasses import asdict, dataclass, field
@@ -30,6 +31,8 @@ from handbook_loader import HandbookError
 from schemas import AssistantReply, ChatMessage, HandbookSource, NamedPatient
 from summarizer import InvalidOutput
 
+logger = logging.getLogger(__name__)
+
 ROUND_CAP_MESSAGE = "לא הצלחתי להשלים את הבקשה בכמות הצעדים המותרת. נסו לשאול שאלה ממוקדת יותר."
 NUMBERS_MESSAGE = (
     "לא הצלחתי לנסח תשובה שכל המספרים בה מבוססים על הנתונים. אפשר לבדוק במסכי האפליקציה."
@@ -39,6 +42,8 @@ REWRITE_PROMPT = (
     "הפעל כלי כדי לקבל את הנתונים, או אמור במפורש שאין לך את המידע הזה. "
     "אל תשאיר משפט שהמספר הוסר ממנו (למשל \"פחות מ- שעות\" או \"נרשם ב-\")."
 )
+# What the model is told about a call it got wrong. Fixed: it never quotes the call.
+INVALID_CALL_MESSAGE = "קריאה לא תקינה לכלי; נסה שוב עם שם המטופל בשדה patient"
 HANDBOOK_UNAVAILABLE = "לא הצלחתי לבדוק את נוהלי המרפאה עכשיו. נסו שוב בעוד רגע."
 FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE, HANDBOOK_UNAVAILABLE)
 # A message with this word is a handbook question: "נוהלי" contains it too.
@@ -95,8 +100,10 @@ ARGUMENTS = {
 @dataclass(frozen=True)
 class _ToolCall:
     tool_use_id: str
-    name: str
-    arguments: BaseModel = field(repr=False)
+    name: str = field(repr=False)
+    arguments: BaseModel | None = field(repr=False)
+    # "unknown_tool" or "bad_tool_args" for a call that is not run; its name and arguments are never used.
+    invalid: str | None = None
 
 
 @dataclass
@@ -124,6 +131,9 @@ class AssistantReport:
     input_tokens: int = 0
     output_tokens: int = 0
     brief: BriefReport | None = None  # set when get_patient_brief ran
+    # A reason code for each malformed tool call the model was told to retry. No names, no arguments.
+    invalid_calls: list[str] = field(default_factory=list)
+    empty_retries: int = 0  # model calls repeated after an empty answer
     content: AssistantContent | None = field(default=None, repr=False)
 
 
@@ -146,6 +156,7 @@ class _State(TypedDict, total=False):
     text: str
     rounds: int
     rewritten: bool
+    empty_retried: bool
     reply: str
 
 
@@ -225,7 +236,9 @@ def _stop_reason_code(value) -> str:
 
 def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
     """The model's message, its text and its tool calls. Output of another shape raises
-    InvalidOutput with a reason code that holds none of the model's text."""
+    InvalidOutput with a reason code that holds none of the model's text. A call to an unknown tool
+    or with bad arguments is not an error here: it is kept, marked invalid, and answered with an
+    error result so the model can try again."""
     reason = "bad_shape"
     try:
         stop_reason = response["stopReason"]
@@ -237,11 +250,22 @@ def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
                 if "toolUse" not in block:
                     continue
                 use = block["toolUse"]
-                reason = "unknown_tool"
-                model = ARGUMENTS[use["name"]]
-                reason = "bad_tool_args"
-                arguments = model.model_validate(use["input"])
-                calls.append(_ToolCall(use["toolUseId"], use["name"], arguments))
+                reason = "bad_shape"
+                tool_use_id, name = use["toolUseId"], use["name"]
+                if not isinstance(tool_use_id, str) or not isinstance(name, str):
+                    raise TypeError
+                model = ARGUMENTS.get(name)
+                if model is None:
+                    calls.append(_ToolCall(tool_use_id, name, None, "unknown_tool"))
+                    continue
+                try:
+                    arguments = model.model_validate(use.get("input"))
+                except ValidationError:
+                    # The error can quote the model's text: it is dropped here.
+                    calls.append(_ToolCall(tool_use_id, name, None, "bad_tool_args"))
+                    continue
+                calls.append(_ToolCall(tool_use_id, name, arguments))
+                reason = "no_tool_calls"
             if calls:
                 return message, "", calls
             reason = "no_tool_calls"
@@ -334,16 +358,27 @@ class AssistantGraph:
         return graph.compile()
 
     def _call_model(self, state: _State, runtime: Runtime[_Request]) -> _State:
-        response = self._model.converse(state["messages"], runtime.context.today)
-        usage = response.get("usage") or {}
         report = runtime.context.report
-        report.input_tokens += usage.get("inputTokens", 0)
-        report.output_tokens += usage.get("outputTokens", 0)
-        message, text, calls = _parse(response)
+        retried = state.get("empty_retried", False)
+        while True:
+            response = self._model.converse(state["messages"], runtime.context.today)
+            usage = response.get("usage") or {}
+            report.input_tokens += usage.get("inputTokens", 0)
+            report.output_tokens += usage.get("outputTokens", 0)
+            try:
+                message, text, calls = _parse(response)
+                break
+            except InvalidOutput as exc:
+                # An empty answer is asked for once more in a run; a second one is a failure.
+                if exc.reason != "empty_text" or retried:
+                    raise
+                retried = True
+                report.empty_retries += 1
         update: _State = {
             "messages": [*state["messages"], message],
             "text": text,
             "calls": calls,
+            "empty_retried": retried,
         }
         if calls and state["rounds"] >= self._max_rounds:
             update["reply"] = ROUND_CAP_MESSAGE
@@ -389,6 +424,20 @@ class AssistantGraph:
         request = runtime.context
         results = []
         for call in state["calls"]:
+            if call.invalid is not None:
+                # Not run and not recorded by name: only that a call was malformed, and why.
+                request.report.invalid_calls.append(call.invalid)
+                logger.warning("Assistant tool call invalid: reason=%s", call.invalid)
+                results.append(
+                    {
+                        "toolResult": {
+                            "toolUseId": call.tool_use_id,
+                            "status": "error",
+                            "content": [{"text": INVALID_CALL_MESSAGE}],
+                        }
+                    }
+                )
+                continue
             result = self._run_tool(request, call)
             self._record(request, call.name, call.arguments.model_dump(by_alias=True), result)
             request.numbers |= _numbers(_values(result)).keys()

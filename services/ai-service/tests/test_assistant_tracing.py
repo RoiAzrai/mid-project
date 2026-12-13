@@ -12,6 +12,7 @@ from assistant_fakes import (
     YOAV,
     brief_of,
     calls,
+    model_response,
     handbook,
     says,
 )
@@ -244,7 +245,7 @@ def test_a_failed_message_keeps_what_it_did(monkeypatch, last, error_type, token
     [
         (says(ANSWER_MARKER, "max_tokens"), "stop_reason:max_tokens"),
         (says("", "end_turn"), "empty_text"),
-        (calls(("delete_everything", {})), "unknown_tool"),
+        (model_response([], "tool_use"), "no_tool_calls"),
     ],
 )
 def test_an_invalid_output_is_traced_with_its_reason_and_no_text(monkeypatch, last, reason):
@@ -255,6 +256,19 @@ def test_an_invalid_output_is_traced_with_its_reason_and_no_text(monkeypatch, la
     assert metadata(span, "error_reason") == reason
     assert ANSWER_MARKER not in everything
     assert "delete_everything" not in everything
+
+
+def test_malformed_calls_and_empty_retries_are_traced_as_counts_without_content(monkeypatch):
+    bad = ("cancel_appointment", {"patient": "ARG-SECRET"})
+    response, span, everything = traced(monkeypatch, calls(bad, ("get_patient_brief", {})), says(""), says("שלום."))
+
+    assert response.status_code == 200
+    assert metadata(span, "invalid_calls") == {"count": 2, "reasons": ["unknown_tool", "bad_tool_args"]}
+    assert metadata(span, "empty_retries") == 1
+    assert metadata(span, "tools") == []
+    assert usage(span) == {"input": 30, "output": 15}
+    assert "cancel_appointment" not in everything
+    assert "ARG-SECRET" not in everything
 
 
 def test_other_failures_have_no_reason(monkeypatch):

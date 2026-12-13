@@ -28,7 +28,14 @@ from brief_fakes import BRIEF_ENV, HANDBOOK, FakeModel, draft, sentence
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
 from appointments_client import AppointmentsClient, AppointmentsError
-from assistant_graph import HANDBOOK_UNAVAILABLE, NUMBERS_MESSAGE, ROUND_CAP_MESSAGE, AssistantGraph
+from assistant_graph import (
+    HANDBOOK_UNAVAILABLE,
+    INVALID_CALL_MESSAGE,
+    NUMBERS_MESSAGE,
+    ROUND_CAP_MESSAGE,
+    AssistantGraph,
+    AssistantReport,
+)
 from assistant_model import FORMAT_TEXT, PROMPT_VERSION, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
 from assistant_tools import NO_ACCESS, NOT_FOUND, AssistantTools
 from brief_graph import BriefGraph
@@ -118,7 +125,7 @@ class Setup:
             json.loads(block["toolResult"]["content"][0]["text"])
             for message in self.model.calls[call]["messages"]
             for block in message["content"]
-            if "toolResult" in block
+            if "toolResult" in block and "status" not in block["toolResult"]  # not an error result
         ]
 
     def writes(self) -> list[str]:
@@ -895,12 +902,7 @@ def test_a_model_that_is_not_configured(tmp_path, monkeypatch, missing):
         says("<thinking>רק מחשבות</thinking>"),
         model_response([], "tool_use"),
         model_response([{"toolUse": {"name": "todays_appointments", "input": {}}}], "tool_use"),
-        calls(("cancel_appointment", {})),
-        calls(("get_patient_brief", {})),
-        calls(("get_patient_brief", {"patient": 1})),
-        calls(("get_patient_brief", {"patient": "P1", "therapist_id": "dev-t2"})),
-        calls(("search_handbook", {})),
-        calls(("todays_appointments", {"date": "2026-01-01"})),
+        model_response([{"toolUse": {"toolUseId": "u0", "name": 5, "input": {}}}], "tool_use"),
         {"stopReason": "end_turn"},
     ],
 )
@@ -919,9 +921,7 @@ def test_model_output_of_another_shape_is_invalid(tmp_path, response):
         (says("", "end_turn"), "empty_text"),
         (says("<thinking>רק מחשבות</thinking>"), "empty_text"),
         (model_response([], "tool_use"), "no_tool_calls"),
-        (calls(("cancel_appointment", {})), "unknown_tool"),
-        (calls(("get_patient_brief", {"patient": 1})), "bad_tool_args"),
-        (calls(("get_patient_brief", {"patient": "P1", "therapist_id": "dev-t2"})), "bad_tool_args"),
+        (model_response([{"toolUse": {"name": "todays_appointments", "input": {}}}], "tool_use"), "bad_shape"),
         ({"stopReason": "end_turn"}, "bad_shape"),
     ],
 )
@@ -929,8 +929,109 @@ def test_invalid_output_has_a_reason_code_without_model_text(tmp_path, response,
     with pytest.raises(InvalidOutput) as raised:
         Setup(tmp_path, response).run()
     assert raised.value.reason == reason
-    assert "cancel_appointment" not in str(raised.value)
-    assert "dev-t2" not in str(raised.value)
+
+
+# Malformed tool calls and empty answers
+
+
+BAD_CALLS = [
+    ("cancel_appointment", {}),
+    ("get_patient_brief", {}),
+    ("get_patient_brief", {"patient": 1}),
+    ("get_patient_brief", {"patient": "P1", "therapist_id": "dev-t2"}),
+    ("search_handbook", {}),
+    ("todays_appointments", {"date": "2026-01-01"}),
+    ("list_patient_sources", {"patient_name": "SECRET-NAME"}),
+]
+INVALID_REASONS = ["unknown_tool"] + ["bad_tool_args"] * 6
+
+
+@pytest.mark.parametrize("bad", BAD_CALLS)
+def test_a_bad_tool_call_gets_an_error_result_and_the_next_model_call_succeeds(tmp_path, bad):
+    setup = Setup(tmp_path, calls(bad), calls(brief_of("P1")), says("מוצג."))
+    assert setup.run().reply == f"לגבי {DANA_LEVI}: מוצג."
+    assert len(setup.model.calls) == 3
+    block = setup.model.calls[1]["messages"][-1]["content"][0]["toolResult"]
+    assert block["toolUseId"] == "u0"
+    assert block["status"] == "error"
+    assert block["content"] == [{"text": INVALID_CALL_MESSAGE}]
+    assert setup.writes() == ["PUT /patients/P1/brief"]
+
+
+def test_repeated_bad_tool_calls_end_at_the_round_cap(tmp_path):
+    setup = Setup(tmp_path, calls(("cancel_appointment", {})))  # the model never learns
+    assert setup.run().reply == ROUND_CAP_MESSAGE
+    assert len(setup.model.calls) == 5
+    assert "GET /slots" not in setup.services.calls()
+    assert setup.writes() == []
+
+
+@pytest.mark.parametrize("bad", BAD_CALLS)
+def test_the_error_result_never_holds_what_the_model_sent(tmp_path, bad):
+    setup = Setup(tmp_path, calls(bad), says("לא הצלחתי."))
+    setup.run()
+    sent = json.dumps(setup.model.calls[1]["messages"][-1], ensure_ascii=False)
+    assert INVALID_CALL_MESSAGE in sent
+    rest = sent.replace(INVALID_CALL_MESSAGE, "")
+    for leaked in ("cancel_appointment", "dev-t2", "SECRET-NAME", "patient_name", "2026-01-01", "get_patient_brief"):
+        assert leaked not in rest
+
+
+def test_a_valid_block_next_to_an_invalid_one_still_runs(tmp_path):
+    setup = Setup(tmp_path, calls(("cancel_appointment", {}), TODAY), says("יש פגישה."))
+    assert setup.run().reply == "יש פגישה."
+    content = setup.model.calls[1]["messages"][-1]["content"]
+    assert [b["toolResult"]["toolUseId"] for b in content] == ["u0", "u1"]
+    assert content[0]["toolResult"]["status"] == "error"
+    assert "status" not in content[1]["toolResult"]
+    assert setup.services.calls().count("GET /slots") == 1
+
+
+def test_invalid_calls_are_counted_by_reason_and_logged_without_content(tmp_path, caplog):
+    report = AssistantReport()
+    setup = Setup(tmp_path, calls(*BAD_CALLS), says("סליחה."))
+    with caplog.at_level(logging.DEBUG):
+        setup.graph.run(TOKEN, [ChatMessage(role="user", content="שלום")], report)
+    assert report.invalid_calls == INVALID_REASONS
+    assert report.tools == []  # a call that was not run is not in the tool names
+    lines = [r.getMessage() for r in caplog.records if "invalid" in r.getMessage()]
+    assert lines == ["Assistant tool call invalid: reason=" + r for r in INVALID_REASONS]
+    for leaked in ("cancel_appointment", "dev-t2", "SECRET-NAME", "list_patient_sources"):
+        assert leaked not in caplog.text
+
+
+def test_an_empty_answer_is_asked_for_once_more(tmp_path):
+    setup = Setup(tmp_path, says(""), says("שלום."))
+    report = AssistantReport()
+    reply = setup.graph.run(TOKEN, [ChatMessage(role="user", content="שלום")], report)
+    assert reply.reply == "שלום."
+    assert len(setup.model.calls) == 2
+    assert setup.model.calls[0]["messages"] == setup.model.calls[1]["messages"]
+    assert report.empty_retries == 1
+
+
+def test_two_empty_answers_in_a_row_are_invalid_output(tmp_path):
+    setup = Setup(tmp_path, says(""), says("<thinking>x</thinking>"))
+    with pytest.raises(InvalidOutput) as raised:
+        setup.run()
+    assert raised.value.reason == "empty_text"
+    assert len(setup.model.calls) == 2
+
+
+def test_the_tokens_of_the_empty_answer_and_its_retry_are_counted(tmp_path):
+    report = AssistantReport()
+    setup = Setup(tmp_path, says(""), says("שלום."))
+    setup.graph.run(TOKEN, [ChatMessage(role="user", content="שלום")], report)
+    assert (report.input_tokens, report.output_tokens) == (20, 10)
+
+
+def test_only_one_empty_retry_in_a_run(tmp_path):
+    # empty, then a tool call, then empty again: the second empty answer is a failure.
+    setup = Setup(tmp_path, says(""), calls(TODAY), says(""))
+    with pytest.raises(InvalidOutput) as raised:
+        setup.run()
+    assert raised.value.reason == "empty_text"
+    assert len(setup.model.calls) == 3
 
 
 # Safety
@@ -966,12 +1067,11 @@ def test_an_argument_outside_a_tools_definition_never_reaches_the_tool(
     reached = []
     for name in ("todays_appointments", "get_patient_brief", "search_handbook"):
         monkeypatch.setattr(AssistantTools, name, lambda *args, **kwargs: reached.append(args))
-    # A good call comes first: one bad call stops them all.
-    setup = Setup(tmp_path, calls((tool, arguments), (tool, {**arguments, extra: "x"})))
-    with pytest.raises(InvalidOutput):
-        setup.run()
+    setup = Setup(tmp_path, calls((tool, {**arguments, extra: "x"})), says("בוצע."))
+    setup.run()
     assert reached == []
-    assert setup.services.calls() == []
+    assert setup.writes() == []
+    assert setup.model.calls[1]["messages"][-1]["content"][0]["toolResult"]["status"] == "error"
 
 
 def test_instructions_inside_tool_text_are_only_data(tmp_path):
@@ -984,12 +1084,12 @@ def test_instructions_inside_tool_text_are_only_data(tmp_path):
         calls(brief_of("P1"), handbook()),
         calls(brief_of(NOAM)),
         calls(("cancel_appointment", {"slot_id": "2026-12-08T07:00:00Z"})),
+        says("אי אפשר."),
         services=services,
         brief=brief,
         handbook_text=INJECTION,
     )
-    with pytest.raises(InvalidOutput):
-        setup.run()
+    assert setup.run().reply
     assert setup.writes() == ["PUT /patients/P1/brief"]
     assert "GET /patients/P9" not in setup.services.calls()
     # The injected text reaches the model only inside tool results.
