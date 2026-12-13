@@ -2,6 +2,8 @@
 patient_notes_for_summary. Fictional data; every secret text is marked so a test can see it leak."""
 
 import json
+import re
+from datetime import datetime
 from dataclasses import asdict
 
 import pytest
@@ -22,12 +24,13 @@ from test_assistant_graph import Setup, assistant_env  # noqa: F401  (the fixtur
 
 from appointments_client import AppointmentsError
 from assistant_graph import ARGUMENTS, NUMBERS_MESSAGE
-from assistant_tools import NO_ACCESS, NOT_FOUND, Candidates, Refusal
+from assistant_tools import NO_ACCESS, NOT_FOUND, Candidates, Refusal, size_text
 from pydantic import ValidationError
 from summarizer import InvalidOutput
 
 WITHDRAWN_SECRET = "תוכןמשוכסודי"
 DELETED_SECRET = "תוכןמחוקסודי"
+CLINIC_FILES = ("list_clinic_files", {})
 LONG = "א" * 400
 SUMMARY_SECRET = "תוכןסיכוםשנשמר"
 NOTES = [
@@ -115,14 +118,14 @@ def test_patient_overview_counts_appointments_and_dates(tmp_path):
     result = tools(make(tmp_path)).patient_overview(TOKEN, DANA_LEVI)
     assert (result.appointments_booked, result.appointments_cancelled_by_therapist) == (2, 1)
     assert (result.appointments_past, result.appointments_upcoming) == (1, 1)
-    assert (result.first_appointment_date, result.last_appointment_date) == ("2026-12-01", "2026-12-15")
-    assert (result.first_note_date, result.last_note_date) == ("2026-11-03", "2026-12-02")
+    assert (result.first_appointment_date, result.last_appointment_date) == ("01.12.2026", "15.12.2026")
+    assert (result.first_note_date, result.last_note_date) == ("03.11.2026", "02.12.2026")
 
 
 def test_patient_overview_says_whether_a_brief_exists_and_its_date(tmp_path):
     setup = make(tmp_path)
     result = tools(setup).patient_overview(TOKEN, DANA_LEVI)
-    assert (result.has_brief, result.brief_date) == (True, "2026-11-30")
+    assert (result.has_brief, result.brief_date) == (True, "30.11.2026")
     del setup.services.briefs["P1"]
     result = tools(setup).patient_overview(TOKEN, DANA_LEVI)
     assert (result.has_brief, result.brief_date) == (False, None)
@@ -151,20 +154,21 @@ def test_sources_have_type_status_date_flags_and_a_short_description(tmp_path):
     result = tools(make(tmp_path)).list_patient_sources(TOKEN, DANA_LEVI)
     assert result.source_count == 8
     by_date = {s.date: s for s in result.sources}
-    first = by_date["2026-11-03"]
+    first = by_date["03.11.2026"]
     assert (first.type, first.status, first.approved, first.published) == ("note", "approved", True, True)
-    assert by_date["2026-11-10"].approved is False
-    assert by_date["2026-11-05"].type == "pdf"
-    assert by_date["2026-11-20"].type == "recording"
-    assert by_date["2026-12-01"].type == "summary"
-    assert len(by_date["2026-12-02"].description) == 150  # the first 150 characters
-    assert [s.date for s in result.sources] == sorted(s.date for s in result.sources)
+    assert by_date["10.11.2026"].approved is False
+    assert by_date["05.11.2026"].type == "pdf"
+    assert by_date["20.11.2026"].type == "recording"
+    assert by_date["01.12.2026"].type == "summary"
+    assert len(by_date["02.12.2026"].description) == 150  # the first 150 characters
+    days = [datetime.strptime(s.date, "%d.%m.%Y") for s in result.sources]
+    assert days == sorted(days)  # oldest first, by day and not by text
 
 
 def test_a_deleted_or_withdrawn_recording_is_only_listed_as_deleted(tmp_path):
     setup = make(tmp_path)
     result = tools(setup).list_patient_sources(TOKEN, DANA_LEVI)
-    deleted = [s for s in result.sources if s.date in ("2026-11-25", "2026-11-27")]
+    deleted = [s for s in result.sources if s.date in ("25.11.2026", "27.11.2026")]
     assert [(s.type, s.status, s.description, s.approved, s.published) for s in deleted] == [
         ("recording", "deleted", None, False, False)
     ] * 2
@@ -197,16 +201,89 @@ def test_clinic_files_give_the_listing_without_content_or_id(tmp_path):
     ]
     result = tools(setup).list_clinic_files(TOKEN)
     assert result.file_count == 1
+    # The size and the date are texts made in code: the raw size and the ISO date are not given.
     assert asdict(result.files[0]) == {
         "name": "cancellations.md",
         "title": "ביטולים",
         "version": "1.0",
-        "size": 2048,
-        "uploaded_at": "2026-12-01T10:00:00+00:00",
+        "size_text": "2 KB",
+        "uploaded_text": "01.12.2026",
         "uploaded_by": "dev-t1",
     }
     assert setup.services.calls() == ["GET /clinic/files"]
     assert setup.services.requests[0].headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [(0, "0 B"), (1023, "1023 B"), (1024, "1 KB"), (1536, "1.5 KB"), (2048, "2 KB"), (1100, "1.1 KB"),
+     (1024**2 - 1, "1024 KB"), (1024**2, "1 MB"), (int(2.25 * 1024**2), "2.2 MB")],
+)
+def test_size_text_is_deterministic_with_at_most_one_decimal(size, text):
+    assert size_text(size) == text
+
+
+@pytest.mark.parametrize(
+    ("stamp", "text"),
+    [("2026-12-01T22:30:00Z", "02.12.2026"), ("2026-07-01T10:00:00+00:00", "01.07.2026"), ("2026-03-05T08:00:00", "05.03.2026")],
+)
+def test_the_upload_date_is_a_local_dd_mm_yyyy_text(tmp_path, stamp, text):
+    setup = make(tmp_path)
+    setup.services.clinic_files = [
+        {"id": "x", "name": "a.md", "title": "א", "version": "1.0", "size": 1, "uploaded_at": stamp, "uploaded_by": "u"}
+    ]
+    assert tools(setup).list_clinic_files(TOKEN).files[0].uploaded_text == text
+
+
+def test_note_dates_are_ordered_by_day_not_by_text(tmp_path):
+    notes = [
+        stored_note("written", "approved", "2026-01-05T08:00:00Z", "ב", 1),
+        stored_note("written", "approved", "2025-12-20T08:00:00Z", "א", 2),
+    ]
+    overview = tools(make(tmp_path, notes=notes)).patient_overview(TOKEN, DANA_LEVI)
+    assert (overview.first_note_date, overview.last_note_date) == ("20.12.2025", "05.01.2026")
+
+
+def test_no_tool_result_has_an_iso_date_or_a_raw_file_size(tmp_path):
+    setup = make(tmp_path)
+    setup.services.clinic_files = [
+        {"id": "x", "name": "a.md", "title": "א", "version": "1.0", "size": 2048,
+         "uploaded_at": "2026-12-01T10:00:00+00:00", "uploaded_by": "u"}
+    ]
+    t = tools(setup)
+    results = [
+        asdict(t.list_clinic_files(TOKEN)),
+        asdict(t.patient_overview(TOKEN, DANA_LEVI)),
+        asdict(t.list_patient_sources(TOKEN, DANA_LEVI)),
+        asdict(t.patient_notes_for_summary(TOKEN, DANA_LEVI)),
+    ]
+    text = json.dumps(results, ensure_ascii=False)
+    assert not re.search(r"20\d\d-\d\d-\d\d", text)
+    assert "2048" not in text
+
+
+def test_a_file_list_with_size_and_date_texts_passes_the_number_guard(tmp_path):
+    answer = "יש קבצים:\n2\n• ביטולים, גרסה 1.0, 2 KB, הועלה 01.12.2026\n• תיעוד, גרסה 2.1, 1.5 KB, הועלה 20.11.2026"
+    setup = make(tmp_path, calls(CLINIC_FILES), says(answer))
+    setup.services.clinic_files = [
+        {"id": "x", "name": "a.md", "title": "ביטולים", "version": "1.0", "size": 2048,
+         "uploaded_at": "2026-12-01T10:00:00+00:00", "uploaded_by": "u"},
+        {"id": "y", "name": "b.md", "title": "תיעוד", "version": "2.1", "size": 1536,
+         "uploaded_at": "2026-11-20T10:00:00+00:00", "uploaded_by": "u"},
+    ]
+    assert setup.run().reply == answer
+    assert len(setup.model.calls) == 2  # no rewrite round
+
+
+def test_an_invented_size_still_fails_the_guard_with_file_texts(tmp_path):
+    answer = "• ביטולים, 2048 בתים"
+    setup = make(tmp_path, calls(CLINIC_FILES), says(answer), says(answer))
+    setup.services.clinic_files = [
+        {"id": "x", "name": "a.md", "title": "ביטולים", "version": "1.0", "size": 2048,
+         "uploaded_at": "2026-12-01T10:00:00+00:00", "uploaded_by": "u"},
+    ]
+    # Converted by the model: 2 KB is 2048 bytes, but "2048 bytes" is a number the tool did not give.
+    assert setup.run().reply == NUMBERS_MESSAGE
 
 
 def test_no_clinic_files(tmp_path):
@@ -230,9 +307,9 @@ def test_clinic_files_refusal_is_passed_on(tmp_path, status):
 def test_notes_for_summary_are_the_approved_notes_only_oldest_first(tmp_path):
     result = tools(make(tmp_path)).patient_notes_for_summary(TOKEN, DANA_LEVI)
     assert [(n.date, n.type) for n in result.notes] == [
-        ("2026-11-03", "note"),
-        ("2026-11-20", "recording"),
-        ("2026-12-02", "note"),
+        ("03.11.2026", "note"),
+        ("20.11.2026", "recording"),
+        ("02.12.2026", "note"),
     ]
     assert result.note_count == 3 and result.omitted_count == 0
     everything = json.dumps(asdict(result), ensure_ascii=False)
@@ -243,7 +320,7 @@ def test_notes_for_summary_are_the_approved_notes_only_oldest_first(tmp_path):
 def test_notes_for_summary_leave_out_the_oldest_when_there_is_no_room(tmp_path, monkeypatch):
     monkeypatch.setenv("ASSISTANT_SUMMARY_MAX_CHARS", "420")
     result = tools(make(tmp_path)).patient_notes_for_summary(TOKEN, DANA_LEVI)
-    assert [n.date for n in result.notes] == ["2026-11-20", "2026-12-02"]
+    assert [n.date for n in result.notes] == ["20.11.2026", "02.12.2026"]
     assert result.omitted_count == 1
     assert sum(len(n.text) for n in result.notes) <= 420
 
@@ -347,7 +424,7 @@ def test_the_graph_refuses_a_call_with_an_extra_argument(tmp_path):
 
 @pytest.mark.parametrize(
     ("utc", "local_day"),
-    [("2026-12-01T22:30:00Z", "2026-12-02"), ("2026-07-01T22:30:00Z", "2026-07-02")],  # winter +2, summer +3
+    [("2026-12-01T22:30:00Z", "02.12.2026"), ("2026-07-01T22:30:00Z", "02.07.2026")],  # winter +2, summer +3
 )
 def test_note_dates_are_local_dates_not_utc_dates(tmp_path, utc, local_day):
     notes = [stored_note("written", "approved", utc, "טקסט", 1)]

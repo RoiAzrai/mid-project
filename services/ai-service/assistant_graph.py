@@ -217,30 +217,46 @@ def _history(messages: list[ChatMessage]) -> list[dict]:
     return turns
 
 
+def _stop_reason_code(value) -> str:
+    """The stop reason as a log code. Anything but a plain lowercase word is "other"."""
+    text = value if isinstance(value, str) else ""
+    return f"stop_reason:{text}" if re.fullmatch(r"[a-z_]{1,30}", text) else "stop_reason:other"
+
+
 def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
-    """The model's message, its text and its tool calls. Output of another shape raises."""
+    """The model's message, its text and its tool calls. Output of another shape raises
+    InvalidOutput with a reason code that holds none of the model's text."""
+    reason = "bad_shape"
     try:
         stop_reason = response["stopReason"]
         message = response["output"]["message"]
         if stop_reason == "tool_use":
+            reason = "no_tool_calls"
             calls = []
             for block in message["content"]:
                 if "toolUse" not in block:
                     continue
                 use = block["toolUse"]
-                arguments = ARGUMENTS[use["name"]].model_validate(use["input"])
+                reason = "unknown_tool"
+                model = ARGUMENTS[use["name"]]
+                reason = "bad_tool_args"
+                arguments = model.model_validate(use["input"])
                 calls.append(_ToolCall(use["toolUseId"], use["name"], arguments))
             if calls:
                 return message, "", calls
+            reason = "no_tool_calls"
         elif stop_reason == "end_turn":
             text = "".join(block.get("text", "") for block in message["content"])
             text = THINKING.sub("", text).strip()
             if text:
                 return message, text, []
+            reason = "empty_text"
+        else:
+            reason = _stop_reason_code(stop_reason)
     except (KeyError, TypeError, AttributeError, ValidationError):
-        # The error can quote the model's text, so it goes no further than this.
+        # The error can quote the model's text, so it goes no further than this. `reason` is the step it failed in.
         pass
-    raise InvalidOutput()
+    raise InvalidOutput(reason)
 
 
 class AssistantGraph:

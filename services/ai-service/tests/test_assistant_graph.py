@@ -29,7 +29,7 @@ from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
 from appointments_client import AppointmentsClient, AppointmentsError
 from assistant_graph import HANDBOOK_UNAVAILABLE, NUMBERS_MESSAGE, ROUND_CAP_MESSAGE, AssistantGraph
-from assistant_model import FORMAT_TEXT, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
+from assistant_model import FORMAT_TEXT, PROMPT_VERSION, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
 from assistant_tools import NO_ACCESS, NOT_FOUND, AssistantTools
 from brief_graph import BriefGraph
 from brief_writer import BriefWriter
@@ -133,7 +133,7 @@ def test_the_assistant_says_its_name_is_togepy():
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v11`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v12`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -145,6 +145,27 @@ def test_the_system_prompt_is_the_one_in_the_build_plan():
         '16. כשמבקשים "סיכום" של מטופל/ת או לסכם את הרשומות שלו/ה, הפעל patient_notes_for_summary (ולא get_patient_brief)'
         in SYSTEM_PROMPT
     )
+
+
+def test_prompt_v12_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
+    assert PROMPT_VERSION == "assistant-v12"
+    # The brief is saved by itself; the button saves it as a note. No wording says it is not saved.
+    assert "התקציר נשמר אוטומטית כתקציר האחרון של המטופל/ת" in SYSTEM_PROMPT
+    assert 'ב"הצג תקציר אחרון"' in SYSTEM_PROMPT
+    assert 'הכפתור "שמור כסיכום" שומר את התקציר כרשומה' in SYSTEM_PROMPT
+    assert "אתה לא שומר סיכום" not in SYSTEM_PROMPT
+    assert "17. גודל קובץ (size_text) ותאריך (uploaded_text" in SYSTEM_PROMPT
+    assert "לעולם אל תמיר, תחשב או תעביר לפורמט אחר" in SYSTEM_PROMPT
+
+
+def test_the_format_rule_lists_every_item_on_a_line_with_the_count_first():
+    for word in ("מטופלים", "קבצים", "מקורות", "פגישות"):
+        assert word in FORMAT_TEXT
+    assert "גם כשיש רק פריט אחד עד שלושה" in FORMAT_TEXT
+    assert "בשורה נפרדת ראשונה" in FORMAT_TEXT
+    assert "רק מהשדה המספרי של הכלי" in FORMAT_TEXT
+    assert "בלי markdown" in FORMAT_TEXT
+    assert "dd.MM.yyyy" in FORMAT_TEXT
 
 
 def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
@@ -888,6 +909,28 @@ def test_model_output_of_another_shape_is_invalid(tmp_path, response):
     with pytest.raises(InvalidOutput):
         setup.run()
     assert setup.services.calls() == []
+
+
+@pytest.mark.parametrize(
+    "response,reason",
+    [
+        (says("קטוע", "max_tokens"), "stop_reason:max_tokens"),
+        (says("x", "weird stop!"), "stop_reason:other"),
+        (says("", "end_turn"), "empty_text"),
+        (says("<thinking>רק מחשבות</thinking>"), "empty_text"),
+        (model_response([], "tool_use"), "no_tool_calls"),
+        (calls(("cancel_appointment", {})), "unknown_tool"),
+        (calls(("get_patient_brief", {"patient": 1})), "bad_tool_args"),
+        (calls(("get_patient_brief", {"patient": "P1", "therapist_id": "dev-t2"})), "bad_tool_args"),
+        ({"stopReason": "end_turn"}, "bad_shape"),
+    ],
+)
+def test_invalid_output_has_a_reason_code_without_model_text(tmp_path, response, reason):
+    with pytest.raises(InvalidOutput) as raised:
+        Setup(tmp_path, response).run()
+    assert raised.value.reason == reason
+    assert "cancel_appointment" not in str(raised.value)
+    assert "dev-t2" not in str(raised.value)
 
 
 # Safety

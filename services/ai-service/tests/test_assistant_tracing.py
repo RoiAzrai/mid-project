@@ -144,7 +144,7 @@ def test_trace_has_tags_with_the_prompt_version_and_the_tools_used(monkeypatch, 
 
     assert list(span.attributes["langfuse.trace.tags"]) == [
         "assistant",
-        "assistant-v11",
+        "assistant-v12",
         "todays_appointments",
         "search_handbook",
         "get_patient_brief",
@@ -178,7 +178,7 @@ def test_trace_has_the_contract_fields(monkeypatch):
 
     assert span.name == "assistant-message"
     assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert metadata(span, "prompt_version") == "assistant-v11"
+    assert metadata(span, "prompt_version") == "assistant-v12"
     assert metadata(span, "tools") == [
         "todays_appointments",
         "search_handbook",
@@ -237,6 +237,33 @@ def test_a_failed_message_keeps_what_it_did(monkeypatch, last, error_type, token
     assert usage(span) == tokens
     for secret in secrets():
         assert secret not in everything
+
+
+@pytest.mark.parametrize(
+    "last,reason",
+    [
+        (says(ANSWER_MARKER, "max_tokens"), "stop_reason:max_tokens"),
+        (says("", "end_turn"), "empty_text"),
+        (calls(("delete_everything", {})), "unknown_tool"),
+    ],
+)
+def test_an_invalid_output_is_traced_with_its_reason_and_no_text(monkeypatch, last, reason):
+    response, span, everything = traced(monkeypatch, last)
+
+    assert response.status_code == 502
+    assert metadata(span, "error_type") == "InvalidOutput"
+    assert metadata(span, "error_reason") == reason
+    assert ANSWER_MARKER not in everything
+    assert "delete_everything" not in everything
+
+
+def test_other_failures_have_no_reason(monkeypatch):
+    backend = services()
+    backend.fail["GET /slots"] = 403
+
+    _, span, _ = traced(monkeypatch, calls(TODAY), backend=backend)
+
+    assert "langfuse.observation.metadata.error_reason" not in span.attributes
 
 
 def test_a_failed_tool_is_traced_without_its_body(monkeypatch):

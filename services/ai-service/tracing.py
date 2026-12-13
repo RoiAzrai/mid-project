@@ -108,7 +108,9 @@ class AssistantTrace:
         self._prompt_version = prompt_version
         self._model_id = model_id
 
-    def finish(self, report: AssistantReport, error_type: str | None = None) -> None:
+    def finish(
+        self, report: AssistantReport, error_type: str | None = None, error_reason: str | None = None
+    ) -> None:
         if self._observation is None:
             return
         try:
@@ -145,6 +147,8 @@ class AssistantTrace:
                     fields["output"] = content.reply
             if error_type is not None:
                 metadata["error_type"] = error_type
+                if error_reason is not None:
+                    metadata["error_reason"] = error_reason
                 fields["level"] = "ERROR"
             self._observation.update(metadata=metadata, **fields)
             self._set_tags(report)

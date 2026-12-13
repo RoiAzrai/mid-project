@@ -306,6 +306,28 @@ def test_bedrock_failure_returns_502_fixed_body(monkeypatch, caplog, bedrock):
         assert secret not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "bedrock,reason",
+    [
+        (lambda: Bedrock(says(ANSWER_MARKER, "max_tokens")), "stop_reason:max_tokens"),
+        (lambda: Bedrock(calls(("delete_everything", {}))), "unknown_tool"),
+        (lambda: Bedrock(says("", "end_turn")), "empty_text"),
+        (lambda: Bedrock(converse_error()), None),
+    ],
+    ids=["cut-off", "unknown-tool", "empty", "client-error"],
+)
+def test_the_failure_log_line_has_the_invalid_output_reason_and_no_text(monkeypatch, caplog, bedrock, reason):
+    with caplog.at_level(logging.DEBUG):
+        response = post(monkeypatch, bedrock=bedrock())
+
+    assert response.status_code == 502
+    assert response.json() == FAILED
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Assistant failed"))
+    assert f"reason={reason}" in line
+    for secret in (MESSAGE_MARKER, ANSWER_MARKER, "delete_everything"):
+        assert secret not in caplog.text
+
+
 @pytest.mark.parametrize("call", ["GET /slots", "GET /patients"])
 @pytest.mark.parametrize(
     "outcome,tries",

@@ -85,7 +85,15 @@ class NotConfigured(Exception):
 
 
 class InvalidOutput(Exception):
-    """The answer is not one complete call of the summary tool."""
+    """The answer is not one complete call of the summary tool.
+
+    `reason` is a short code for the log and the trace (empty_text, unknown_tool, bad_tool_args,
+    stop_reason:<value> ...). It never holds model text, tool arguments or patient data.
+    """
+
+    def __init__(self, reason: str | None = None):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class _ToolUse(BaseModel):
