@@ -100,6 +100,7 @@ jobs:
           echo "DEPLOY_ENV=$RUNNER_TEMP/deploy.env" >>"$GITHUB_ENV"
 
       - name: Deploy with SSM (build on the instance, deploy check, rollback on failure)
+        shell: bash
         run: bash deploy/ssm-deploy.sh "$DEPLOY_SHA" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
 
       - name: Summary
