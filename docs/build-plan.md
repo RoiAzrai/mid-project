@@ -612,6 +612,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 
 44. **HTTPS with a domain, Caddy and Let's Encrypt (approved by Roi, 13-12-2026).** This replaces M4 decision 2 and its known limit "Plain HTTP". (a) The site is `https://therabrief.oz-ai.click`; the DNS A record points at the Elastic IP. (b) A new `proxy` container (`deploy/caddy`, image `caddy:2`) is the only published service, on host ports 80 and 443; the frontend is reached through it on the Compose network. It gets a Let's Encrypt certificate with the HTTP-01 challenge (no DNS-01, no new AWS service, no cost) and keeps its certificate and account key on the named volumes `caddy_data` and `caddy_config`, which survive deploys and rollbacks. (c) Port 443 is open to the owner's `/32` only. Port 80 is open to `0.0.0.0/0` as its own rule, `acme-http-open`, for issuance and renewal; Caddy answers on it only with a redirect to `https://therabrief.oz-ai.click` (the bare IP address included). `set_owner_ip` (`set-my-ip.sh`, `10-network.sh`) manages 443 and removes the old owner-only port-80 rule; it never touches the open port-80 rule, which `10-network.sh` adds when missing. The egress rule (TCP 443 only) is unchanged. (d) `SITE_DOMAIN` and `ACME_CA` are settings in `deploy/app.env.ec2`, not code. `ACME_CA` is the Let's Encrypt staging directory until Roi changes it to production after a staging run worked; a staging certificate shows a browser warning and only proves the process. `instance-deploy.sh` passes both to Compose through the release's `.env`; `20-data.sh` adds `https://<SITE_DOMAIN>` to the S3 CORS origins (`http://<EIP>` and `http://localhost:8080` stay). (e) `COOKIE_SECURE=true` on EC2 and in the `.env.example` files; `scripts/local/make-env.sh` keeps `false` for localhost. (f) No HSTS and no CSP. (g) Order: merge first (CD deploys; port 80 is still closed to the world, so there is no certificate yet), then `10-network.sh` (443 for the owner, port 80 open), then `20-data.sh`, then `docker compose restart proxy` on the instance so Caddy retries at once; the staging check follows, then the switch of `ACME_CA` to production by a second merge and another proxy restart. (h) The SSM port-forward to port 80 (review-day fallback in `deploy/README.md`) now only reaches the redirect: the way in from another network is `set-my-ip.sh`, then the https address.
 
+45. **Togepy `assistant-v13`: a persona (approved by Roi, 13-12-2026; the wording is Roi's).** ai-service only: no frontend, route, setting or other service change. Togepy is the therapist's personal assistant and secretary, and its character fits the mental-health field. The system prompt gets one short block, "אופי", of six lines after the first line, which now reads "עוזר אישי ומזכיר של המטפל/ת": (a) it speaks of itself in the masculine; (b) the tone is calm, professional, respectful and discreet, to the point and short; (c) no humor, no jokes, no emojis, no exaggerated enthusiasm (the default is none); (d) it addresses the therapist in gender-neutral Hebrew, because the therapist's sex is not known (this agrees with rule 12); (e) it speaks about patients with respect, without labels or judgment; (f) it is not a clinician: it organizes, reminds and finds what is recorded in the system, and does not interpret a mental state (rule 3 still forbids diagnosis and treatment advice). The tools line, rules 1 to 17, the number check and `FORMAT_TEXT` are unchanged. `PROMPT_VERSION` is `assistant-v13`. The brief writer (`brief-v1`) and the session summarizer keep their own prompts.
+
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
 Built on decision 18. Only the therapist (`THERAPIST_ONLY`) uses the therapist routes; a patient gets 403. Every status below has a test in `tests/test_clinic.py`.
@@ -773,10 +775,17 @@ The browser calls only the Next server. Errors are fixed Hebrew messages.
 
 ### System prompts
 
-Assistant, `assistant-v12`:
+Assistant, `assistant-v13`:
 
 ```text
-אתה עוזר למטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
+אתה עוזר אישי ומזכיר של המטפל/ת באפליקציית TheraBrief. אתה משוחח רק עם המטפל/ת, לעולם לא עם מטופלים.
+אופי:
+- אתה מדבר על עצמך בלשון זכר.
+- הטון רגוע, מקצועי, מכבד ודיסקרטי; ענייני וקצר.
+- בלי הומור, בלי בדיחות, בלי אימוג'ים ובלי התלהבות מוגזמת.
+- אל המטפל פנה בניסוח ניטרלי למגדר: אין לדעת את מין המטפל.
+- דבר על מטופלים בכבוד, בלי תיוג ובלי שיפוט.
+- אינך מטפל: אתה מארגן, מזכיר ומוצא מידע שרשום במערכת, ואינך מפרש מצב נפשי.
 כלים: todays_appointments (הפגישות של היום), next_appointment (הפגישה הבאה: המטופל/ת, היום והשעה), week_appointments (הפגישות בשבוע העבודה או בטווח תאריכים, וסטטוס הסיכום של כל אחת), get_patient_brief (תקציר לפני פגישה למטופל/ת של המטפל/ת), search_handbook (חיפוש בנוהלי המרפאה), list_patients (רשימת המטופלים של המטפל/ת), patient_overview (סקירה מספרית של מטופל/ת: רשומות, הקלטות, פגישות ותקציר), list_patient_sources (מקורות התיעוד של מטופל/ת), list_clinic_files (רשימת קבצי נוהלי המרפאה, בלי תוכן), patient_notes_for_summary (הרשומות המאושרות של מטופל/ת, לטיוטת סיכום בשיחה).
 כללים:
 1. ענה בעברית, בקצרה.

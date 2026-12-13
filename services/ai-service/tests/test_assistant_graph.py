@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import re
@@ -141,7 +142,7 @@ def test_the_assistant_says_its_name_is_togepy():
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v12`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v13`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -155,8 +156,44 @@ def test_the_system_prompt_is_the_one_in_the_build_plan():
     )
 
 
-def test_prompt_v12_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
-    assert PROMPT_VERSION == "assistant-v12"
+# SHA-256 of the v12 tools line, the v12 rules (from "כללים:" to the end) and FORMAT_TEXT: v13 changes none of them.
+V12_TOOLS_LINE = "594ddad36521cf61abc59c3d026dd24f0cb1327590738f3c5128e7dec38b9ac5"
+V12_RULES = "75349a4e9c3f8c3217bedede18bc633059dae0d1b695ed719ce192f82c30d6ae"
+V12_FORMAT_TEXT = "a0c8b36031cb7cf6f98e653cf3de9e7103f77ef4b466252bf2c5c41009b6b6ee"
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_prompt_v13_has_the_persona_block():
+    head, persona, rest = SYSTEM_PROMPT.partition("\nאופי:\n")
+    assert persona
+    assert head.startswith("אתה עוזר אישי ומזכיר של המטפל/ת באפליקציית TheraBrief.")
+    assert "לעולם לא עם מטופלים." in head
+    block = rest.split("\nכלים:", 1)[0].splitlines()
+    assert len(block) == 6
+    for text in (
+        "אתה מדבר על עצמך בלשון זכר",
+        "רגוע, מקצועי, מכבד ודיסקרטי",
+        "בלי הומור, בלי בדיחות, בלי אימוג'ים",
+        "בניסוח ניטרלי למגדר",
+        "בלי תיוג ובלי שיפוט",
+        "אינך מטפל",
+    ):
+        assert any(text in line for line in block), text
+
+
+def test_prompt_v13_changes_no_tool_rule_number_guard_or_format_text():
+    lines = SYSTEM_PROMPT.split("\n")
+    start = next(i for i, line in enumerate(lines) if line.startswith("כלים:"))
+    assert _sha(lines[start]) == V12_TOOLS_LINE
+    assert _sha("\n".join(lines[start + 1 :])) == V12_RULES
+    assert _sha(FORMAT_TEXT) == V12_FORMAT_TEXT
+
+
+def test_prompt_v13_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
+    assert PROMPT_VERSION == "assistant-v13"
     # The brief is saved by itself; the button saves it as a note. No wording says it is not saved.
     assert "התקציר נשמר אוטומטית כתקציר האחרון של המטופל/ת" in SYSTEM_PROMPT
     assert 'ב"הצג תקציר אחרון"' in SYSTEM_PROMPT
