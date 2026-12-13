@@ -9,6 +9,7 @@ export class FakeRecognition {
   onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; [i: number]: { transcript: string } }> }) => void) | null = null;
   onerror: ((event: { error: string }) => void) | null = null;
   onend: (() => void) | null = null;
+  onaudiostart: (() => void) | null = null;
   started = 0;
   stopped = 0;
   aborted = 0;
@@ -30,6 +31,10 @@ export class FakeRecognition {
 
   say(transcript: string, isFinal = true) {
     this.onresult?.({ resultIndex: 0, results: [{ isFinal, 0: { transcript } }] });
+  }
+  /** The browser has the microphone. */
+  audioStart() {
+    this.onaudiostart?.();
   }
   /** A turn that ends by itself, as after a pause. */
   endTurn() {

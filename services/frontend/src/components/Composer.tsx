@@ -63,7 +63,7 @@ export function Composer({ value, onChange, onSend, maxLength, dictation, id, se
               <path d="M18 6 6 18M6 6l12 12" />
             </Icon>
           </Button>
-          <VoiceWave />
+          <VoiceWave live={dictation.audioStarted} />
           <span className={styles.timer} aria-hidden="true">
             {clock(dictation.seconds)}
           </span>

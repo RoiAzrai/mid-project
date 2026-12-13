@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeRecognition } from "../test/fake-recognition";
-import { appendDictation, createDictation, DICTATION_LANG, DICTATION_MESSAGES, recognitionOf, type DictationState, type RecognitionConstructor } from "./useSpeechInput";
+import { appendDictation, createDictation, DICTATION_LANG, DICTATION_MESSAGES, errorCodeOf, recognitionOf, type DictationState, type RecognitionConstructor } from "./useSpeechInput";
 
 const Fake = FakeRecognition as unknown as RecognitionConstructor;
 let states: DictationState[];
@@ -55,12 +55,54 @@ describe("listening", () => {
     expect(FakeRecognition.instances).toHaveLength(1);
   });
 
-  it("test_interim_text_is_never_committed", () => {
+  it("test_interim_text_is_not_committed_while_a_final_result_can_still_replace_it", () => {
     const dictation = make();
     dictation.start();
     FakeRecognition.last().say("שלו", false);
-    dictation.confirm();
     expect(committed).toEqual([]);
+    FakeRecognition.last().say("שלום", true);
+    dictation.confirm();
+    expect(committed).toEqual(["שלום"]); // the final text, not "שלו שלום"
+  });
+
+  it("test_the_last_interim_text_is_committed_when_no_final_result_came", () => {
+    const dictation = make();
+    dictation.start();
+    FakeRecognition.last().say("של", false);
+    FakeRecognition.last().say("שלום עולם", false);
+    dictation.confirm();
+    expect(committed).toEqual(["שלום עולם"]);
+    expect(dictation.state().error).toBeNull();
+  });
+
+  it("test_a_trailing_interim_text_is_added_after_the_final_ones", () => {
+    const dictation = make();
+    dictation.start();
+    FakeRecognition.last().say("אחד");
+    FakeRecognition.last().say("שניים", false);
+    dictation.confirm();
+    expect(committed).toEqual(["אחד שניים"]);
+  });
+
+  it("test_an_interim_text_of_a_turn_that_ended_by_itself_is_kept_for_the_next_turns", () => {
+    const dictation = make();
+    dictation.start();
+    FakeRecognition.last().say("אחד", false);
+    FakeRecognition.last().endTurn(); // the phone ends the turn with no final result
+    FakeRecognition.last().say("שניים");
+    dictation.confirm();
+    expect(committed).toEqual(["אחד שניים"]);
+  });
+
+  it("test_an_interim_text_is_not_carried_into_a_new_dictation", () => {
+    const dictation = make();
+    dictation.start();
+    FakeRecognition.last().say("ישן", false);
+    dictation.cancel();
+    dictation.start();
+    FakeRecognition.last().say("חדש");
+    dictation.confirm();
+    expect(committed).toEqual(["חדש"]);
   });
 
   it("test_check_commits_the_final_text_once", () => {
@@ -99,12 +141,46 @@ describe("listening", () => {
     expect(committed).toEqual(["שלום"]);
   });
 
-  it("commits nothing when nothing was heard", () => {
+  it("test_nothing_heard_shows_a_visible_message_and_commits_nothing", () => {
     const dictation = make();
     dictation.start();
     dictation.confirm();
     expect(committed).toEqual([]);
-    expect(dictation.state().listening).toBe(false);
+    expect(dictation.state()).toMatchObject({ listening: false, error: DICTATION_MESSAGES.nothing });
+    expect(DICTATION_MESSAGES.nothing).toBe("לא נשמע דיבור. נסו שוב.");
+  });
+
+  it("test_nothing_heard_shows_the_message_also_when_the_browser_never_reports_the_end", () => {
+    const dictation = make();
+    dictation.start();
+    const recognition = FakeRecognition.last();
+    recognition.stop = () => void recognition.stopped++;
+    dictation.confirm();
+    vi.advanceTimersByTime(1500);
+    expect(dictation.state().error).toBe(DICTATION_MESSAGES.nothing);
+  });
+
+  it("test_the_message_is_gone_on_a_new_start_and_when_text_was_heard", () => {
+    const dictation = make();
+    dictation.start();
+    dictation.confirm();
+    dictation.start();
+    expect(dictation.state().error).toBeNull();
+    FakeRecognition.last().say("שלום");
+    dictation.confirm();
+    expect(dictation.state().error).toBeNull();
+  });
+
+  it("test_the_wave_may_open_its_microphone_only_after_the_audio_start", () => {
+    const dictation = make();
+    dictation.start();
+    expect(dictation.state().audioStarted).toBe(false);
+    FakeRecognition.last().audioStart();
+    expect(dictation.state().audioStarted).toBe(true);
+    dictation.confirm();
+    expect(dictation.state().audioStarted).toBe(false);
+    dictation.start();
+    expect(dictation.state().audioStarted).toBe(false); // a new dictation waits for its own audio start
   });
 
   it("test_x_discards_what_was_heard", () => {
@@ -162,6 +238,7 @@ describe("errors", () => {
       denied: "אין הרשאה למיקרופון. אפשר לאשר אותה בהגדרות הדפדפן.",
       silent: "לא שמענו דבר. נסו שוב.",
       failed: "ההכתבה לא זמינה כרגע.",
+      nothing: "לא נשמע דיבור. נסו שוב.",
     });
   });
 
@@ -205,6 +282,29 @@ describe("errors", () => {
     dictation.start();
     expect(dictation.state()).toMatchObject({ listening: false, error: DICTATION_MESSAGES.failed });
     expect(JSON.stringify(states)).not.toContain("raw text");
+  });
+});
+
+describe("error codes are logged, never text", () => {
+  it("test_onerror_logs_the_code_only", () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const dictation = make();
+    dictation.start();
+    FakeRecognition.last().say("טקסט רגיש של מטופל");
+    FakeRecognition.last().fail("audio-capture");
+    FakeRecognition.instances = [];
+    dictation.start();
+    FakeRecognition.last().fail("Some Raw Text, with a patient name");
+    expect(debug.mock.calls).toEqual([
+      ["dictation error", "audio-capture"],
+      ["dictation error", "other"],
+    ]);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain("רגיש");
+    debug.mockRestore();
+  });
+
+  it("maps any code to a plain word", () => {
+    expect([errorCodeOf("no-speech"), errorCodeOf("x y"), errorCodeOf(5), errorCodeOf(undefined)]).toEqual(["no-speech", "other", "other", "other"]);
   });
 });
 

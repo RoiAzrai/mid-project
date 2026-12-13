@@ -1,6 +1,7 @@
 // Dictation with the browser's own speech recognition (Web Speech API): no package, no call of ours.
 // The browser sends the audio to its vendor; it works only on HTTPS or localhost. Interim results are
-// not text we keep: only final results are collected, and only the check button puts them in the field.
+// not kept by themselves: final results are collected, the last interim text is the fallback when a turn
+// ends without a final one, and only the check button puts the text in the field.
 import { useEffect, useRef, useState } from "react";
 
 import { holdReload } from "./version-reload";
@@ -12,6 +13,8 @@ export const DICTATION_MESSAGES = {
   denied: "אין הרשאה למיקרופון. אפשר לאשר אותה בהגדרות הדפדפן.",
   silent: "לא שמענו דבר. נסו שוב.",
   failed: "ההכתבה לא זמינה כרגע.",
+  /** The check was pressed and nothing was heard, not even an interim guess. */
+  nothing: "לא נשמע דיבור. נסו שוב.",
 } as const;
 
 /** The few parts of the API that are used. The standard types are not in TypeScript's dom library. */
@@ -25,13 +28,15 @@ export interface Recognition {
   onresult: ((event: RecognitionEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  /** The browser has the microphone and is listening: only then does the real sound strip open its own stream. */
+  onaudiostart: (() => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
 }
 export type RecognitionConstructor = new () => Recognition;
 
-export type DictationState = { supported: boolean; listening: boolean; seconds: number; error: string | null };
+export type DictationState = { supported: boolean; listening: boolean; seconds: number; error: string | null; audioStarted: boolean };
 
 /** The constructor this browser has, if any. Chrome and Safari still use the prefixed name. */
 export function recognitionOf(scope: object): RecognitionConstructor | undefined {
@@ -46,6 +51,9 @@ export function appendDictation(draft: string, heard: string, maxChars: number):
   const before = draft.trimEnd();
   return (before ? `${before} ${text}` : text).slice(0, maxChars);
 }
+
+/** An error code as a log word: lowercase letters and dashes only, anything else is "other". Never text. */
+export const errorCodeOf = (code: unknown): string => (typeof code === "string" && /^[a-z-]{1,30}$/.test(code) ? code : "other");
 
 /** Longest wait for the last result after the check button; then what was heard so far is used. */
 const FINISH_WAIT_MS = 1500;
@@ -66,10 +74,12 @@ export function createDictation(
   onState: (state: DictationState) => void,
   onCommit: (heard: string) => void,
 ): Dictation {
-  let state: DictationState = { supported: Boolean(ctor), listening: false, seconds: 0, error: null };
+  let state: DictationState = { supported: Boolean(ctor), listening: false, seconds: 0, error: null, audioStarted: false };
   let phase: "idle" | "listening" | "confirming" = "idle";
   let recognition: Recognition | null = null;
   let heard = "";
+  // The last interim text of the turn that is running: a phone may end a turn without a final result.
+  let interim = "";
   let ticker: ReturnType<typeof setInterval> | undefined;
   let fallback: ReturnType<typeof setTimeout> | undefined;
   // A new version waits while dictation runs (version-reload.ts): taken at start, let go on every way out.
@@ -90,8 +100,9 @@ export function createDictation(
     recognition = null;
     phase = "idle";
     heard = "";
+    interim = "";
     if (!old) return;
-    old.onresult = old.onerror = old.onend = null;
+    old.onresult = old.onerror = old.onend = old.onaudiostart = null;
     if (abort) {
       try {
         old.abort();
@@ -104,13 +115,17 @@ export function createDictation(
   function fail(code: string) {
     release(true);
     const message = code === "not-allowed" || code === "service-not-allowed" ? DICTATION_MESSAGES.denied : code === "no-speech" ? DICTATION_MESSAGES.silent : DICTATION_MESSAGES.failed;
-    push({ listening: false, seconds: 0, error: message });
+    push({ listening: false, seconds: 0, audioStarted: false, error: message });
   }
 
+  /** What was heard: the final results, then an interim guess of a turn that never got its final result. */
+  const heardText = () => (interim ? (heard ? `${heard} ${interim}` : interim) : heard);
+
   function finish() {
-    const text = heard;
+    const text = heardText();
     release(false);
-    push({ listening: false, seconds: 0 });
+    // Nothing at all: say so, instead of a quiet return to the field.
+    push({ listening: false, seconds: 0, audioStarted: false, error: text ? null : DICTATION_MESSAGES.nothing });
     if (text) onCommit(text);
   }
 
@@ -119,24 +134,33 @@ export function createDictation(
     next.lang = DICTATION_LANG;
     next.continuous = false;
     next.interimResults = true;
+    next.onaudiostart = () => push({ audioStarted: true });
     next.onresult = (event) => {
+      // Only the newest interim text counts, and a final result replaces it.
+      interim = "";
       for (let at = event.resultIndex; at < event.results.length; at++) {
         const result = event.results[at];
-        if (!result.isFinal) continue; // interim text is never kept
         const text = result[0].transcript.trim();
-        if (text) heard = heard ? `${heard} ${text}` : text;
+        if (!text) continue;
+        if (result.isFinal) heard = heard ? `${heard} ${text}` : text;
+        else interim = text;
       }
     };
     next.onerror = (event) => {
+      // The code only, never a transcript: it tells a phone's silent failure from a refusal.
+      console.debug("dictation error", errorCodeOf(event.error));
       if (event.error === "aborted") return;
       // Silence after something was heard is only the end of a turn: onend starts the next one.
-      if (event.error === "no-speech" && heard) return;
+      if (event.error === "no-speech" && heardText()) return;
       fail(event.error);
     };
     // A browser ends a turn after a pause: while the user has not pressed anything, listen again.
     next.onend = () => {
       if (phase === "confirming") return finish();
       if (phase !== "listening") return;
+      // The turn ended without a final result: its interim guess is kept, and the next turn starts clean.
+      if (interim) heard = heardText();
+      interim = "";
       try {
         open();
       } catch {
@@ -152,7 +176,8 @@ export function createDictation(
     start() {
       if (!ctor || phase !== "idle") return;
       heard = "";
-      push({ error: null, seconds: 0 });
+      interim = "";
+      push({ error: null, seconds: 0, audioStarted: false });
       try {
         phase = "listening";
         letGo = holdReload();
@@ -167,7 +192,7 @@ export function createDictation(
       if (phase !== "listening" || !recognition) return;
       phase = "confirming";
       clearInterval(ticker);
-      push({ listening: false });
+      push({ listening: false, audioStarted: false });
       fallback = setTimeout(finish, FINISH_WAIT_MS);
       try {
         recognition.stop();
@@ -178,7 +203,7 @@ export function createDictation(
     cancel() {
       if (phase === "idle") return;
       release(true);
-      push({ listening: false, seconds: 0 });
+      push({ listening: false, seconds: 0, audioStarted: false });
     },
     dismissError() {
       if (state.error) push({ error: null });
@@ -195,7 +220,7 @@ export type SpeechInput = DictationState & {
 
 /** Dictation into a text box. `setDraft` is the box's state setter: the heard text is added to what is there. */
 export function useSpeechInput({ setDraft, maxChars }: { setDraft: (update: (draft: string) => string) => void; maxChars: number }): SpeechInput {
-  const [state, setState] = useState<DictationState>({ supported: false, listening: false, seconds: 0, error: null });
+  const [state, setState] = useState<DictationState>({ supported: false, listening: false, seconds: 0, error: null, audioStarted: false });
   const control = useRef<Dictation | null>(null);
   // Not at render time: the server has no microphone, and the first browser render must match it.
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { barRects, BAR_PITCH, BAR_WIDTH, browserVoiceEnv, startVoiceWave, type WaveFrame } from "../lib/voice-wave";
+import { barRects, BAR_PITCH, BAR_WIDTH, browserVoiceEnv, isAndroid, startVoiceWave, type WaveFrame } from "../lib/voice-wave";
 import styles from "./Composer.module.css";
 
 /**
@@ -32,8 +32,12 @@ function paint(wrapper: HTMLElement, canvas: HTMLCanvasElement, frame: WaveFrame
   }
 }
 
-/** The live sound strip. It lives only while the recording row is shown: leaving the row stops it and frees the microphone. */
-export function VoiceWave() {
+/**
+ * The live sound strip. It lives only while the recording row is shown: leaving the row stops it and frees the microphone.
+ * `live` is true once the speech recognition has the microphone (onaudiostart): only then, and not on Android,
+ * does the strip open its own stream. Before that, and always on Android, it is a made-up wave.
+ */
+export function VoiceWave({ live }: { live: boolean }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -42,10 +46,11 @@ export function VoiceWave() {
     if (!box || !element) return;
     return startVoiceWave({
       env: browserVoiceEnv(),
+      microphone: live && !isAndroid(navigator.userAgent),
       capacity: () => Math.ceil(box.clientWidth / BAR_PITCH) + 3,
       draw: (frame) => paint(box, element, frame),
     });
-  }, []);
+  }, [live]);
   return (
     <div ref={wrapper} className={styles.wave} aria-hidden="true">
       <canvas ref={canvas} className={styles.canvas} />

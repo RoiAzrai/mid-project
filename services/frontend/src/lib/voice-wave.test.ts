@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { BAR_PITCH, BAR_WIDTH, barRects, rmsToLevel, simulatedLevel, startVoiceWave, STEP_MS, stillLevels, type VoiceEnv, type WaveFrame } from "./voice-wave";
+import { BAR_PITCH, BAR_WIDTH, barRects, isAndroid, rmsToLevel, simulatedLevel, startVoiceWave, STEP_MS, stillLevels, type VoiceEnv, type WaveFrame } from "./voice-wave";
 
 class FakeTrack {
   stopped = 0;
@@ -50,7 +50,7 @@ class FakeAudioContext {
   }
 }
 
-function setup(over: Partial<VoiceEnv> = {}) {
+function setup(over: Partial<VoiceEnv> = {}, microphone = true) {
   FakeAudioContext.instances = [];
   FakeAnalyser.sample = 0;
   const stream = new FakeStream();
@@ -75,7 +75,7 @@ function setup(over: Partial<VoiceEnv> = {}) {
   };
   const frames: WaveFrame[] = [];
   const draw = vi.fn((frame: WaveFrame) => frames.push({ levels: [...frame.levels], phase: frame.phase }));
-  const stop = startVoiceWave({ env, capacity: () => 100, draw });
+  const stop = startVoiceWave({ env, capacity: () => 100, draw, microphone });
   /** One animation frame every `ms`. */
   const step = (ms = 16) => {
     now += ms;
@@ -223,7 +223,7 @@ describe("everything is freed", () => {
     const source = readFileSync(new URL("../components/VoiceWave.tsx", import.meta.url), "utf8");
     expect(source).toMatch(/return startVoiceWave\(/); // the effect returns the stop function: it is the cleanup
     const composer = readFileSync(new URL("../components/Composer.tsx", import.meta.url), "utf8");
-    expect(composer).toMatch(/\{listening \? \([\s\S]*<VoiceWave \/>/);
+    expect(composer).toMatch(/\{listening \? \([\s\S]*<VoiceWave live=\{dictation\.audioStarted\} \/>/);
   });
 });
 
@@ -291,5 +291,31 @@ describe("prefers-reduced-motion", () => {
     expect(new Set(levels.map((level) => level.toFixed(2))).size).toBeGreaterThan(2); // varied
     expect(stillLevels(3)).toHaveLength(3);
     wave.stop();
+  });
+});
+
+describe("no second microphone stream where the recognition needs the microphone", () => {
+  it("test_android_is_found_by_its_user_agent", () => {
+    expect(isAndroid("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36")).toBe(true);
+    expect(isAndroid("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36")).toBe(false);
+    expect(isAndroid("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1")).toBe(false);
+  });
+
+  it("test_without_the_microphone_no_stream_is_opened_and_a_made_up_wave_moves", async () => {
+    const wave = setup({}, false);
+    await wave.settle();
+    expect(wave.getUserMedia).not.toHaveBeenCalled();
+    expect(FakeAudioContext.instances).toHaveLength(0);
+    wave.run(600);
+    expect(Math.max(...wave.frames[wave.frames.length - 1].levels)).toBeGreaterThan(0.05);
+    wave.stop();
+    expect(wave.pending()).toBe(false);
+  });
+
+  it("test_the_voice_wave_component_opens_the_microphone_only_when_live_and_not_on_android", () => {
+    const source = readFileSync(new URL("../components/VoiceWave.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/microphone: live && !isAndroid\(navigator\.userAgent\)/);
+    const composer = readFileSync(new URL("../components/Composer.tsx", import.meta.url), "utf8");
+    expect(composer).toMatch(/<VoiceWave live=\{dictation\.audioStarted\} \/>/);
   });
 });
