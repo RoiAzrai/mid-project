@@ -53,15 +53,17 @@ def add_summary_routes(app: FastAPI) -> None:
             data.note_id, data.transcript, summarizer.model_id, PROMPT_VERSION
         )
         usage = None
+        tool_retries = 0
         try:
             response = summarizer.converse(data.transcript)
             usage = response.get("usage")
+            tool_retries = response.get("tool_retries", 0)
             summary = parse_summary(response)
         except Exception as exc:
             # The type only: botocore and pydantic messages can quote the text.
             error_type = type(exc).__name__
             logger.warning("Summary failed: note_id=%s error=%s", data.note_id, error_type)
-            trace.finish(usage, error_type=error_type)
+            trace.finish(usage, error_type=error_type, tool_retries=tool_retries)
             raise HTTPException(502, "Summary failed") from None
-        trace.finish(usage, summary=summary)
+        trace.finish(usage, summary=summary, tool_retries=tool_retries)
         return summary

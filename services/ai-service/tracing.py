@@ -31,13 +31,17 @@ class SummaryTrace:
         self._log_content = log_content
 
     def finish(
-        self, usage: dict | None, summary: Summary | None = None, error_type: str | None = None
+        self,
+        usage: dict | None,
+        summary: Summary | None = None,
+        error_type: str | None = None,
+        tool_retries: int = 0,
     ) -> None:
         if self._observation is None:
             return
         try:
             fields: dict = {}
-            metadata: dict = {}
+            metadata: dict = {"tool_retries": tool_retries}
             if usage:
                 fields["usage_details"] = {
                     "input": usage.get("inputTokens", 0),
@@ -79,6 +83,7 @@ class BriefTrace:
                 "retrieved_handbook": _hits(report.retrieved_handbook),
                 "attempts": report.attempts,
                 "check_problems": report.check_problems,
+                "tool_retries": report.tool_retries,
             }
             if report.input_tokens or report.output_tokens:
                 fields["usage_details"] = {
@@ -136,6 +141,7 @@ class AssistantTrace:
                     "retrieved_handbook": _hits(brief.retrieved_handbook),
                     "attempts": brief.attempts,
                     "check_problems": brief.check_problems,
+                    "tool_retries": brief.tool_retries,
                     "input_tokens": brief.input_tokens,
                     "output_tokens": brief.output_tokens,
                 }

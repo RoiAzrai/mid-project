@@ -8,6 +8,7 @@ import boto3
 from botocore.config import Config
 
 from config import Settings
+from model_request import converse_request
 from summarizer import NotConfigured
 
 # Change it with any change to the prompt or the tools: traces are compared by it.
@@ -184,7 +185,7 @@ class AssistantModel:
     def converse(self, messages: list[dict], today: str) -> dict:
         if self.client is None:
             raise NotConfigured()
-        return self.client.converse(
+        request = dict(
             modelId=self.model_id,
             # The prompt is the contract in the build plan, word for word; the date and the format rule are the next two blocks.
             system=[{"text": SYSTEM_PROMPT}, {"text": today}, {"text": FORMAT_TEXT}],
@@ -192,3 +193,4 @@ class AssistantModel:
             inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
         )
+        return self.client.converse(**converse_request(self.model_id, request))
