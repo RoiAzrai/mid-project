@@ -81,6 +81,13 @@ class _Range(_NoArguments):
     to: str
 
 
+# Tools whose result is free text written by others.
+TAINTING_TOOLS = (
+    "patient_notes_for_summary",
+    "get_patient_brief",
+    "search_handbook",
+    "list_patient_sources",
+)
 # The read tools that take a patient's name and need no more than the tool's own call.
 READ_TOOLS = ("patient_overview", "list_patient_sources", "patient_notes_for_summary")
 
@@ -160,6 +167,8 @@ class _Request:
     handbook_sources: list[HandbookSource] = field(default_factory=list)
     # The digits in every tool result of this message.
     numbers: set[str] = field(default_factory=set)
+    # True once a tool returned free text written by others. Only set here; nothing reads it yet.
+    tainted: bool = False
 
 
 class _State(TypedDict, total=False):
@@ -405,6 +414,7 @@ class AssistantGraph:
         query = messages[-1].content
         request.report.tools.append("search_handbook")
         result = self._search_handbook(request, query)
+        request.tainted = True
         self._record(request, "search_handbook", {"query": query}, result)
         request.numbers |= _numbers(_values(result)).keys()
         return [
@@ -473,6 +483,8 @@ class AssistantGraph:
         """What the model is told. No internal id is in it."""
         report = request.report
         report.tools.append(call.name)  # one of ARGUMENTS, never other model text
+        if call.name in TAINTING_TOOLS:
+            request.tainted = True
         if call.name == "todays_appointments":
             return asdict(self._tools.todays_appointments(request.token))
         if call.name == "next_appointment":
