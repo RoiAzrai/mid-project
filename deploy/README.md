@@ -154,7 +154,7 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 
 The site is `https://therabrief.oz-ai.click`. The `proxy` container (Caddy, `deploy/caddy/`) is the only published service. It gets a Let's Encrypt certificate by itself (HTTP-01 over port 80) and renews it. The domain and the Let's Encrypt directory are `SITE_DOMAIN` and `ACME_CA` in `deploy/app.env.ec2`. The certificate lives on the volumes `caddy_data` and `caddy_config`, so a deploy or a rollback does not ask for a new one.
 
-**A staging certificate shows a browser warning ("not private"). It is only for checking the process; it is not for use.** `ACME_CA` is the staging directory until you change it.
+`ACME_CA` is the Let's Encrypt production directory. **A staging certificate shows a browser warning ("not private"); it is only for checking the process, not for use.** To try the process without touching the production rate limits, set `ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` in `deploy/app.env.ec2` for the experiment, and set it back afterwards.
 
 Recommended order (each script first as a dry run, then with `DRY_RUN=0`):
 
@@ -166,8 +166,8 @@ Recommended order (each script first as a dry run, then with `DRY_RUN=0`):
    ```bash
    cd /opt/therabrief && sudo docker compose restart proxy
    ```
-5. **Staging check.** `curl -I http://therabrief.oz-ai.click` answers a redirect to https. In a browser, `https://therabrief.oz-ai.click` shows the warning; the certificate issuer says "(STAGING)". `sudo docker compose logs proxy` shows "certificate obtained successfully".
-6. **Production.** In `deploy/app.env.ec2` set `ACME_CA=https://acme-v02.api.letsencrypt.org/directory`, merge (CD deploys), then restart the proxy again as in step 4. Caddy keeps the staging files on the volume under another CA directory and asks the production CA for a new certificate. Check that the browser shows no warning.
+5. **Staging check (optional, done once for this site).** With `ACME_CA` set to the staging directory: `curl -I http://therabrief.oz-ai.click` answers a redirect to https. In a browser, `https://therabrief.oz-ai.click` shows the warning; the certificate issuer says "(STAGING)". `sudo docker compose logs proxy` shows "certificate obtained successfully".
+6. **Production (the default).** `ACME_CA=https://acme-v02.api.letsencrypt.org/directory` in `deploy/app.env.ec2`. After a merge (CD deploys) restart the proxy as in step 4. Caddy keeps the staging files on the volume under another CA directory and asks the production CA for a new certificate. Check that the browser shows no warning and the issuer is Let's Encrypt.
 
 If issuance fails (port 80 closed, DNS wrong), Caddy retries with a back-off; fix the cause and restart the proxy once. Let's Encrypt limits repeated failures (5 failed validations per hour per name), so check DNS and the security group before step 4 and do not loop restarts.
 
