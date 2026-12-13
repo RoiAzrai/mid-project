@@ -181,7 +181,7 @@ Tests never call AWS, an LLM or any external API.
 
 ## Known limitations and future work
 
-- Dev login over plain HTTP for one allowed IP. A Cognito token mode is built and tested but not deployed; HTTPS is not set up.
+- Dev login over HTTPS (Caddy, Let's Encrypt) for one allowed IP. A Cognito token mode is built and tested but not deployed.
 - The RAG index is in memory and rebuilt after a restart.
 - One instance and one worker per service. All containers share one instance role.
 - No browser end-to-end test. Hebrew quality is checked by hand.

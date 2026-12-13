@@ -21,7 +21,7 @@ app_dir=${APP_DIR:-/opt/therabrief}
 etc_dir=${ETC_DIR:-/etc/therabrief}
 good_dir=$app_dir/good
 checkout=$app_dir/src
-readonly SERVICES=(records appointments ai frontend)
+readonly SERVICES=(records appointments ai frontend proxy)
 
 # For the checks before the release: nothing has been changed yet.
 refuse() { echo "$* (nothing changed)" >&2; exit 1; }
@@ -89,7 +89,7 @@ app_secret_lines=$(printf '%s' "$app_secret" | python3 -c "$parse_py" "$APP_SECR
   refuse "fix the secret with deploy/25-app-secret.sh"
 unset app_secret
 
-# True when the 4 images of this commit are already on the disk (an earlier deploy built them).
+# True when the 5 images of this commit are already on the disk (an earlier deploy built them).
 images_present() {
   local service
   for service in "${SERVICES[@]}"; do
@@ -101,10 +101,16 @@ images_present() {
 new_release() {
   echo "2/8 Compose files"
   install -m 600 "$checkout/docker-compose.yml" "$app_dir/docker-compose.yml"
-  printf 'IMAGE_TAG=%s\nAPP_ENV_FILE=%s\n' "$DEPLOY_SHA" "$etc_dir/app.env" >"$app_dir/.env"
+  # SITE_DOMAIN and ACME_CA (the proxy) are read from the release's own app.env.ec2, so a rollback keeps its own.
+  site_domain=$(sed -n 's/^SITE_DOMAIN=//p' "$checkout/deploy/app.env.ec2")
+  acme_ca=$(sed -n 's/^ACME_CA=//p' "$checkout/deploy/app.env.ec2")
+  [[ $site_domain =~ ^[A-Za-z0-9.-]+$ && $acme_ca =~ ^https://[A-Za-z0-9./_-]+$ ]] ||
+    { echo "SITE_DOMAIN or ACME_CA is missing or malformed in deploy/app.env.ec2" >&2; exit 1; }
+  printf 'IMAGE_TAG=%s\nAPP_ENV_FILE=%s\nSITE_DOMAIN=%s\nACME_CA=%s\n' "$DEPLOY_SHA" "$etc_dir/app.env" \
+    "$site_domain" "$acme_ca" >"$app_dir/.env"
 
   echo "3/8 app.env (root only)"
-  local tmp secret
+  local tmp secret site_domain acme_ca
   tmp=$(mktemp "$etc_dir/app.env.XXXXXX")
   trap 'rm -f "$tmp"' EXIT
   secret=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)
@@ -182,7 +188,7 @@ restore_good() {
 }
 
 # docker image prune only removes untagged images, so old SHA tags would fill the disk. Removes the
-# 4 services' local images except the new SHA and the one before it (kept for the rollback), then
+# 5 services' local images except the new SHA and the one before it (kept for the rollback), then
 # trims the build cache to BUILD_CACHE_KEEP_GB.
 remove_old_images() {
   local repo tag removed=0

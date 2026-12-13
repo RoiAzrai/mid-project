@@ -1,0 +1,21 @@
+# The only published service. Settings come from the container's environment (docker-compose.yml):
+#   SITE_DOMAIN  the site's name; the certificate is for it.
+#   ACME_CA      the Let's Encrypt directory: staging first, production once staging worked (deploy/README.md).
+{
+	acme_ca {$ACME_CA}
+	# The redirect from http is written below, not added by Caddy, so there is one rule and no surprise.
+	auto_https disable_redirects
+}
+
+# Port 443 (the security group lets in the owner's /32 only). Caddy sends the original Host and adds
+# X-Forwarded-For, -Proto and -Host by itself: Next.js needs them for redirects and Server Actions.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy frontend:3000
+}
+
+# Port 80 (open to everyone for the certificate check). Caddy answers the Let's Encrypt challenge itself, before
+# this block; everything else, the bare IP address included, is only redirected to https.
+:80 {
+	redir https://{$SITE_DOMAIN}{uri} temporary
+}

@@ -40,6 +40,9 @@ readonly GITHUB_ROLE_NAME="therabrief-github-deploy"
 readonly GITHUB_POLICY_NAME="therabrief-github-deploy"
 readonly OIDC_HOST="token.actions.githubusercontent.com"
 readonly OIDC_AUDIENCE="sts.amazonaws.com"
+# The one inbound rule open to everyone: port 80, for the certificate and the redirect to https.
+readonly OPEN_HTTP_CIDR="0.0.0.0/0"
+readonly OPEN_HTTP_LABEL="acme-http-open"
 
 info() { echo "==> $*" >&2; }
 warn() { echo "WARNING: $*" >&2; }
@@ -72,6 +75,9 @@ unset _key
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" AWS_PAGER=""
 BUCKET="$BUCKET_PREFIX-$EXPECTED_ACCOUNT_ID-$AWS_REGION"
 OIDC_PROVIDER_ARN="arn:aws:iam::$EXPECTED_ACCOUNT_ID:oidc-provider/$OIDC_HOST"
+
+# site_setting KEY: a value from the committed deploy/app.env.ec2 (the one place SITE_DOMAIN and ACME_CA live).
+site_setting() { sed -n "s/^$1=//p" "$DEPLOY_DIR/app.env.ec2"; }
 
 # --- Safety --------------------------------------------------------------------------------------
 # Every script calls this first: the right account, the right IAM user, never root.
@@ -249,13 +255,16 @@ load_eip() {
 # Tag arguments in the forms the different services expect.
 ec2_tags() { printf 'ResourceType=%s,Tags=[{Key=Project,Value=%s},{Key=Name,Value=%s}]' "$1" "$PROJECT" "$2"; }
 
-# set_owner_ip SG IP: port 80 is open to this one /32 only. Every older port-80 rule is removed.
+# set_owner_ip SG IP: port 443 is open to this one /32 only (the site is HTTPS-only for the owner). Every
+# older port-443 rule is removed, and so is an older owner-only port-80 rule (the first releases served
+# plain HTTP on port 80 to the owner's /32). The separate open port-80 rule (ensure_open_http) is never
+# touched here: it is for the certificate (Let's Encrypt HTTP-01) and the redirect to https.
 set_owner_ip() {
   local sg=$1 ip=$2 rules=""
   if [[ $sg != *DRYRUN* ]]; then
     # shellcheck disable=SC2016 # backticks are JMESPath literals, not shell
     rules=$(lookup aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$sg" \
-      --query 'SecurityGroupRules[?!IsEgress && FromPort==`80` && ToPort==`80`].SecurityGroupRuleId' --output text)
+      --query "SecurityGroupRules[?!IsEgress && ((FromPort==\`443\` && ToPort==\`443\`) || (FromPort==\`80\` && ToPort==\`80\` && CidrIpv4!='$OPEN_HTTP_CIDR'))].SecurityGroupRuleId" --output text)
   fi
   if [[ -n $rules ]]; then
     # shellcheck disable=SC2086 # one word per rule id
@@ -263,6 +272,25 @@ set_owner_ip() {
       --query Return --output text
   fi
   run aws ec2 authorize-security-group-ingress --group-id "$sg" \
-    --ip-permissions "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=$ip/32,Description=owner-ip}]" \
+    --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=$ip/32,Description=owner-ip}]" \
+    --query Return --output text
+}
+
+# ensure_open_http SG: port 80 from anywhere, as its own labelled rule. Caddy needs it to get and renew the
+# certificate (the Let's Encrypt HTTP-01 check comes from many addresses) and answers on it with a redirect
+# to https only. Added once; an existing one is left alone.
+ensure_open_http() {
+  local sg=$1 open=""
+  if [[ $sg != *DRYRUN* ]]; then
+    # shellcheck disable=SC2016 # backticks are JMESPath literals, not shell
+    open=$(lookup aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$sg" \
+      --query "SecurityGroupRules[?!IsEgress && FromPort==\`80\` && ToPort==\`80\` && CidrIpv4=='$OPEN_HTTP_CIDR'].SecurityGroupRuleId" --output text)
+  fi
+  if [[ -n $open ]]; then
+    info "the open port-80 rule exists ($OPEN_HTTP_LABEL)"
+    return
+  fi
+  run aws ec2 authorize-security-group-ingress --group-id "$sg" \
+    --ip-permissions "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=$OPEN_HTTP_CIDR,Description=$OPEN_HTTP_LABEL}]" \
     --query Return --output text
 }

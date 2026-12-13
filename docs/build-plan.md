@@ -140,7 +140,7 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 ## M4 approved decisions
 
 1. M4 is two PRs: M4a (deploy and CD) and M4b (UI). This overrides "one PR per milestone" for M4 only.
-2. The app is served over plain HTTP on port 80, allowed only from the owner's IP (`/32`). HTTPS and a domain are needed in M8: the Cognito login needs HTTPS.
+2. **Replaced by M5/M6 decision 44.** The app is served over plain HTTP on port 80, allowed only from the owner's IP (`/32`). HTTPS and a domain are needed in M8: the Cognito login needs HTTPS.
 3. The dev login is signed by the Next server with `DEV_JWT_SECRET`. The frontend refuses to start in production, with a named test (NFR8).
 4. Frontend quality rule: tests for the server-side logic (including the production guard), and `npm audit` fails on critical only. No 85% coverage gate for the frontend.
 5. The DynamoDB tables, the S3 bucket (encryption, CORS) and the Secrets Manager secret move from M8 to M4. M8 only verifies them.
@@ -154,7 +154,7 @@ A patient receives only `slot_id`, `start_time`, `end_time` (plus `status` on th
 
 **Known limits.**
 
-- Plain HTTP: the dev token and the app data cross the network unencrypted. Accepted until M8, with synthetic data and one allowed IP.
+- ~~Plain HTTP~~ Replaced by M5/M6 decision 44: the site is served over HTTPS. The session cookie is `Secure`. Port 443 is open to the owner's `/32` only.
 - All containers can use the one EC2 instance role, so "only records-service manages S3" is enforced by code, not by IAM.
 - A PDF can be uploaded and approved but not opened from the UI (no download URL endpoint).
 
@@ -208,7 +208,7 @@ Needs an endpoint that does not exist (left out of M4):
 | Production guard | At server startup (not at build, not at first request) the frontend refuses to start if `APP_ENV` or `AUTH_MODE` is missing; if `APP_ENV=production` with `AUTH_MODE=dev`; if `APP_ENV=production` with `DEV_JWT_SECRET` or `DEV_USERS_FILE` set; if `AUTH_MODE=dev` with a secret shorter than 32 characters or without `DEV_USERS_FILE`. `AUTH_MODE=cognito` is refused too until M8 builds it |
 | Named tests | One for each refusal above |
 
-Only users in the users file can sign in. The dev login is still not production security (plain HTTP, an in-memory rate limit, no forced password change): the `/32` rule stays.
+Only users in the users file can sign in. The dev login is still not production security (an in-memory rate limit, no forced password change): the `/32` rule on port 443 stays.
 
 M8 (Cognito) keeps the same form; `authenticate()` switches on `AUTH_MODE`:
 
@@ -251,7 +251,7 @@ M8 (Cognito) keeps the same form; `authenticate()` switches on `AUTH_MODE`:
 | `RECORDS_URL` | | | | ✓ | `http://records:8002` (required) |
 | `APPOINTMENTS_URL` | | | | ✓ | `http://appointments:8001` (required) |
 | `SERVICE_TIMEOUT_SECONDS` | | | | ✓ | (10) |
-| `COOKIE_SECURE` | | | | ✓ | `false` (required) |
+| `COOKIE_SECURE` | | | | ✓ | `true` on EC2 (required; decision 44), `false` for a localhost run |
 | `DEV_USERS_FILE` | | | | ✓ | path on the users volume (required in dev, M4.7) |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`, `LOGIN_FAILURE_DELAY_MS` | | | | ✓ | (5, 15, 400) |
 | `APP_TIME_ZONE` | | | | ✓ | (`Asia/Jerusalem`) |
@@ -266,18 +266,19 @@ Deploy settings, not container variables:
 
 ### Deploy
 
-One EC2 instance in us-east-1 (`t3.small` with swap, Elastic IP) running Docker Compose. No reverse proxy in M4. The instance metadata hop limit is 2, so containers can get role credentials.
+One EC2 instance in us-east-1 (`t3.small` with swap, Elastic IP) running Docker Compose. The proxy (Caddy) is added by M5/M6 decision 44. The instance metadata hop limit is 2, so containers can get role credentials.
 
 | Container | Port | Reachable from | Container health check |
 |---|---|---|---|
-| `frontend` | host 80 → container 3000 | owner's `/32` only | `GET /login` |
+| `proxy` (Caddy) | host 80 and 443 | 443: owner's `/32` only. 80: everyone, redirect to https and the certificate check only | `caddy version` |
+| `frontend` | 3000 | Compose network only (through the proxy) | `GET /login` |
 | `records` | 8002 | Compose network only | `GET /health` |
 | `appointments` | 8001 | Compose network only | `GET /health` |
 | `ai` | 8003 | Compose network only | `GET /health` |
 
 | Topic | Contract |
 |---|---|
-| Inbound | Port 80 from the owner's `/32`. No port 22; shell access through SSM |
+| Inbound | Port 443 from the owner's `/32`. Port 80 from anywhere, its own rule `acme-http-open` (decision 44). No port 22; shell access through SSM |
 | CD | On merge to `main`: run the tests, then GitHub Actions (OIDC role limited to this repo's `main`) builds the images, pushes them to ECR tagged with the full commit SHA, and deploys with SSM Run Command |
 | Deploy check | Run on the instance after `docker compose up --wait`: all containers healthy, then with a therapist dev token for the id `deploy-check`, R `GET /patients` and A `GET /slots` both return 200. The token is never printed. `/health` alone does not pass a deploy |
 | Rollback | The instance keeps the last SHA that passed. A failed check redeploys it and fails the workflow. A manual workflow run takes any earlier SHA. Data is not rolled back; the first deploy has nothing to roll back to |
@@ -608,6 +609,8 @@ Never cut: the `patient_id` filter, the threshold with "not enough information",
 42. **Next actions for up to 12 named patients, in compact rows (approved by Roi, 13-12-2026).** This amends decision 33(a) and 33(b). (a) `AssistantReply.patients` holds at most 12 patients, not 3 (`MAX_NAMED_PATIENTS` in `schemas.py`, a constant, not a setting). The order, the matching rules and the empty list on a failed fetch are unchanged. (b) Under such a reply the chat shows one compact row per patient: the name on one line (cut with an ellipsis if long), then two small links, "דף" (the patient page) and "תקציר" (the patient page, which also leaves the one-time brief request of decision 32(d) with "create"). Both open in a new tab; the full texts "לדף של <name>" and "הכנת תקציר ל<name>" stay in `title` and `aria-label`. No row for the patient whose brief is attached to the reply. The prompt text and `prompt_version` (`assistant-v12`) are unchanged.
 43. **The chat model is Claude Sonnet 5.5 (approved by Roi and the lecturer, 13-12-2026).** `BEDROCK_CHAT_MODEL_ID` is `us.anthropic.claude-sonnet-5-5` (a `us.` inference profile in us-east-1) instead of `amazon.nova-pro-v1:0`; it is used by the assistant, the brief writer and the session summarizer. Reason: better Hebrew and tool use; the cost is accepted (AWS price $2.20 input and $11.00 output per 1M tokens). The embedding model (Titan) and Transcribe are unchanged. (a) Sonnet 5.5 returns an HTTP 400 for a temperature and for a forced tool choice, and it thinks by default, so `model_request.py` adapts the request for this model family only: no `temperature`, no `toolChoice`, and `thinking: {"type": "between_tools"}` (the lowest setting; "disabled" is also refused). Any other model ID gets the request exactly as before, so Nova works again by changing the one setting. The parsers already ignore blocks that are not text or `toolUse`, so a reasoning block is not a bad shape. (b) IAM: `40-iam.sh` allows the profile and the foundation model `anthropic.claude-sonnet-5-5` in us-east-1, us-east-2 and us-west-2, and keeps the old model through the new optional `BEDROCK_FALLBACK_CHAT_MODEL_ID` in `deploy.env`. (c) Rollback: set `BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0` in `app.env.ec2` and deploy. (d) Sonnet 5.5 cannot be forced to call a tool, and the brief writer and the session summarizer need exactly one call of their tool. If such a model ends its turn (`end_turn`) without a tool call, the request is repeated once with a fixed extra sentence in the last user message (`TOOL_REMINDER`; nothing the model wrote is repeated), the tokens of both calls are counted, and a second miss fails as before. A model whose request still forces the tool (Nova) is called once, as before; the assistant never uses this retry. A log line with the reason code `no_tool_call` and `tool_retries` (0 or 1) in the trace metadata of the brief and the summary show it. The prompts and `prompt_version` (`assistant-v12`) are unchanged.
 
+
+44. **HTTPS with a domain, Caddy and Let's Encrypt (approved by Roi, 13-12-2026).** This replaces M4 decision 2 and its known limit "Plain HTTP". (a) The site is `https://therabrief.oz-ai.click`; the DNS A record points at the Elastic IP. (b) A new `proxy` container (`deploy/caddy`, image `caddy:2`) is the only published service, on host ports 80 and 443; the frontend is reached through it on the Compose network. It gets a Let's Encrypt certificate with the HTTP-01 challenge (no DNS-01, no new AWS service, no cost) and keeps its certificate and account key on the named volumes `caddy_data` and `caddy_config`, which survive deploys and rollbacks. (c) Port 443 is open to the owner's `/32` only. Port 80 is open to `0.0.0.0/0` as its own rule, `acme-http-open`, for issuance and renewal; Caddy answers on it only with a redirect to `https://therabrief.oz-ai.click` (the bare IP address included). `set_owner_ip` (`set-my-ip.sh`, `10-network.sh`) manages 443 and removes the old owner-only port-80 rule; it never touches the open port-80 rule, which `10-network.sh` adds when missing. The egress rule (TCP 443 only) is unchanged. (d) `SITE_DOMAIN` and `ACME_CA` are settings in `deploy/app.env.ec2`, not code. `ACME_CA` is the Let's Encrypt staging directory until Roi changes it to production after a staging run worked; a staging certificate shows a browser warning and only proves the process. `instance-deploy.sh` passes both to Compose through the release's `.env`; `20-data.sh` adds `https://<SITE_DOMAIN>` to the S3 CORS origins (`http://<EIP>` and `http://localhost:8080` stay). (e) `COOKIE_SECURE=true` on EC2 and in the `.env.example` files; `scripts/local/make-env.sh` keeps `false` for localhost. (f) No HSTS and no CSP. (g) Order: merge first (CD deploys; port 80 is still closed to the world, so there is no certificate yet), then `10-network.sh` (443 for the owner, port 80 open), then `20-data.sh`, then `docker compose restart proxy` on the instance so Caddy retries at once; the staging check follows, then the switch of `ACME_CA` to production by a second merge and another proxy restart. (h) The SSM port-forward to port 80 (review-day fallback in `deploy/README.md`) now only reaches the redirect: the way in from another network is `set-my-ip.sh`, then the https address.
 
 ## Clinic files: records-service contracts (part B, proposed, not yet approved)
 
