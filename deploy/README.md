@@ -27,13 +27,13 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | Order | Command | What it does | Cost |
 |---|---|---|---|
 | 0 | `deploy/00-preflight.sh` | Read-only: AWS CLI v2, session-manager-plugin, Docker, identity, region, default VPC | free |
-| 1 | `deploy/10-network.sh <your IP>` | Security group `therabrief-web` (port 80 from your `/32`, outbound 443 only, no port 22) and Elastic IP `therabrief-eip` | 💰 EIP |
+| 1 | `deploy/10-network.sh <your IP>` | Security group `therabrief-web` (port 443 from your `/32`; port 80 from anywhere as its own rule `acme-http-open`, for the certificate and the redirect; outbound 443 only; no port 22) and Elastic IP `therabrief-eip` | 💰 EIP |
 | 2 | `deploy/20-data.sh` | 3 DynamoDB tables and the notes index `processing-index` (added to an existing table if missing), S3 bucket (encryption, public access block, TLS-only, CORS), secret `therabrief/dev/dev-jwt-secret` (created once, never printed) | 💰 secret; tables and bucket cost pennies |
 | 2b | `deploy/25-app-secret.sh` | Secret `therabrief/dev/app-secrets`: the two Langfuse keys, typed at hidden prompts, and a new random service secret. Needed before a deploy. **Only after the instructor approves it** | 💰 secret |
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile. Needs the two Bedrock model IDs in `deploy.env` | free |
 | 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
 | 5 | `deploy/50-ec2.sh` | Instance `RoiAzrai-TheraBrief` (`INSTANCE_TYPE`, default `t3.large`; `VOLUME_GB`, default 30 GB encrypted gp3; IMDSv2; `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
-| any time | `deploy/set-my-ip.sh [IP]` | Port 80 open to this IP only. No IP: detects yours and asks | free |
+| any time | `deploy/set-my-ip.sh [IP]` | Port 443 (https) open to this IP only; the open port-80 rule is not touched. No IP: detects yours and asks | free |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
 | last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
 
@@ -70,7 +70,7 @@ Only after the instructor approves. Run from the repo root.
    sudo docker compose exec frontend npm run --silent seed-demo
    ```
    It adds 3 synthetic patients, their notes, 6 slots on the next 3 working days and a login for each patient. Write the passwords down, then close the session. Running it again duplicates nothing: existing logins keep their password (it is not shown again), and slots are added only when there is no future slot. A lost password cannot be recovered: `sudo docker compose exec frontend rm /data/users/dev-users.json` removes **all** logins, then repeat steps 8 and 9.
-10. Open the app through [SSM port-forwarding](#review-day-15-12) (`http://localhost:8080/login`). Plain `http://<EIP>/login` from your IP also works, but sends the password unencrypted.
+10. Open `https://therabrief.oz-ai.click/login` from your IP ([HTTPS](#https) first). `http://<EIP>` and `http://therabrief.oz-ai.click` only redirect there.
 
 The logins live on the `users` volume: they survive a deploy and a rollback, and are deleted with the instance.
 
@@ -150,9 +150,32 @@ The logs are public. The role ARN is a secret, the account ID is masked before a
 - `/etc/therabrief/app.env` (root, mode 600): `deploy/app.env.ec2`, plus `FILES_BUCKET` (built from the instance's own account ID), plus `DEV_JWT_SECRET`, `SUMMARY_SERVICE_SECRET` and the two Langfuse keys (read from the two secrets on the instance). Every container on the instance gets this file.
 - Only `instance-deploy.sh` travels base64-encoded inside the SSM command. The instance fetches everything else from the public repository at the deployed commit. SSM stores the command and its output, so neither holds a secret.
 
+## HTTPS
+
+The site is `https://therabrief.oz-ai.click`. The `proxy` container (Caddy, `deploy/caddy/`) is the only published service. It gets a Let's Encrypt certificate by itself (HTTP-01 over port 80) and renews it. The domain and the Let's Encrypt directory are `SITE_DOMAIN` and `ACME_CA` in `deploy/app.env.ec2`. The certificate lives on the volumes `caddy_data` and `caddy_config`, so a deploy or a rollback does not ask for a new one.
+
+**A staging certificate shows a browser warning ("not private"). It is only for checking the process; it is not for use.** `ACME_CA` is the staging directory until you change it.
+
+Recommended order (each script first as a dry run, then with `DRY_RUN=0`):
+
+0. **Before anything else (already done):** the model settings in `deploy.env`, and `DRY_RUN=0 deploy/40-iam.sh`, so the instance role may call the chat model.
+1. **CORS, before the merge.** `DRY_RUN=0 deploy/20-data.sh` adds `https://therabrief.oz-ai.click` to the bucket's CORS origins. It is additive: the old origins stay.
+2. **Merge.** CD deploys the commit with the proxy. **For a few minutes the site is unreachable for the owner. This is expected and deliberate:** the frontend is no longer published on port 80, and 443 is not open yet. Opening port 80 to the world before the deploy would expose the old frontend and its dev login over plain HTTP.
+3. **Security group.** `DRY_RUN=0 deploy/10-network.sh <your IP>`: 443 from your `/32`, port 80 from anywhere as the rule `acme-http-open`, the old port-80 owner rule removed. Later, from a new place: `DRY_RUN=0 deploy/set-my-ip.sh`.
+4. **Restart the proxy** so Caddy asks for the certificate at once instead of waiting for its back-off. In an SSM session on the instance:
+   ```bash
+   cd /opt/therabrief && sudo docker compose restart proxy
+   ```
+5. **Staging check.** `curl -I http://therabrief.oz-ai.click` answers a redirect to https. In a browser, `https://therabrief.oz-ai.click` shows the warning; the certificate issuer says "(STAGING)". `sudo docker compose logs proxy` shows "certificate obtained successfully".
+6. **Production.** In `deploy/app.env.ec2` set `ACME_CA=https://acme-v02.api.letsencrypt.org/directory`, merge (CD deploys), then restart the proxy again as in step 4. Caddy keeps the staging files on the volume under another CA directory and asks the production CA for a new certificate. Check that the browser shows no warning.
+
+If issuance fails (port 80 closed, DNS wrong), Caddy retries with a back-off; fix the cause and restart the proxy once. Let's Encrypt limits repeated failures (5 failed validations per hour per name), so check DNS and the security group before step 4 and do not loop restarts.
+
+**Rollback. Never roll back past the proxy commit while the open port-80 rule (`acme-http-open`) exists.** Going back to an earlier release (one without the proxy) restores its compose file, which publishes the frontend on port 80 again; that port is now open to everyone and the frontend would be reachable over plain HTTP from anywhere with the dev login. To avoid it, roll back only to a commit that has the proxy, or close the open port-80 rule first (`aws ec2 revoke-security-group-ingress`, the rule described `acme-http-open`).
+
 ## Review day (15-12)
 
-**Primary path: SSM port-forwarding.** It needs no inbound rule and works from any network:
+**SSM port-forwarding is not a way in any more.** It needs no inbound rule, but port 80 is now only the redirect to https (shown only to explain why):
 
 ```bash
 aws ssm start-session --target <instance-id> \
@@ -160,9 +183,9 @@ aws ssm start-session --target <instance-id> \
   --parameters portNumber=80,localPortNumber=8080
 ```
 
-Then open `http://localhost:8080`. The bucket's CORS already allows this origin.
+Then open `http://localhost:8080`: since the proxy (decision 44) it only answers with a redirect to the https address, so this path no longer opens the app. The way in is below.
 
-**Fallback:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
+**Way in on review day:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site, then `https://therabrief.oz-ai.click`. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
 
 ## Teardown
 

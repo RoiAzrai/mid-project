@@ -81,6 +81,8 @@ class BriefReport:
     check_problems: list[int] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    # Model calls repeated because the model skipped the tool (model_request.with_tool_retry).
+    tool_retries: int = 0
     # The chunks as the model got them: content, traced only when switched on.
     prompt: str | None = field(default=None, repr=False)
 
@@ -292,6 +294,7 @@ class BriefGraph:
             usage = response.get("usage") or {}
             report.input_tokens += usage.get("inputTokens", 0)
             report.output_tokens += usage.get("outputTokens", 0)
+            report.tool_retries += response.get("tool_retries", 0)
             draft, answer = parse_draft(response)
         except (ClientError, InvalidOutput) as error:
             # Only a retry has a fallback.

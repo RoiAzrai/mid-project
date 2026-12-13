@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from config import Settings
+from model_request import converse_request, with_tool_retry
 from summarizer import InvalidOutput, NotConfigured
 
 # Change it with any change to the prompt or the tool: records-service accepts only this one.
@@ -171,6 +172,12 @@ class BriefWriter:
             )
 
     def converse(self, messages: list[dict]) -> dict:
+        """One answer, with `tool_retries` set (0 or 1, see with_tool_retry)."""
+        if self.client is None:
+            raise NotConfigured()
+        return with_tool_retry(self.model_id, self._converse_once, messages)
+
+    def _converse_once(self, messages: list[dict]) -> dict:
         """One answer. A ModelErrorException or garbled text is tried once more, with the same
         request: sampling gives another answer. No other error is retried. The retry's answer goes
         through the same parsing, and parse_draft refuses it if it is garbled too.
@@ -188,13 +195,14 @@ class BriefWriter:
         return self._call(messages)
 
     def _call(self, messages: list[dict]) -> dict:
-        return self.client.converse(
+        request = dict(
             modelId=self.model_id,
             system=[{"text": SYSTEM_PROMPT}],
             messages=messages,
             inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
         )
+        return self.client.converse(**converse_request(self.model_id, request))
 
 
 def parse_draft(response: dict) -> tuple[Draft, dict]:

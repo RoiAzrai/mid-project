@@ -115,7 +115,7 @@ flowchart LR
 |---|---|
 | Backend | Python 3.12, uv, FastAPI, boto3, LangGraph, Langfuse |
 | Frontend | Next.js 16, React 19, zod, CSS Modules (logical properties) |
-| AI | Bedrock `amazon.nova-pro-v1:0` and `amazon.titan-embed-text-v2:0`, Amazon Transcribe `he-IL` |
+| AI | Bedrock `us.anthropic.claude-sonnet-5-5` (Claude Sonnet 5.5) and `amazon.titan-embed-text-v2:0`, Amazon Transcribe `he-IL` |
 | Data | DynamoDB (3 tables), S3, Secrets Manager |
 | Run | EC2, Docker Compose, SSM |
 | CI/CD | GitHub Actions, OIDC to AWS |
@@ -181,7 +181,7 @@ Tests never call AWS, an LLM or any external API.
 
 ## Known limitations and future work
 
-- Dev login over plain HTTP for one allowed IP. A Cognito token mode is built and tested but not deployed; HTTPS is not set up.
+- Dev login over HTTPS (Caddy, Let's Encrypt) for one allowed IP. A Cognito token mode is built and tested but not deployed.
 - The RAG index is in memory and rebuilt after a restart.
 - One instance and one worker per service. All containers share one instance role.
 - No browser end-to-end test. Hebrew quality is checked by hand.

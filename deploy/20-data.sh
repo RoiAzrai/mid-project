@@ -20,6 +20,10 @@ if [[ -z $cors_ip ]]; then
   cors_ip="EIP-DRYRUN"
 fi
 
+# The https origin of the site comes from SITE_DOMAIN in deploy/app.env.ec2, the same setting the proxy uses.
+site_domain=$(site_setting SITE_DOMAIN)
+[[ $site_domain =~ ^[A-Za-z0-9.-]+$ ]] || die "SITE_DOMAIN is missing or malformed in deploy/app.env.ec2"
+
 # --- DynamoDB: the table definitions are in lib.sh (wipe-demo-data.sh uses the same ones) ---
 create_patients_table
 
@@ -71,9 +75,10 @@ run aws s3api put-bucket-policy --bucket "$BUCKET" "${owner[@]}" --policy \
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyInsecureTransport\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::$BUCKET\",\"arn:aws:s3:::$BUCKET/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
 run aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" "${owner[@]}" \
   --lifecycle-configuration '{"Rules":[{"ID":"abort-incomplete-uploads","Status":"Enabled","Filter":{"Prefix":""},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}' >/dev/null
-# R4: the browser posts files straight to S3 from the app's origin (or the review-day port-forward).
+# R4: the browser posts files straight to S3 from the app's origin: the https site (the http EIP address only
+# redirects to it, and stays listed), or the review-day port-forward.
 run aws s3api put-bucket-cors --bucket "$BUCKET" "${owner[@]}" --cors-configuration \
-  "{\"CORSRules\":[{\"AllowedOrigins\":[\"http://$cors_ip\",\"http://localhost:$PORT_FORWARD_LOCAL_PORT\"],\"AllowedMethods\":[\"POST\"],\"AllowedHeaders\":[\"*\"],\"MaxAgeSeconds\":300}]}"
+  "{\"CORSRules\":[{\"AllowedOrigins\":[\"https://$site_domain\",\"http://$cors_ip\",\"http://localhost:$PORT_FORWARD_LOCAL_PORT\"],\"AllowedMethods\":[\"POST\"],\"AllowedHeaders\":[\"*\"],\"MaxAgeSeconds\":300}]}"
 run aws s3api put-bucket-tagging --bucket "$BUCKET" "${owner[@]}" \
   --tagging "TagSet=[{Key=Project,Value=$PROJECT},{Key=Name,Value=$BUCKET}]"
 

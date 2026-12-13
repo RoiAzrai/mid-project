@@ -568,11 +568,12 @@ describe("a brief and handbook sources in a reply", () => {
 describe("next actions for the patients a reply is about", () => {
   const NOA = { patient_id: "patient-1", display_name: "נועה דמו" };
   const ITAI = { patient_id: "patient-2", display_name: "איתי דמו" };
-  const PREPARE = "הכנת תקציר";
+  const PREPARE = "תקציר";
+  const PAGE = "דף";
   const anchors = (screen: Screen) => screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
   const shown = (screen: Screen) => anchors(screen).map((a) => [textOf(a), a.props.href, a.props.target, a.props.rel]);
   const actions = (id: string, name: string) => [
-    [`לדף של ${name}`, `/therapist/patients/${id}`, "_blank", "noopener"],
+    [PAGE, `/therapist/patients/${id}`, "_blank", "noopener"],
     [PREPARE, `/therapist/patients/${id}`, "_blank", "noopener"],
   ];
   const click = (node: ReturnType<Screen["nodes"]>[number]) => (node.props.onClick as (() => void) | undefined)?.();
@@ -598,6 +599,23 @@ describe("next actions for the patients a reply is about", () => {
   });
 
   // Named: nothing is created until the therapist asks for it.
+  it("shows five patients as five compact rows with two actions each", async () => {
+    const five = [1, 2, 3, 4, 5].map((n) => ({ patient_id: `patient-${n}`, display_name: `מטופל${n} דמו` }));
+    const screen = await ask({ patients: five });
+    expect(shown(screen)).toEqual(five.flatMap((p) => actions(p.patient_id, p.display_name)));
+    const rows = screen.nodes().filter((n) => hasClass(n, "patientRow"));
+    expect(rows.length).toBe(5);
+    expect(rows.map((row) => textOf(row))).toEqual(five.map((p) => `${p.display_name}${PAGE}${PREPARE}`));
+    expect(anchors(screen).map((a) => a.props["aria-label"])).toContain("לדף של מטופל5 דמו");
+  });
+
+  it("styles the rows with logical properties only", () => {
+    const css = assistantCss();
+    const block = css.slice(css.indexOf(".patientRow"), css.indexOf("/* The summary form"));
+    expect(block).toContain("flex-wrap: wrap");
+    expect(block).not.toMatch(/\b(left|right)\b/);
+  });
+
   it("asks the patient page for a brief only when the brief action is clicked", async () => {
     const screen = await ask({ patients: [NOA] });
     const [page, prepare] = anchors(screen);
@@ -610,7 +628,8 @@ describe("next actions for the patients a reply is about", () => {
 
   it("offers nothing for the patient whose brief is attached to the reply", async () => {
     const screen = await ask({ patient_id: "patient-1", brief: BRIEF, patients: [NOA, ITAI] });
-    expect(shown(screen).map(([text]) => text)).toEqual(["לדף המטופל/ת", "לדף של איתי דמו", PREPARE]);
+    expect(shown(screen).map(([text]) => text)).toEqual(["לדף המטופל/ת", PAGE, PREPARE]);
+    expect(shown(screen).length).toBe(3);
   });
 
   it.each([
@@ -889,7 +908,7 @@ describe("the messages as bubbles", () => {
     expect(text).toContain("SENTENCE-ONE");
     expect(text).toContain(LABEL); // the caution box
     expect(inside.some((n) => n.type === "button" && textOf(n) === SAVE)).toBe(true);
-    for (const name of ["לדף המטופל/ת", "לדף של יוסי", "הכנת תקציר"]) {
+    for (const name of ["לדף המטופל/ת", "לדף של יוסי", "הכנת תקציר ליוסי"]) {
       expect(inside.some((n) => n.type === "a" && (textOf(n) === name || n.props["aria-label"]?.toString().startsWith(name)))).toBe(true);
     }
     // A bubble with a brief takes the full width.

@@ -63,7 +63,10 @@ case "$1 ${2:-}" in
   "ec2 describe-security-groups") if have; then echo sg-0fake; else echo None; fi ;;
   "ec2 describe-security-group-rules")
     if ! have; then echo ""
-    elif [[ $query == *'!IsEgress'* ]]; then echo sgr-0in80
+    # Inbound: the open port-80 rule (FAKE_OPEN80=no: not there yet), or the owner's old rules to remove.
+    elif [[ $query == *'!IsEgress'* && $query == *"=='0.0.0.0/0'"* ]]; then
+      if [[ ${FAKE_OPEN80:-yes} == yes ]]; then echo sgr-0open80; fi
+    elif [[ $query == *'!IsEgress'* ]]; then echo "sgr-0in80 sgr-0in443"
     elif [[ $query == *'!('* ]]; then echo ""
     else echo sgr-0out443; fi ;;
   "ec2 describe-addresses")
@@ -252,7 +255,7 @@ check "app.env.ec2 table names match lib.sh" bash -c '
 check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET|SUMMARY_SERVICE_SECRET|LANGFUSE_PUBLIC_KEY|LANGFUSE_SECRET_KEY)=' '$DEPLOY/app.env.ec2'"
 
 # M7: the recording flow's settings, on the instance and in the Compose example.
-for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0" \
+for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" \
   "TRANSCRIBE_JOB_PREFIX=therabrief-" "LANGFUSE_HOST=https://us.cloud.langfuse.com" "LANGFUSE_LOG_CONTENT=true"; do
   check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
   check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
@@ -333,8 +336,44 @@ check "deploy.ci.env settings match deploy.env.example" bash -c '
   done' _ "$DEPLOY"
 check "deploy.ci.env deploys main only" grep -qx 'DEPLOY_BRANCH=main' "$DEPLOY/deploy.ci.env"
 check "docker-compose.yml names its images without a registry" bash -c "
-  [ \"\$(grep -cE '^    image: (records|appointments|ai|frontend):\\\$\\{IMAGE_TAG:-local\\}$' '$REPO/docker-compose.yml')\" -eq 4 ] &&
+  [ \"\$(grep -cE '^    image: (records|appointments|ai|frontend|proxy):\\\$\\{IMAGE_TAG:-local\\}$' '$REPO/docker-compose.yml')\" -eq 5 ] &&
   ! grep -q 'ECR_REGISTRY' '$REPO/docker-compose.yml' && ! grep -q 'ECR_REGISTRY' '$REPO/.env.example'"
+# HTTPS (the proxy). Only Caddy is published; the frontend is reached through it; the certificate survives deploys.
+C="$REPO/docker-compose.yml"
+check "compose publishes only the proxy, on 80 and 443" bash -c "
+  [ \"\$(grep -c '^    ports:' '$C')\" -eq 1 ] && grep -qx '    ports: \\[\"80:80\", \"443:443\"\\]' '$C' && ! grep -q '80:3000' '$C'"
+check "compose: the frontend is exposed to the proxy only" grep -qxF '    expose: ["3000"]' "$C"
+check "compose: the proxy gets no env file (no secrets)" bash -c "
+  sed -n '/^  proxy:/,/^volumes:/p' '$C' | grep -q . && ! sed -n '/^  proxy:/,/^volumes:/p' '$C' | grep -q 'env_file'"
+check "compose: the certificate lives on named volumes" bash -c "
+  grep -qx '      - caddy_data:/data' '$C' && grep -qx '      - caddy_config:/config' '$C' &&
+  grep -qx '  caddy_data:' '$C' && grep -qx '  caddy_config:' '$C'"
+check "compose: the proxy builds deploy/caddy and the CA defaults to staging" bash -c "
+  grep -qx '    build: ./deploy/caddy' '$C' && grep -q 'ACME_CA: .*acme-staging-v02.api.letsencrypt.org' '$C'"
+check "deploy/caddy/Dockerfile is FROM caddy:2" grep -qx 'FROM caddy:2' "$DEPLOY/caddy/Dockerfile"
+check "Caddyfile: domain and CA from the environment, nothing hardcoded" bash -c "
+  grep -q '{\$SITE_DOMAIN}' '$DEPLOY/caddy/Caddyfile' && grep -q 'acme_ca {\$ACME_CA}' '$DEPLOY/caddy/Caddyfile' &&
+  ! grep -qE 'oz-ai\\.click|letsencrypt' '$DEPLOY/caddy/Caddyfile'"
+check "Caddyfile: port 80 only redirects to https" bash -c "
+  sed -n '/^:80 {/,/^}/p' '$DEPLOY/caddy/Caddyfile' | grep -q 'redir https://{\$SITE_DOMAIN}{uri}' &&
+  ! sed -n '/^:80 {/,/^}/p' '$DEPLOY/caddy/Caddyfile' | grep -q reverse_proxy"
+check "Caddyfile: https goes to the frontend; no HSTS" bash -c "
+  grep -q 'reverse_proxy frontend:3000' '$DEPLOY/caddy/Caddyfile' && ! grep -qi 'strict-transport' '$DEPLOY/caddy/Caddyfile'"
+check "app.env.ec2: Secure cookie, domain, staging CA" bash -c "
+  grep -qx 'COOKIE_SECURE=true' '$DEPLOY/app.env.ec2' && grep -qx 'SITE_DOMAIN=therabrief.oz-ai.click' '$DEPLOY/app.env.ec2' &&
+  grep -qx 'ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory' '$DEPLOY/app.env.ec2'"
+check ".env.example sets COOKIE_SECURE=true, SITE_DOMAIN and ACME_CA" bash -c "
+  grep -qx 'COOKIE_SECURE=true' '$REPO/.env.example' && grep -q '^SITE_DOMAIN=.' '$REPO/.env.example' && grep -q '^ACME_CA=.' '$REPO/.env.example'"
+check "the local make-env.sh stays on COOKIE_SECURE=false for localhost" grep -q 'echo "COOKIE_SECURE=false"' "$REPO/scripts/local/make-env.sh"
+# `docker compose config` only reads the files (no daemon, no network, no build). Skipped without a real docker.
+REAL_PATH=${PATH#"$TMP/bin:"}
+if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
+  check "docker compose config accepts the compose file with the proxy" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example docker compose config >'$TMP/compose.out' 2>&1 &&
+    grep -q 'published: \"443\"' '$TMP/compose.out' && ! grep -q 'published: \"3000\"' '$TMP/compose.out'"
+else
+  echo "skip - docker compose config: no real docker here"
+fi
 check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
 
 # The instance policy as committed: what Bedrock, Transcribe and the transcripts may touch.
@@ -479,7 +518,7 @@ deploy 20-data.sh empty 1
 check "20-data dry run: no change made" log_has_no_changes
 check "20-data prints 3 create-table" [ "$(grep -c 'create-table' "$TMP/out")" -eq 3 ]
 for want in "AttributeName=sk,AttributeType=S" "patient-index" "PAY_PER_REQUEST" "create-bucket" \
-  "BlockPublicAcls=true" "AES256" "aws:SecureTransport" "http://localhost:8080" "AbortIncompleteMultipartUpload" \
+  "BlockPublicAcls=true" "AES256" "aws:SecureTransport" "http://localhost:8080" "https://therabrief.oz-ai.click" "AbortIncompleteMultipartUpload" \
   "create-secret" "--secret-string file://"; do
   check "20-data prints $want" out_has "$want"
 done
@@ -631,13 +670,25 @@ deploy 40-iam.sh empty 1
 check "40-iam warns when the chat model differs from the one the app calls" out_has "differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2"
 check "40-iam warns when the embedding model differs from the one the app calls" \
   out_has "differs from BEDROCK_EMBEDDING_MODEL_ID in app.env.ec2"
-iam_env "BEDROCK_CHAT_MODEL_ID=amazon.nova-pro-v1:0" "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 1
 check "40-iam does not warn when they match" bash -c "grep -q 'IAM done' '$TMP/out' && ! grep -q 'differs from' '$TMP/out'"
 rm -f "$TMP/policy.out"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
 check "40-iam allows invoking the models the app calls, the embedding model included" bedrock_resources \
-  "$FM/amazon.nova-pro-v1:0" "$FM/amazon.titan-embed-text-v2:0"
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-sonnet-5-5" \
+  "$FM/anthropic.claude-sonnet-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5" \
+  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5" "$FM/amazon.titan-embed-text-v2:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" \
+  "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0" "BEDROCK_FALLBACK_CHAT_MODEL_ID=amazon.nova-pro-v1:0"
+rm -f "$TMP/policy.out"
+DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
+check "40-iam keeps the fallback chat model allowed next to the new one (rollback is one app setting)" bedrock_resources \
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-sonnet-5-5" \
+  "$FM/anthropic.claude-sonnet-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5" \
+  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5" "$FM/amazon.titan-embed-text-v2:0" \
+  "$FM/amazon.nova-pro-v1:0"
+iam_refuses "a fallback chat model that is a pattern" "BEDROCK_FALLBACK_CHAT_MODEL_ID='amazon.*'"
 
 deploy 45-github-oidc.sh empty 1
 check "45-github-oidc dry run: no change made" log_has_no_changes
@@ -657,6 +708,25 @@ for want in run-instances "HttpTokens=required" "HttpPutResponseHopLimit=2" "Enc
 done
 
 # --- 4. Everything exists, DRY_RUN=1: the scripts are idempotent ---------------------------------
+# HTTPS: 443 for the owner's /32 only, port 80 open as its own labelled rule, the old owner rules replaced,
+# an existing open rule kept, the egress logic untouched. (The fake answers FAKE_OPEN80.)
+deploy 10-network.sh empty 1 203.0.113.9
+check "10-network opens 443 to the owner only" bash -c "
+  grep -q 'authorize-security-group-ingress.*FromPort=443,ToPort=443,IpRanges=\\[{CidrIp=203.0.113.9/32,Description=owner-ip}' '$TMP/out' &&
+  ! grep -q 'FromPort=80,ToPort=80,IpRanges=\\[{CidrIp=203.0.113.9' '$TMP/out'"
+check "10-network still limits outbound to TCP 443" bash -c "
+  grep -q 'revoke-security-group-egress.*IpProtocol=-1' '$TMP/out' && grep -q 'authorize-security-group-egress.*FromPort=443,ToPort=443' '$TMP/out'"
+FAKE_OPEN80=no deploy 10-network.sh existing 1 203.0.113.9
+check "10-network adds the open port-80 rule, labelled, when it is missing" bash -c "
+  grep -q 'FromPort=80,ToPort=80,IpRanges=\\[{CidrIp=0.0.0.0/0,Description=acme-http-open}' '$TMP/out'"
+deploy 10-network.sh existing 1 203.0.113.9
+check "10-network keeps an open port-80 rule that exists (no second one)" bash -c "
+  grep -q 'the open port-80 rule exists' '$TMP/out' && ! grep -q 'Description=acme-http-open' '$TMP/out'"
+check "10-network revokes the old owner rules and never the open port-80 rule" bash -c "
+  grep -q 'revoke-security-group-ingress.*sgr-0in80 sgr-0in443' '$TMP/out' && ! grep -q 'sgr-0open80' '$TMP/out'"
+check "the old-rule query excludes the open port-80 rule by its CIDR" bash -c "
+  grep -q 'CidrIpv4!=.0.0.0.0/0.' '$TMP/log'"
+
 for s in 10-network.sh 20-data.sh 40-iam.sh 45-github-oidc.sh 50-ec2.sh; do
   if [[ $s == 10-network.sh ]]; then deploy "$s" existing 1 203.0.113.9; else deploy "$s" existing 1; fi
   check "$s re-run: exit 0" grep -q ' done' "$TMP/out"
@@ -710,7 +780,8 @@ check "the deleted scripts are not referenced anywhere in deploy/" bash -c "
   ! grep -rEn '$gone_a|$gone_b' '$DEPLOY' && [ ! -e '$DEPLOY/$gone_a.sh' ] && [ ! -e '$DEPLOY/$gone_b.sh' ]"
 
 deploy set-my-ip.sh existing 1 203.0.113.50
-check "set-my-ip replaces the old port-80 rule" bash -c "grep -q 'revoke-security-group-ingress.*sgr-0in80' '$TMP/out' && grep -q 'CidrIp=203.0.113.50/32' '$TMP/out'"
+check "set-my-ip replaces the old 443 and owner port-80 rules" bash -c "grep -q 'revoke-security-group-ingress.*sgr-0in80 sgr-0in443' '$TMP/out' && grep -q 'FromPort=443,ToPort=443,IpRanges=\\[{CidrIp=203.0.113.50/32' '$TMP/out'"
+check "set-my-ip leaves the open port-80 rule alone" bash -c "! grep -q 'sgr-0open80\|acme-http-open\|0.0.0.0/0' '$TMP/out'"
 check "set-my-ip dry run: no change made" log_has_no_changes
 
 # --- 5. ssm-deploy ----------------------------------------------------------------------------------
@@ -869,6 +940,11 @@ check "deploy passes: started without building or pulling" ups_never_build
 check "deploy passes: last-good-sha is the SHA" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
 check "deploy passes: .env has the tag and no registry" \
   bash -c "grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' && ! grep -q 'ECR_REGISTRY' '$INST/opt/.env'"
+check "deploy passes: .env carries the proxy's domain and the staging CA from app.env.ec2" bash -c "
+  grep -qx 'SITE_DOMAIN=therabrief.oz-ai.click' '$INST/opt/.env' &&
+  grep -qx 'ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory' '$INST/opt/.env'"
+check "deploy passes: the proxy is one of the services built and started with the others" bash -c "
+  grep -q '^readonly SERVICES=(records appointments ai frontend proxy)$' '$DEPLOY/instance-deploy.sh'"
 check "deploy passes: the release is kept for rollback" bash -c "
   cmp -s '$INST/opt/docker-compose.yml' '$INST/opt/good/docker-compose.yml' && cmp -s '$INST/opt/.env' '$INST/opt/good/.env' &&
   cmp -s '$INST/etc/app.env' '$INST/etc/app.env.good'"

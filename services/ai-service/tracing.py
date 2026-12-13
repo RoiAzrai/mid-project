@@ -31,13 +31,17 @@ class SummaryTrace:
         self._log_content = log_content
 
     def finish(
-        self, usage: dict | None, summary: Summary | None = None, error_type: str | None = None
+        self,
+        usage: dict | None,
+        summary: Summary | None = None,
+        error_type: str | None = None,
+        tool_retries: int = 0,
     ) -> None:
         if self._observation is None:
             return
         try:
             fields: dict = {}
-            metadata: dict = {}
+            metadata: dict = {"tool_retries": tool_retries}
             if usage:
                 fields["usage_details"] = {
                     "input": usage.get("inputTokens", 0),
@@ -79,6 +83,7 @@ class BriefTrace:
                 "retrieved_handbook": _hits(report.retrieved_handbook),
                 "attempts": report.attempts,
                 "check_problems": report.check_problems,
+                "tool_retries": report.tool_retries,
             }
             if report.input_tokens or report.output_tokens:
                 fields["usage_details"] = {
@@ -108,7 +113,9 @@ class AssistantTrace:
         self._prompt_version = prompt_version
         self._model_id = model_id
 
-    def finish(self, report: AssistantReport, error_type: str | None = None) -> None:
+    def finish(
+        self, report: AssistantReport, error_type: str | None = None, error_reason: str | None = None
+    ) -> None:
         if self._observation is None:
             return
         try:
@@ -117,6 +124,13 @@ class AssistantTrace:
                 "tools": report.tools,
                 "retrieved_handbook": _hits(report.retrieved_handbook),
             }
+            if report.invalid_calls:
+                metadata["invalid_calls"] = {
+                    "count": len(report.invalid_calls),
+                    "reasons": report.invalid_calls,
+                }
+            if report.empty_retries:
+                metadata["empty_retries"] = report.empty_retries
             input_tokens, output_tokens = report.input_tokens, report.output_tokens
             brief = report.brief
             if brief is not None:
@@ -127,6 +141,7 @@ class AssistantTrace:
                     "retrieved_handbook": _hits(brief.retrieved_handbook),
                     "attempts": brief.attempts,
                     "check_problems": brief.check_problems,
+                    "tool_retries": brief.tool_retries,
                     "input_tokens": brief.input_tokens,
                     "output_tokens": brief.output_tokens,
                 }
@@ -145,6 +160,8 @@ class AssistantTrace:
                     fields["output"] = content.reply
             if error_type is not None:
                 metadata["error_type"] = error_type
+                if error_reason is not None:
+                    metadata["error_reason"] = error_reason
                 fields["level"] = "ERROR"
             self._observation.update(metadata=metadata, **fields)
             self._set_tags(report)

@@ -1,4 +1,4 @@
-# Deploy contract: docs/build-plan.md, "M4.1 contracts". Only the frontend is published.
+# Deploy contract: docs/build-plan.md, "M4.1 contracts". Only the proxy (Caddy, HTTPS) is published.
 name: therabrief
 
 x-healthcheck: &healthcheck
@@ -56,7 +56,7 @@ services:
       args:
         DEPLOY_SHA: ${DEPLOY_SHA:-dev}
     env_file: ${APP_ENV_FILE:-.env}
-    ports: ["80:3000"]
+    expose: ["3000"]
     # The dev logins outlive a deploy and a rollback.
     volumes:
       - users:/data/users
@@ -69,5 +69,30 @@ services:
       <<: *healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
+  # HTTPS in front of the frontend. A Let's Encrypt certificate for SITE_DOMAIN, asked for over port 80 (HTTP-01).
+  # No env_file: it must not see the app's secrets. SITE_DOMAIN and ACME_CA come from deploy/app.env.ec2
+  # through the .env that instance-deploy.sh writes; the defaults are for a laptop (a local, untrusted certificate).
+  proxy:
+    <<: *runtime
+    image: proxy:${IMAGE_TAG:-local}
+    build: ./deploy/caddy
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-localhost}
+      ACME_CA: ${ACME_CA:-https://acme-staging-v02.api.letsencrypt.org/directory}
+    ports: ["80:80", "443:443"]
+    # The certificate and its account key outlive a deploy and a rollback (a new volume would ask Let's Encrypt
+    # again and could hit its rate limits).
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "caddy", "version"]
+
 volumes:
   users:
+  caddy_data:
+  caddy_config:

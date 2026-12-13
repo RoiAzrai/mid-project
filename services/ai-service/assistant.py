@@ -19,6 +19,7 @@ from assistant_model import PROMPT_VERSION
 from auth import require_role
 from schemas import AssistantReply, AssistantRequest
 from service_client import ServiceError
+from summarizer import InvalidOutput
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +64,12 @@ def add_assistant_routes(app: FastAPI) -> None:
             # The type only: botocore and pydantic messages can quote the text.
             error_type = type(exc).__name__
             status = exc.status if isinstance(exc, ServiceError) else None
-            logger.warning("Assistant failed: error=%s service_status=%s", error_type, status)
-            trace.finish(report, error_type=error_type)
+            # A code such as "empty_text": never model text or tool arguments.
+            reason = exc.reason if isinstance(exc, InvalidOutput) else None
+            logger.warning(
+                "Assistant failed: error=%s service_status=%s reason=%s", error_type, status, reason
+            )
+            trace.finish(report, error_type=error_type, error_reason=reason)
             raise _error(status) from None
         trace.finish(report)
         return reply

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 4 (free). Instance role therabrief-ec2: trust policy, inline policy therabrief-ec2-app
 # (deploy/iam/instance-policy.json), AmazonSSMManagedInstanceCore, and the instance profile.
-# Needs BEDROCK_CHAT_MODEL_ID and BEDROCK_EMBEDDING_MODEL_ID in deploy.env.
+# Needs BEDROCK_CHAT_MODEL_ID and BEDROCK_EMBEDDING_MODEL_ID in deploy.env. BEDROCK_FALLBACK_CHAT_MODEL_ID
+# (optional) is a second chat model that stays allowed, so going back to it is one app setting.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -14,8 +15,15 @@ for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
   [[ ${!key} =~ ^[a-z0-9][a-z0-9.:-]*$ ]] || die "$key must be a model ID or a us. inference profile ID, not an ARN or a pattern"
   [[ ! ${!key} =~ ^(eu|apac|global)\. ]] || die "$key: only a model ID or a us. inference profile is supported"
 done
+model_keys=(BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID)
+if [[ -n ${BEDROCK_FALLBACK_CHAT_MODEL_ID:-} ]]; then
+  key=BEDROCK_FALLBACK_CHAT_MODEL_ID
+  [[ ${!key} =~ ^[a-z0-9][a-z0-9.:-]*$ ]] || die "$key must be a model ID or a us. inference profile ID, not an ARN or a pattern"
+  [[ ! ${!key} =~ ^(eu|apac|global)\. ]] || die "$key: only a model ID or a us. inference profile is supported"
+  model_keys+=("$key")
+fi
 bedrock_arns=()
-for key in BEDROCK_CHAT_MODEL_ID BEDROCK_EMBEDDING_MODEL_ID; do
+for key in "${model_keys[@]}"; do
   id=${!key}
   if [[ $id != us.* ]]; then
     bedrock_arns+=("arn:aws:bedrock:$AWS_REGION::foundation-model/$id")

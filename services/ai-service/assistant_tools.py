@@ -159,7 +159,7 @@ class PatientOverview:
     appointments_cancelled_by_therapist: int
     appointments_past: int  # booked, and started before now
     appointments_upcoming: int
-    first_appointment_date: str | None  # YYYY-MM-DD in APP_TIME_ZONE, booked ones
+    first_appointment_date: str | None  # dd.MM.yyyy in APP_TIME_ZONE, booked ones
     last_appointment_date: str | None
     first_note_date: str | None  # the first and last source of any type
     last_note_date: str | None
@@ -171,7 +171,7 @@ class PatientOverview:
 class SourceEntry:
     type: str  # note, recording, summary or pdf
     status: str  # "deleted" for a deleted or withdrawn recording, and nothing else is given of it
-    date: str  # YYYY-MM-DD
+    date: str  # dd.MM.yyyy in APP_TIME_ZONE
     approved: bool
     published: bool
     description: str | None = field(repr=False)
@@ -205,8 +205,8 @@ class ClinicFileEntry:
     name: str
     title: str
     version: str
-    size: int
-    uploaded_at: str
+    size_text: str  # for example "2 KB": the model quotes it and never converts
+    uploaded_text: str  # dd.MM.yyyy in the app time zone
     uploaded_by: str
 
 
@@ -228,6 +228,19 @@ def source_type(note: SourceNote) -> str:
 def is_deleted(note: SourceNote) -> bool:
     """A recording that was withdrawn, or whose files were deleted: its content is never given."""
     return note.type == "audio" and (note.status == "withdrawn" or note.files_deleted_at is not None)
+
+
+def date_text(day: date) -> str:
+    """A day as the therapist reads it in a reply: 13.12.2026. The tools give dates only in this form."""
+    return f"{day:%d.%m.%Y}"
+
+
+def size_text(size: int) -> str:
+    """A file size in bytes as B, KB or MB (1024 steps), at most one decimal: "512 B", "2 KB", "1.5 MB"."""
+    if size < 1024:
+        return f"{size} B"
+    unit, step = ("KB", 1024) if size < 1024**2 else ("MB", 1024**2)
+    return f"{size / step:.1f}".removesuffix(".0") + f" {unit}"
 
 
 def _utc_text(moment: datetime) -> str:
@@ -404,12 +417,16 @@ class AssistantTools:
             raise
         return PatientBrief(patient_id, matches[0].display_name, brief)
 
-    def _local_date(self, stamp: str) -> str:
-        """The date of a UTC timestamp string in APP_TIME_ZONE, as YYYY-MM-DD."""
+    def _local_day(self, stamp: str) -> date:
+        """The date of a UTC timestamp string in APP_TIME_ZONE."""
         moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=UTC)
-        return moment.astimezone(self._time_zone).date().isoformat()
+        return moment.astimezone(self._time_zone).date()
+
+    def _local_date(self, stamp: str) -> str:
+        """The same date, as dd.MM.yyyy text."""
+        return date_text(self._local_day(stamp))
 
     def _resolve(self, token: str, patient: str) -> PatientName | Candidates | Refusal:
         """One of the caller's own patients, the candidates when several match, or "not found"."""
@@ -438,12 +455,12 @@ class AssistantTools:
         appointments = self._appointments.list_patient_appointments(token, found.patient_id)
         now = self._clock()
         booked = sorted(a.start_time for a in appointments if a.status == "booked")
-        local_days = [t.astimezone(self._time_zone).date().isoformat() for t in booked]
+        local_days = [date_text(t.astimezone(self._time_zone).date()) for t in booked]
         written = Counter(
             (source_type(n), n.status) for n in notes if n.type != "audio"
         )
         recordings = Counter("deleted" if is_deleted(n) else n.status for n in notes if n.type == "audio")
-        dates = sorted(self._local_date(n.created_at) for n in notes)
+        dates = [date_text(day) for day in sorted(self._local_day(n.created_at) for n in notes)]
         return PatientOverview(
             patient_name=found.display_name,
             notes_total=sum(written.values()),
@@ -526,7 +543,12 @@ class AssistantTools:
         files = self._records.list_clinic_files(token)
         return ClinicFiles(
             len(files),
-            [ClinicFileEntry(f.name, f.title, f.version, f.size, f.uploaded_at, f.uploaded_by) for f in files],
+            [
+                ClinicFileEntry(
+                    f.name, f.title, f.version, size_text(f.size), self._local_date(f.uploaded_at), f.uploaded_by
+                )
+                for f in files
+            ],
         )
 
     def patients_named(self, token: str, *texts: str) -> list[PatientName]:

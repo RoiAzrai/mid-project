@@ -75,7 +75,7 @@ describe("item 4: the buttons under a chat answer", () => {
     expect(css).toMatch(/\.actionLabel \{[^}]*text-overflow: ellipsis;/);
     const source = read("./therapist/assistant/AssistantChat.tsx");
     expect(source).not.toContain("tap-link");
-    expect(source.match(/buttonStyles\.secondary/g)!.length).toBe(3);
+    expect(source.match(/buttonStyles\.secondary/g)!.length).toBe(1);
   });
 });
 

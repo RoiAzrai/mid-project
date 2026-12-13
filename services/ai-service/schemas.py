@@ -87,7 +87,7 @@ class AssistantRequest(_Strict):
         return messages
 
 
-MAX_NAMED_PATIENTS = 3
+MAX_NAMED_PATIENTS = 12
 
 
 class NamedPatient(_Strict):

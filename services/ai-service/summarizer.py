@@ -7,6 +7,7 @@ from botocore.config import Config
 from pydantic import BaseModel, ConfigDict
 
 from config import Settings
+from model_request import converse_request, with_tool_retry
 from schemas import Summary, Turn
 
 # Change it with any change to the prompt or the tool: traces are compared by it.
@@ -85,7 +86,15 @@ class NotConfigured(Exception):
 
 
 class InvalidOutput(Exception):
-    """The answer is not one complete call of the summary tool."""
+    """The answer is not one complete call of the summary tool.
+
+    `reason` is a short code for the log and the trace (empty_text, unknown_tool, bad_tool_args,
+    stop_reason:<value> ...). It never holds model text, tool arguments or patient data.
+    """
+
+    def __init__(self, reason: str | None = None):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class _ToolUse(BaseModel):
@@ -122,15 +131,21 @@ class Summarizer:
             )
 
     def converse(self, turns: list[Turn]) -> dict:
+        """The answer, with `tool_retries` set (0 or 1, see with_tool_retry)."""
         if self.client is None:
             raise NotConfigured()
-        return self.client.converse(
+        messages = [{"role": "user", "content": [{"text": _user_message(turns)}]}]
+        return with_tool_retry(self.model_id, self._call, messages)
+
+    def _call(self, messages: list[dict]) -> dict:
+        request = dict(
             modelId=self.model_id,
             system=[{"text": SYSTEM_PROMPT}],
-            messages=[{"role": "user", "content": [{"text": _user_message(turns)}]}],
+            messages=messages,
             inferenceConfig=self.inference_config,
             toolConfig=TOOL_CONFIG,
         )
+        return self.client.converse(**converse_request(self.model_id, request))
 
 
 def parse_summary(response: dict) -> Summary:

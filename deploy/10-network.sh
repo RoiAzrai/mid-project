@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Step 1 (costs money: the Elastic IP is billed from allocation). Security group therabrief-web
-# (port 80 from OWNER_IP/32 only, outbound TCP 443 only) and Elastic IP therabrief-eip.
+# (port 443 from OWNER_IP/32 only, port 80 open for the certificate, outbound TCP 443 only) and Elastic IP therabrief-eip.
 # Usage: 10-network.sh OWNER_IP
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -21,7 +21,7 @@ if [[ -n $sg ]]; then
 else
   info "creating security group $SG_NAME"
   sg=$(run aws ec2 create-security-group --group-name "$SG_NAME" \
-    --description "TheraBrief web: port 80 from the owner only" --vpc-id "$vpc" \
+    --description "TheraBrief web: https from the owner only" --vpc-id "$vpc" \
     --tag-specifications "$(ec2_tags security-group "$SG_NAME")" --query GroupId --output text)
   if is_dry; then sg="sg-DRYRUN"; fi
 fi
@@ -50,8 +50,10 @@ else
   fi
 fi
 
-# Inbound: port 80 from the owner's /32 only. No port 22: shell access is through SSM.
+# Inbound: port 443 from the owner's /32 only; port 80 open to everyone as its own rule (the certificate
+# check and a redirect to https, nothing else). No port 22: shell access is through SSM.
 set_owner_ip "$sg" "$owner_ip"
+ensure_open_http "$sg"
 
 # --- Elastic IP ---
 load_eip
