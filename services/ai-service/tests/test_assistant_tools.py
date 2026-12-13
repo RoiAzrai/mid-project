@@ -49,6 +49,11 @@ TOOLS = (
     "get_patient_brief",
     "search_handbook",
     "week_appointments",
+    "list_patients",
+    "patient_overview",
+    "list_patient_sources",
+    "list_clinic_files",
+    "patient_notes_for_summary",
 )
 NOW = "2026-12-08T09:00:00Z"  # a Tuesday; the working week is 6 to 10 December
 NAMES = (DANA_LEVI, DANA_COHEN, YOAV, NOAM)
@@ -645,7 +650,7 @@ def _run_all(setup: Setup, token: str) -> list:
     ]
 
 
-def test_the_assistant_has_these_five_tools():
+def test_the_assistant_has_these_ten_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
     # Not tools, and never offered to the model: the number check reads handbook_versions, and
     # patients_named fills the reply's list of patients.
@@ -664,6 +669,11 @@ def test_tools_take_no_therapist_id():
         "get_patient_brief": ["token", "patient", "report"],
         "search_handbook": ["query", "retrieved"],
         "week_appointments": ["token", "first", "last"],
+        "list_patients": ["token"],
+        "patient_overview": ["token", "patient"],
+        "list_patient_sources": ["token", "patient"],
+        "list_clinic_files": ["token"],
+        "patient_notes_for_summary": ["token", "patient"],
     }
 
 

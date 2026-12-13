@@ -59,13 +59,18 @@ class Settings(BaseSettings):
     # BRIEF_NEWEST_NOTES is also how many of the newest notes the brief must cite.
     brief_records_max_chars: int = Field(60_000, gt=0)
     brief_newest_notes: int = Field(3, gt=0)
-    assistant_max_tokens: int = Field(1000, gt=0)
+    assistant_max_tokens: int = Field(1500, gt=0)
     assistant_temperature: float = Field(0.1, ge=0, le=1)
-    assistant_max_tool_rounds: int = Field(3, gt=0)
+    assistant_max_tool_rounds: int = Field(4, gt=0)
     assistant_max_messages: int = Field(12, gt=0)
     # week_appointments: the longest range asked for, and the appointments listed (counts are not capped).
     assistant_week_max_days: int = Field(14, gt=0)
     assistant_week_max_items: int = Field(50, gt=0)
+    # list_patient_sources: the sources listed (the count is not capped), and the characters of each description.
+    assistant_sources_max_items: int = Field(50, gt=0)
+    assistant_source_description_chars: int = Field(150, gt=0)
+    # patient_notes_for_summary: the characters of note text given to the model for a summary.
+    assistant_summary_max_chars: int = Field(30_000, gt=0)
     # next_appointment: how many days ahead it looks.
     assistant_next_appointment_days: int = Field(30, gt=0)
     # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.

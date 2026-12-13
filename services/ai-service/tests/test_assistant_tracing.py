@@ -92,10 +92,9 @@ def secrets() -> list[str]:
     ]
 
 
-# With the switch on too: unlike a summary or a brief, a message's trace never has content.
-@pytest.mark.parametrize("log_content", ["false", "true"])
-def test_trace_has_no_names_or_content(monkeypatch, log_content):
-    response, span, everything = traced(monkeypatch, LANGFUSE_LOG_CONTENT=log_content)
+# Switch off: metadata only, as before.
+def test_trace_has_no_names_or_content(monkeypatch):
+    response, span, everything = traced(monkeypatch, LANGFUSE_LOG_CONTENT="false")
 
     assert response.status_code == 200
     assert response.json()["patient_id"] == "P3"  # the brief was made, so there was content
@@ -103,6 +102,75 @@ def test_trace_has_no_names_or_content(monkeypatch, log_content):
         assert secret not in everything
     assert "langfuse.observation.input" not in span.attributes
     assert "langfuse.observation.output" not in span.attributes
+    assert "tool_calls" not in everything
+    assert "handbook_chunks" not in everything
+
+
+# Switch on: the messages, the reply, every tool call and the handbook text are in the trace.
+def test_trace_with_content_on_has_messages_reply_tool_calls_and_handbook_text(monkeypatch):
+    response, span, _ = traced(monkeypatch, LANGFUSE_LOG_CONTENT="true")
+
+    assert response.status_code == 200
+    assert json.loads(span.attributes["langfuse.observation.input"]) == [
+        {"role": "user", "content": MESSAGE_MARKER}
+    ]
+    assert span.attributes["langfuse.observation.output"] == response.json()["reply"]
+    assert ANSWER_MARKER in span.attributes["langfuse.observation.output"]
+    tool_calls = metadata(span, "tool_calls")
+    assert [c["name"] for c in tool_calls] == [
+        "todays_appointments",
+        "search_handbook",
+        "get_patient_brief",
+    ]
+    assert tool_calls[1]["arguments"] == {"query": QUERY_MARKER}
+    assert tool_calls[2]["arguments"] == {"patient": NAME_ARGUMENT}
+    assert tool_calls[2]["result"]["patient_name"] == YOAV  # the full result, not a summary
+    assert tool_calls[0]["result"]["count"] == 1
+    chunks = load_handbook()
+    assert set(metadata(span, "handbook_chunks")) <= {chunk.text for chunk in chunks}
+    assert metadata(span, "handbook_chunks")
+    assert metadata(span, "model_id") == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
+    assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
+
+
+def test_trace_with_content_on_never_has_the_token(monkeypatch):
+    _, _, everything = traced(monkeypatch, LANGFUSE_LOG_CONTENT="true")
+    assert TOKEN not in everything
+
+
+@pytest.mark.parametrize("log_content", ["false", "true"])
+def test_trace_has_tags_with_the_prompt_version_and_the_tools_used(monkeypatch, log_content):
+    _, span, _ = traced(monkeypatch, LANGFUSE_LOG_CONTENT=log_content)
+
+    assert list(span.attributes["langfuse.trace.tags"]) == [
+        "assistant",
+        "assistant-v11",
+        "todays_appointments",
+        "search_handbook",
+        "get_patient_brief",
+    ]
+
+
+def test_a_failed_run_with_content_on_still_has_what_was_done(monkeypatch):
+    _, span, _ = traced(
+        monkeypatch, calls(TODAY), ClientError({"Error": {"Code": "X"}}, "Converse"),
+        LANGFUSE_LOG_CONTENT="true",
+    )
+    assert [c["name"] for c in metadata(span, "tool_calls")] == ["todays_appointments"]
+    assert span.attributes["langfuse.observation.level"] == "ERROR"
+
+
+def test_startup_warns_once_when_content_tracing_is_on(monkeypatch, caplog):
+    with caplog.at_level("WARNING"):
+        traced(monkeypatch, LANGFUSE_LOG_CONTENT="true")
+    warnings = [r for r in caplog.records if "content tracing ON" in r.getMessage()]
+    assert [r.getMessage() for r in warnings] == ["Langfuse content tracing ON - synthetic data only"]
+
+
+def test_startup_does_not_warn_when_content_tracing_is_off(monkeypatch, caplog):
+    with caplog.at_level("WARNING"):
+        traced(monkeypatch, LANGFUSE_LOG_CONTENT="false")
+    assert not [r for r in caplog.records if "content tracing" in r.getMessage()]
 
 
 def test_trace_has_the_contract_fields(monkeypatch):
@@ -110,7 +178,7 @@ def test_trace_has_the_contract_fields(monkeypatch):
 
     assert span.name == "assistant-message"
     assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert metadata(span, "prompt_version") == "assistant-v10"
+    assert metadata(span, "prompt_version") == "assistant-v11"
     assert metadata(span, "tools") == [
         "todays_appointments",
         "search_handbook",
@@ -215,3 +283,62 @@ def test_a_failure_while_closing_a_trace_never_fails_the_reply(monkeypatch, capl
     assert response.status_code == 200
     assert "Langfuse tracing failed" in caplog.text
     assert NOTE_MARKER not in caplog.text
+
+
+class _Observation:
+    """A trace observation that records end(); `span` is whatever the test gives it."""
+
+    def __init__(self, span=None, has_span=True):
+        self.ended = False
+        if has_span:
+            self._otel_span = span
+
+    def update(self, **kwargs):
+        pass
+
+    def end(self):
+        self.ended = True
+
+
+class _BrokenSpan:
+    def set_attribute(self, *args):
+        raise RuntimeError(NOTE_MARKER)
+
+
+@pytest.mark.parametrize("observation", [_Observation(has_span=False), _Observation(_BrokenSpan())])
+def test_a_failure_setting_the_tags_never_fails_the_reply_and_the_trace_is_still_ended(
+    monkeypatch, caplog, observation
+):
+    monkeypatch.setattr(Langfuse, "start_observation", lambda *a, **k: observation)
+    with make_assistant(monkeypatch, bedrock=Bedrock(says("שלום")), **tracing_env()) as client:
+        response = client.post(URL, headers=THERAPIST, json={"messages": [user()]})
+
+    assert response.status_code == 200
+    assert response.json()["reply"]
+    assert observation.ended
+    assert "Langfuse tracing failed" in caplog.text
+    assert NOTE_MARKER not in caplog.text
+
+
+def test_trace_of_the_new_tools_with_content_off_has_no_names_or_text(monkeypatch):
+    response, span, everything = traced(
+        monkeypatch,
+        calls(("list_patients", {}), ("patient_overview", {"patient": NAME_ARGUMENT})),
+        calls(("list_patient_sources", {"patient": NAME_ARGUMENT})),
+        calls(("patient_notes_for_summary", {"patient": NAME_ARGUMENT}), ("list_clinic_files", {})),
+        says(ANSWER_MARKER),
+        LANGFUSE_LOG_CONTENT="false",
+    )
+
+    assert response.status_code == 200
+    assert metadata(span, "tools") == [
+        "list_patients",
+        "patient_overview",
+        "list_patient_sources",
+        "patient_notes_for_summary",
+        "list_clinic_files",
+    ]
+    for secret in secrets():
+        assert secret not in everything
+    assert "langfuse.observation.input" not in span.attributes
+    assert "langfuse.observation.output" not in span.attributes

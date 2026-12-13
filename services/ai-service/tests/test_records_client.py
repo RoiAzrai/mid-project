@@ -87,7 +87,12 @@ def test_get_patient():
 def test_list_patients_gives_ids_and_names_only():
     fake = FakeRecords((200, [PATIENT]))
     [patient] = client_for(fake).list_patients(TOKEN)
-    assert patient.model_dump() == {"patient_id": "P1", "display_name": PATIENT["display_name"]}
+    # The gender is the only profile field besides the name; no clinical field reaches the model.
+    assert patient.model_dump() == {
+        "patient_id": "P1",
+        "display_name": PATIENT["display_name"],
+        "gender": None,
+    }
     assert PATIENT["display_name"] not in repr(patient)
     [request] = fake.requests
     assert (request.method, str(request.url)) == ("GET", "http://records.test/patients")
@@ -239,3 +244,25 @@ def test_records_client_never_logs_the_token_or_content(caplog, call, outcome):
     assert TOKEN not in caplog.text
     assert NOTE_TEXT not in caplog.text
     assert PATIENT["display_name"] not in caplog.text
+
+
+def test_saved_brief_gives_only_its_date_and_none_when_there_is_no_brief():
+    fake = FakeRecords((200, {"generated_at": "2026-11-30T09:00:00Z", "status": "ok", "record_sentences": []}))
+    assert client_for(fake).get_saved_brief(TOKEN, "P1").model_dump() == {"generated_at": "2026-11-30T09:00:00Z"}
+    assert fake.requests[0].url.path == "/patients/P1/brief"
+    assert client_for(FakeRecords((404, {"detail": "No brief saved"}))).get_saved_brief(TOKEN, "P1") is None
+
+
+def test_saved_brief_403_is_raised():
+    with pytest.raises(RecordsError) as raised:
+        client_for(FakeRecords((403, {}))).get_saved_brief(TOKEN, "P1")
+    assert raised.value.status == 403
+
+
+def test_clinic_files_have_no_id_and_use_the_callers_token():
+    file = {"id": "x", "name": "a.md", "title": "t", "version": "1", "size": 3, "uploaded_at": "u", "uploaded_by": "b"}
+    fake = FakeRecords((200, [file]))
+    [listed] = client_for(fake).list_clinic_files(TOKEN)
+    assert "id" not in listed.model_dump()
+    [request] = fake.requests
+    assert (request.url.path, request.headers["authorization"]) == ("/clinic/files", f"Bearer {TOKEN}")

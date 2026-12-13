@@ -1,7 +1,8 @@
 """Langfuse: one trace per summary, brief and assistant message.
 
 A tracing failure never fails the request. Transcript, summary, note and brief text are sent only
-with LANGFUSE_LOG_CONTENT on. An assistant message's trace never has content, switch or not.
+with LANGFUSE_LOG_CONTENT on. That includes an assistant message's trace: the messages, the reply,
+every tool call with its arguments and result, and the handbook text. Off, it has metadata only.
 """
 
 import logging
@@ -102,8 +103,10 @@ class BriefTrace:
 
 
 class AssistantTrace:
-    def __init__(self, observation):
+    def __init__(self, observation, prompt_version: str = "", model_id: str | None = None):
         self._observation = observation
+        self._prompt_version = prompt_version
+        self._model_id = model_id
 
     def finish(self, report: AssistantReport, error_type: str | None = None) -> None:
         if self._observation is None:
@@ -132,11 +135,33 @@ class AssistantTrace:
                 output_tokens += brief.output_tokens
             if input_tokens or output_tokens:
                 fields["usage_details"] = {"input": input_tokens, "output": output_tokens}
+            content = report.content  # None unless LANGFUSE_LOG_CONTENT is on
+            if content is not None:
+                metadata["model_id"] = self._model_id
+                metadata["tool_calls"] = content.tool_calls
+                metadata["handbook_chunks"] = content.handbook_chunks
+                fields["input"] = content.messages
+                if content.reply is not None:
+                    fields["output"] = content.reply
             if error_type is not None:
                 metadata["error_type"] = error_type
                 fields["level"] = "ERROR"
             self._observation.update(metadata=metadata, **fields)
-            self._observation.end()
+            self._set_tags(report)
+        except Exception as exc:
+            _warn(exc)
+        finally:
+            try:
+                self._observation.end()
+            except Exception as exc:
+                _warn(exc)
+
+    def _set_tags(self, report) -> None:
+        # Trace tags: no content in them, only the names of what ran. Its own guarded step, so a
+        # failure here never skips end().
+        try:
+            tags = ["assistant", self._prompt_version, *dict.fromkeys(report.tools)]
+            self._observation._otel_span.set_attribute("langfuse.trace.tags", tags)
         except Exception as exc:
             _warn(exc)
 
@@ -145,6 +170,8 @@ class Tracing:
     def __init__(self, settings: Settings, span_exporter: SpanExporter | None = None):
         self._log_content = settings.langfuse_log_content
         self._client = None
+        if self._log_content:
+            logger.warning("Langfuse content tracing ON - synthetic data only")
         public_key = settings.langfuse_public_key
         secret_key = settings.langfuse_secret_key
         # All three, so that traces never go to a host the SDK picks by itself.
@@ -217,7 +244,7 @@ class Tracing:
                 )
             except Exception as exc:
                 _warn(exc)
-        return AssistantTrace(observation)
+        return AssistantTrace(observation, prompt_version, model_id)
 
     def flush(self) -> None:
         self._call("flush")

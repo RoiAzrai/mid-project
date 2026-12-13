@@ -128,19 +128,23 @@ class Setup:
 # Prompt and model call
 
 def test_the_assistant_says_its_name_is_togepy():
-    assert SYSTEM_PROMPT.endswith("\n13. כששואלים מה שמך או מי אתה, ענה: אני Togepy, העוזר האישי של הקליניקה.")
+    assert "\n13. כששואלים מה שמך או מי אתה, ענה: אני Togepy, העוזר האישי של הקליניקה.\n" in SYSTEM_PROMPT
 
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v10`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v11`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
     assert SYSTEM_PROMPT == block.group(1)
     assert "ציין/י את השם המלא" in SYSTEM_PROMPT
-    # A request for a "סיכום" is a request for a brief, not a write the assistant refuses.
-    assert 'בקשה ליצור "סיכום" למטופל/ת היא בקשה לתקציר: הפעל get_patient_brief.' in SYSTEM_PROMPT
+    # A request for a "תקציר" is a brief; a request for a "סיכום" is a draft summary in the chat.
+    assert 'בקשה ל"תקציר" או ל"תקציר לפני פגישה" היא בקשה ל-get_patient_brief.' in SYSTEM_PROMPT
+    assert (
+        '16. כשמבקשים "סיכום" של מטופל/ת או לסכם את הרשומות שלו/ה, הפעל patient_notes_for_summary (ולא get_patient_brief)'
+        in SYSTEM_PROMPT
+    )
 
 
 def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
@@ -151,7 +155,7 @@ def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
     assert call["system"][0] == {"text": SYSTEM_PROMPT}
     assert [b["text"] for b in call["system"][::2]] == [SYSTEM_PROMPT, FORMAT_TEXT]
     assert len(call["system"]) == 3
-    assert call["inferenceConfig"] == {"maxTokens": 1000, "temperature": 0.1}
+    assert call["inferenceConfig"] == {"maxTokens": 1500, "temperature": 0.1}
     assert call["toolConfig"] == TOOL_CONFIG
     specs = {t["toolSpec"]["name"]: t["toolSpec"] for t in TOOL_CONFIG["tools"]}
     assert {name: list(s["inputSchema"]["json"]["properties"]) for name, s in specs.items()} == {
@@ -160,6 +164,11 @@ def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
         "get_patient_brief": ["patient"],
         "search_handbook": ["query"],
         "week_appointments": ["from", "to"],
+        "list_patients": [],
+        "patient_overview": ["patient"],
+        "list_patient_sources": ["patient"],
+        "list_clinic_files": [],
+        "patient_notes_for_summary": ["patient"],
     }
 
 
@@ -597,12 +606,12 @@ def test_tool_round_cap(tmp_path):
     setup = Setup(tmp_path, calls(TODAY))  # the model never stops asking
     reply = setup.run()
     assert reply.reply == ROUND_CAP_MESSAGE
-    assert setup.services.calls().count("GET /slots") == 3
-    assert len(setup.model.calls) == 4
+    assert setup.services.calls().count("GET /slots") == 4
+    assert len(setup.model.calls) == 5
 
 
 def test_the_last_allowed_round_can_still_be_answered(tmp_path):
-    setup = Setup(tmp_path, calls(TODAY), calls(TODAY), calls(TODAY), says("יש פגישה."))
+    setup = Setup(tmp_path, calls(TODAY), calls(TODAY), calls(TODAY), calls(TODAY), says("יש פגישה."))
     assert setup.run().reply == "יש פגישה."
 
 
@@ -894,6 +903,12 @@ def test_assistant_has_no_write_tools(tmp_path):
         "get_patient_brief",
         "search_handbook",
         "week_appointments",
+        # All read-only: they list, count or read, and none of them writes.
+        "list_patients",
+        "patient_overview",
+        "list_patient_sources",
+        "list_clinic_files",
+        "patient_notes_for_summary",
     }
 
 
@@ -1059,8 +1074,8 @@ def test_a_question_without_the_handbook_word_is_not_searched(tmp_path):
 def test_the_handbook_search_is_not_a_tool_round(tmp_path):
     setup = Setup(tmp_path, calls(TODAY))  # the model never stops asking for appointments
     assert setup.run(HANDBOOK_QUESTION).reply == ROUND_CAP_MESSAGE
-    assert len(setup.model.calls) == 4
-    assert setup.services.calls().count("GET /slots") == 3
+    assert len(setup.model.calls) == 5
+    assert setup.services.calls().count("GET /slots") == 4
 
 
 def test_a_handbook_search_that_fails_gives_a_fixed_text_and_no_model_call(tmp_path):

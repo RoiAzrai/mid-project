@@ -75,7 +75,15 @@ class _Range(_NoArguments):
     to: str
 
 
+# The read tools that take a patient's name and need no more than the tool's own call.
+READ_TOOLS = ("patient_overview", "list_patient_sources", "patient_notes_for_summary")
+
 ARGUMENTS = {
+    "list_patients": _NoArguments,
+    "patient_overview": _Patient,
+    "list_patient_sources": _Patient,
+    "patient_notes_for_summary": _Patient,
+    "list_clinic_files": _NoArguments,
     "todays_appointments": _NoArguments,
     "next_appointment": _NoArguments,
     "get_patient_brief": _Patient,
@@ -92,10 +100,21 @@ class _ToolCall:
 
 
 @dataclass
+class AssistantContent:
+    """Message text, tool arguments and results: kept only with LANGFUSE_LOG_CONTENT on (synthetic data)."""
+
+    messages: list[dict] = field(default_factory=list, repr=False)  # the request: role and content
+    tool_calls: list[dict] = field(default_factory=list, repr=False)  # name, arguments, result: in order
+    handbook_chunks: list[str] = field(default_factory=list, repr=False)  # the text of every chunk given to the model
+    reply: str | None = field(default=None, repr=False)  # the final reply, as the caller gets it
+
+
+@dataclass
 class AssistantReport:
     """What a run did, for its trace. It is filled as the run goes, so a failed run has it too.
 
-    Tool names, chunk ids and numbers only: no message, argument, tool result or model text.
+    Tool names, chunk ids and numbers only. `content` is the one exception, and it is None unless
+    LANGFUSE_LOG_CONTENT is on.
     """
 
     tools: list[str] = field(default_factory=list)  # the tools run, in order
@@ -105,6 +124,7 @@ class AssistantReport:
     input_tokens: int = 0
     output_tokens: int = 0
     brief: BriefReport | None = None  # set when get_patient_brief ran
+    content: AssistantContent | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -226,6 +246,7 @@ def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
 class AssistantGraph:
     def __init__(self, settings: Settings, tools: AssistantTools, model: AssistantModel):
         self._max_rounds = settings.assistant_max_tool_rounds
+        self._log_content = settings.langfuse_log_content
         self._tools = tools
         self._model = model
         self._graph = self._build()
@@ -239,6 +260,8 @@ class AssistantGraph:
         today = self._model.today()
         # The digits of the date text count as known, like those of a tool result.
         request = _Request(token, report or AssistantReport(), today, numbers=set(_numbers(today)))
+        if self._log_content:
+            request.report.content = AssistantContent(messages=[m.model_dump() for m in messages])
         # Two steps a round, and room for the rewrite. This wins over the environment.
         config = {"recursion_limit": 2 * self._max_rounds + 20}
         with tracing_context(enabled=False):
@@ -246,6 +269,8 @@ class AssistantGraph:
                 first_search = self._handbook_first(request, messages)
             except (EmbeddingError, HandbookError):
                 # A fixed text, and the model is not asked to answer from the history alone.
+                if request.report.content is not None:
+                    request.report.content.reply = HANDBOOK_UNAVAILABLE
                 return AssistantReply(
                     reply=HANDBOOK_UNAVAILABLE,
                     patient_id=None,
@@ -262,6 +287,8 @@ class AssistantGraph:
         reply, patient = state["reply"].replace('\\"', '"'), request.patient
         if patient and " ".join(patient.patient_name.split()) not in " ".join(reply.split()):
             reply = f"לגבי {patient.patient_name}: {reply}"
+        if request.report.content is not None:
+            request.report.content.reply = reply
         return AssistantReply(
             reply=reply,
             patient_id=patient.patient_id if patient else None,
@@ -315,6 +342,7 @@ class AssistantGraph:
         query = messages[-1].content
         request.report.tools.append("search_handbook")
         result = self._search_handbook(request, query)
+        self._record(request, "search_handbook", {"query": query}, result)
         request.numbers |= _numbers(_values(result)).keys()
         return [
             {
@@ -346,6 +374,7 @@ class AssistantGraph:
         results = []
         for call in state["calls"]:
             result = self._run_tool(request, call)
+            self._record(request, call.name, call.arguments.model_dump(by_alias=True), result)
             request.numbers |= _numbers(_values(result)).keys()
             text = json.dumps(result, ensure_ascii=False)
             results.append(
@@ -355,6 +384,13 @@ class AssistantGraph:
             "messages": [*state["messages"], {"role": "user", "content": results}],
             "rounds": state["rounds"] + 1,
         }
+
+    @staticmethod
+    def _record(request: _Request, name: str, arguments: dict, result: dict) -> None:
+        """For the trace, with content on only."""
+        content = request.report.content
+        if content is not None:
+            content.tool_calls.append({"name": name, "arguments": arguments, "result": result})
 
     def _run_tool(self, request: _Request, call: _ToolCall) -> dict:
         """What the model is told. No internal id is in it."""
@@ -366,6 +402,17 @@ class AssistantGraph:
             return asdict(self._tools.next_appointment(request.token))
         if call.name == "search_handbook":
             return self._search_handbook(request, call.arguments.query)
+        if call.name == "list_patients":
+            return asdict(self._tools.list_patients(request.token))
+        if call.name == "list_clinic_files":
+            return asdict(self._tools.list_clinic_files(request.token))
+        if call.name in READ_TOOLS:
+            outcome = getattr(self._tools, call.name)(request.token, call.arguments.patient)
+            if isinstance(outcome, Refusal):
+                return {"refusal": outcome.message}
+            if isinstance(outcome, Candidates):
+                return {"several_matches": [p.display_name for p in outcome.patients]}
+            return asdict(outcome)
         if call.name == "week_appointments":
             outcome = self._tools.week_appointments(
                 request.token, call.arguments.from_, call.arguments.to
@@ -414,6 +461,8 @@ class AssistantGraph:
             )
             if source not in request.handbook_sources:
                 request.handbook_sources.append(source)
+        if request.report.content is not None:
+            request.report.content.handbook_chunks.extend(chunk.text for chunk in chunks)
         return {
             "chunks": [
                 chunk.model_dump(include={"title", "section", "version", "text"})

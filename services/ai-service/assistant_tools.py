@@ -1,7 +1,9 @@
 """The assistant's tools. Nothing here logs.
 
 No tool takes a therapist id: the token the caller sent goes to the services as it is, and they
-decide whose data it reaches. The only write is the brief the brief graph saves.
+decide whose data it reaches, and a patient is found only in the caller's own list. The only
+write is the brief the brief graph saves. Every other tool reads. Counts are computed here and
+given as numbers: the graph's number check accepts only numbers a tool result holds.
 """
 
 import re
@@ -17,7 +19,13 @@ from brief_graph import BriefGraph, BriefReport
 from config import Settings
 from handbook_loader import HandbookChunk
 from rag_index import HandbookIndex
-from records_client import PatientName, RecordedNote, RecordsClient, RecordsError
+from records_client import (
+    PatientName,
+    RecordedNote,
+    RecordsClient,
+    RecordsError,
+    SourceNote,
+)
 from schemas import MAX_NAMED_PATIENTS, Brief
 
 # The two refusals the assistant prompt names.
@@ -121,6 +129,107 @@ class Refusal:
     message: str
 
 
+@dataclass(frozen=True)
+class PatientEntry:
+    display_name: str = field(repr=False)
+    gender: str | None
+
+
+@dataclass(frozen=True)
+class PatientList:
+    patient_count: int
+    patients: list[PatientEntry]
+
+
+@dataclass(frozen=True)
+class Count:
+    type: str
+    status: str
+    count: int
+
+
+@dataclass(frozen=True)
+class PatientOverview:
+    patient_name: str = field(repr=False)
+    notes_total: int  # written notes, summaries saved from a brief and PDFs; not recordings
+    notes_by_type_and_status: list[Count]
+    recordings_total: int
+    recordings_by_status: list[Count]  # a deleted or withdrawn recording is "deleted"
+    appointments_booked: int
+    appointments_cancelled_by_therapist: int
+    appointments_past: int  # booked, and started before now
+    appointments_upcoming: int
+    first_appointment_date: str | None  # YYYY-MM-DD in APP_TIME_ZONE, booked ones
+    last_appointment_date: str | None
+    first_note_date: str | None  # the first and last source of any type
+    last_note_date: str | None
+    has_brief: bool
+    brief_date: str | None
+
+
+@dataclass(frozen=True)
+class SourceEntry:
+    type: str  # note, recording, summary or pdf
+    status: str  # "deleted" for a deleted or withdrawn recording, and nothing else is given of it
+    date: str  # YYYY-MM-DD
+    approved: bool
+    published: bool
+    description: str | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class PatientSources:
+    patient_name: str = field(repr=False)
+    source_count: int  # all of them, whatever the list shows
+    sources: list[SourceEntry]
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class NoteForSummary:
+    date: str
+    type: str
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class NotesForSummary:
+    patient_name: str = field(repr=False)
+    note_count: int  # the approved notes given below
+    notes: list[NoteForSummary]  # oldest first
+    omitted_count: int  # approved notes left out for room: the oldest ones
+
+
+@dataclass(frozen=True)
+class ClinicFileEntry:
+    name: str
+    title: str
+    version: str
+    size: int
+    uploaded_at: str
+    uploaded_by: str
+
+
+@dataclass(frozen=True)
+class ClinicFiles:
+    file_count: int
+    files: list[ClinicFileEntry]
+
+
+def source_type(note: SourceNote) -> str:
+    """note, recording, summary (a note saved from a brief) or pdf."""
+    if note.type == "audio":
+        return "recording"
+    if note.type == "pdf":
+        return "pdf"
+    return "summary" if note.from_brief else "note"
+
+
+def is_deleted(note: SourceNote) -> bool:
+    """A recording that was withdrawn, or whose files were deleted: its content is never given."""
+    return note.type == "audio" and (note.status == "withdrawn" or note.files_deleted_at is not None)
+
+
 def _utc_text(moment: datetime) -> str:
     """The format of a slot id, which appointments-service compares as text."""
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -159,6 +268,9 @@ class AssistantTools:
         self._max_items = settings.assistant_week_max_items
         self._next_days = settings.assistant_next_appointment_days
         self._invalid_range = invalid_range(self._max_days)
+        self._max_sources = settings.assistant_sources_max_items
+        self._description_chars = settings.assistant_source_description_chars
+        self._summary_chars = settings.assistant_summary_max_chars
 
     def todays_appointments(self, token: str) -> TodaysAppointments:
         today = self._clock().astimezone(self._time_zone).date()
@@ -291,6 +403,131 @@ class AssistantTools:
                 return Refusal(NO_ACCESS)
             raise
         return PatientBrief(patient_id, matches[0].display_name, brief)
+
+    def _local_date(self, stamp: str) -> str:
+        """The date of a UTC timestamp string in APP_TIME_ZONE, as YYYY-MM-DD."""
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        return moment.astimezone(self._time_zone).date().isoformat()
+
+    def _resolve(self, token: str, patient: str) -> PatientName | Candidates | Refusal:
+        """One of the caller's own patients, the candidates when several match, or "not found"."""
+        matches = _match(patient, self._records.list_patients(token))
+        if not matches:
+            return Refusal(NOT_FOUND)
+        return matches[0] if len(matches) == 1 else Candidates(matches)
+
+    def list_patients(self, token: str) -> PatientList:
+        patients = self._records.list_patients(token)
+        return PatientList(
+            len(patients), [PatientEntry(p.display_name, p.gender) for p in patients]
+        )
+
+    def patient_overview(self, token: str, patient: str) -> PatientOverview | Candidates | Refusal:
+        found = self._resolve(token, patient)
+        if not isinstance(found, PatientName):
+            return found
+        try:
+            notes = self._records.list_source_notes(token, found.patient_id)
+            brief = self._records.get_saved_brief(token, found.patient_id)
+        except RecordsError as exc:
+            if exc.status == 403:
+                return Refusal(NO_ACCESS)
+            raise
+        appointments = self._appointments.list_patient_appointments(token, found.patient_id)
+        now = self._clock()
+        booked = sorted(a.start_time for a in appointments if a.status == "booked")
+        local_days = [t.astimezone(self._time_zone).date().isoformat() for t in booked]
+        written = Counter(
+            (source_type(n), n.status) for n in notes if n.type != "audio"
+        )
+        recordings = Counter("deleted" if is_deleted(n) else n.status for n in notes if n.type == "audio")
+        dates = sorted(self._local_date(n.created_at) for n in notes)
+        return PatientOverview(
+            patient_name=found.display_name,
+            notes_total=sum(written.values()),
+            notes_by_type_and_status=[Count(t, st, c) for (t, st), c in sorted(written.items())],
+            recordings_total=sum(recordings.values()),
+            recordings_by_status=[Count("recording", st, c) for st, c in sorted(recordings.items())],
+            appointments_booked=len(booked),
+            appointments_cancelled_by_therapist=sum(a.status == "cancelled" for a in appointments),
+            appointments_past=sum(t <= now for t in booked),
+            appointments_upcoming=sum(t > now for t in booked),
+            first_appointment_date=local_days[0] if local_days else None,
+            last_appointment_date=local_days[-1] if local_days else None,
+            first_note_date=dates[0] if dates else None,
+            last_note_date=dates[-1] if dates else None,
+            has_brief=brief is not None,
+            brief_date=self._local_date(brief.generated_at) if brief else None,
+        )
+
+    def list_patient_sources(self, token: str, patient: str) -> PatientSources | Candidates | Refusal:
+        found = self._resolve(token, patient)
+        if not isinstance(found, PatientName):
+            return found
+        try:
+            notes = self._records.list_source_notes(token, found.patient_id)
+        except RecordsError as exc:
+            if exc.status == 403:
+                return Refusal(NO_ACCESS)
+            raise
+        entries = []
+        for n in sorted(notes, key=lambda n: n.created_at):
+            kind = source_type(n)
+            if is_deleted(n):
+                # Only that it was deleted: not its status, text or publication.
+                entries.append(SourceEntry(kind, "deleted", self._local_date(n.created_at), False, False, None))
+                continue
+            text = " ".join((n.text or "").split())[: self._description_chars]
+            entries.append(
+                SourceEntry(
+                    kind, n.status, self._local_date(n.created_at), n.status == "approved", n.published, text or None
+                )
+            )
+        return PatientSources(
+            found.display_name, len(entries), entries[: self._max_sources], len(entries) > self._max_sources
+        )
+
+    def patient_notes_for_summary(
+        self, token: str, patient: str
+    ) -> NotesForSummary | Candidates | Refusal:
+        """The approved notes' text for the model to summarize in the chat. Nothing is saved.
+        Only approved notes: a draft, a failed or withdrawn recording and an AI text saved from a brief are not."""
+        found = self._resolve(token, patient)
+        if not isinstance(found, PatientName):
+            return found
+        try:
+            notes = self._records.list_source_notes(token, found.patient_id)
+        except RecordsError as exc:
+            if exc.status == 403:
+                return Refusal(NO_ACCESS)
+            raise
+        approved = sorted(
+            (
+                n
+                for n in notes
+                if n.status == "approved" and n.text and not n.from_brief and not is_deleted(n)
+            ),
+            key=lambda n: n.created_at,
+        )
+        kept: list[NoteForSummary] = []
+        room = self._summary_chars
+        for n in reversed(approved):  # the newest first, so the oldest are the ones left out
+            if kept and len(n.text) > room:
+                break  # a note is given whole, or not at all; only the newest may be cut
+            text = n.text[:room]
+            room -= len(text)
+            kept.append(NoteForSummary(self._local_date(n.created_at), source_type(n), text))
+        kept.reverse()
+        return NotesForSummary(found.display_name, len(kept), kept, len(approved) - len(kept))
+
+    def list_clinic_files(self, token: str) -> ClinicFiles:
+        files = self._records.list_clinic_files(token)
+        return ClinicFiles(
+            len(files),
+            [ClinicFileEntry(f.name, f.title, f.version, f.size, f.uploaded_at, f.uploaded_by) for f in files],
+        )
 
     def patients_named(self, token: str, *texts: str) -> list[PatientName]:
         """The caller's patients whose full name is in `texts`, as whole words, the first one

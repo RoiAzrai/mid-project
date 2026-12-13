@@ -57,6 +57,12 @@ EOF
   echo "RECORDS_URL=http://localhost:8002"
   echo "APPOINTMENTS_URL=http://localhost:8001"
   echo "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
+  # Content tracing for the Langfuse Cloud project: synthetic data only, APP_ENV=dev here. It sends
+  # nothing until you add the three keys below by hand (they are never written by this script).
+  echo "LANGFUSE_LOG_CONTENT=true"
+  echo "# LANGFUSE_PUBLIC_KEY=<your Langfuse public key>"
+  echo "# LANGFUSE_SECRET_KEY=<your Langfuse secret key>"
+  echo "# LANGFUSE_HOST=<your Langfuse region URL>"
 } >"$AI"
 
 {
