@@ -186,7 +186,9 @@ def test_a_records_failure_is_502_after_the_allowed_tries(monkeypatch, call, out
     response = post(monkeypatch, records=records)
 
     assert_failed(response)
-    assert [made for made, _ in records.calls].count(call) == tries
+    # A write (PUT) is never tried again, so a 5xx or timeout on it is one call.
+    expected = 1 if call.startswith("PUT") else tries
+    assert [made for made, _ in records.calls].count(call) == expected
 
 
 @pytest.mark.parametrize(

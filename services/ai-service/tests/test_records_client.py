@@ -170,7 +170,8 @@ def test_records_5xx_or_timeout_is_tried_service_max_tries_times(monkeypatch, ca
     with pytest.raises(RecordsError) as excinfo:
         call(client_for(fake))
     assert excinfo.value.status == status
-    assert len(fake.requests) == 3
+    # Only a read is tried again; the PUT of a brief is a write and is sent once.
+    assert len(fake.requests) == (1 if call is CALLS["save_brief"] else 3)
 
 
 def test_a_retry_can_succeed():

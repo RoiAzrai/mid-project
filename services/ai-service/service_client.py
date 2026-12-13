@@ -12,6 +12,8 @@ from config import Settings
 
 T = TypeVar("T")
 
+SUCCESS_STATUSES = (200, 201, 204)
+
 
 class ServiceError(Exception):
     """The call failed. `status` is what the service answered, or None without an answer."""
@@ -49,10 +51,12 @@ class ServiceClient:
         params: dict | None = None,
         json: dict | None = None,
     ) -> bytes:
-        """The body of a 200. A 5xx, a timeout or no connection is tried again; nothing else is."""
+        """The body of a 200, 201 or 204. A GET with a 5xx, a timeout or no connection is tried
+        again; a write (POST, PUT, PATCH, DELETE) is sent once, so it can never run twice."""
         if not self._configured:
             raise self.error()
-        for _ in range(self._max_tries):
+        tries = self._max_tries if method.upper() == "GET" else 1
+        for _ in range(tries):
             status = None
             try:
                 response = self._client.request(
@@ -65,7 +69,7 @@ class ServiceClient:
             except httpx.TransportError:  # includes every timeout
                 pass
             else:
-                if response.status_code == 200:
+                if response.status_code in SUCCESS_STATUSES:
                     return response.content
                 status = response.status_code
                 if not response.is_server_error:
