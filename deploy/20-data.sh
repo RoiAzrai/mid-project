@@ -54,6 +54,8 @@ fi
 
 create_appointments_table
 
+create_actions_table
+
 # --- S3 bucket ---
 owner=(--expected-bucket-owner "$EXPECTED_ACCOUNT_ID")
 if exists '\(404\)|Not Found|NoSuchBucket' aws s3api head-bucket --bucket "$BUCKET" "${owner[@]}"; then

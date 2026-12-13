@@ -252,6 +252,11 @@ check "app.env.ec2 table names match lib.sh" bash -c '
     [ -n "$lib" ] && [ "$lib" = "$env" ] || exit 1
   done
   [ "$(sed -n "s/^readonly APPOINTMENTS_INDEX=//p" "$1/lib.sh" | tr -d "\"")" = "$(sed -n "s/^APPOINTMENTS_PATIENT_INDEX=//p" "$1/app.env.ec2")" ]' _ "$DEPLOY"
+# shellcheck disable=SC2016
+check "app.env.ec2 and .env.example name the assistant actions table, the one in lib.sh" bash -c '
+  lib=$(sed -n "s/^readonly ACTIONS_TABLE=//p" "$1/lib.sh" | tr -d "\""); [ "$lib" = therabrief-assistant-actions ] &&
+  [ "$(sed -n "s/^ASSISTANT_ACTIONS_TABLE=//p" "$1/app.env.ec2")" = "$lib" ] &&
+  grep -q "^ASSISTANT_ACTIONS_TABLE=." "$1/../.env.example"' _ "$DEPLOY"
 check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET|SUMMARY_SERVICE_SECRET|LANGFUSE_PUBLIC_KEY|LANGFUSE_SECRET_KEY)=' '$DEPLOY/app.env.ec2'"
 
 # M7: the recording flow's settings, on the instance and in the Compose example.
@@ -395,6 +400,12 @@ check "instance policy: delete only recordings, transcripts and clinic handbook 
 check "instance policy: Query on the notes processing-index" json_check "$POLICY" \
   '[listify(s["Action"]) for s in st if "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes/index/processing-index" in listify(s["Resource"])]
    == [["dynamodb:Query"]]'
+check "instance policy: the assistant actions table gets Get, Put, Update and Query, and nothing else" json_check "$POLICY" \
+  '[(sorted(listify(s["Action"])), listify(s["Resource"])) for s in st if any("therabrief-assistant-actions" in r for r in listify(s["Resource"]))]
+   == [(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+        ["arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-assistant-actions"])]'
+check "instance policy: no DeleteItem on the assistant actions table" json_check "$POLICY" \
+  'not any("dynamodb:DeleteItem" in listify(s["Action"]) and any("therabrief-assistant-actions" in r for r in listify(s["Resource"])) for s in st)'
 check "instance policy: reads exactly the two app secrets" json_check "$POLICY" \
   'sorted(r for s in st if "secretsmanager:GetSecretValue" in listify(s["Action"]) for r in listify(s["Resource"])) == [
      "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/app-secrets-??????",
@@ -404,6 +415,10 @@ check "instance policy: no Scan or wildcard action, DeleteItem only on the notes
   'not any(a == "dynamodb:Scan" or a.endswith("*") for a in actions)
    and [(listify(s["Action"]), listify(s["Resource"])) for s in st if "dynamodb:DeleteItem" in listify(s["Action"])]
    == [(["dynamodb:DeleteItem"], ["arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-notes"])]'
+check "deployer policy: time to live actions only on therabrief-* tables" json_check "$DEPLOY/iam/deployer-policy.json" \
+  '[s["Resource"] for s in st if any(a.startswith("dynamodb:") and "TimeToLive" in a for a in listify(s["Action"]))]
+   == ["arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-*"]
+   and {a for a in actions if "TimeToLive" in a} == {"dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive"}'
 check "the deployer policy never reads a secret" json_check "$DEPLOY/iam/deployer-policy.json" \
   '"secretsmanager:GetSecretValue" not in actions and not any(a in ("secretsmanager:*", "*") for a in actions)'
 check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
@@ -517,7 +532,15 @@ done
 
 deploy 20-data.sh empty 1
 check "20-data dry run: no change made" log_has_no_changes
-check "20-data prints 3 create-table" [ "$(grep -c 'create-table' "$TMP/out")" -eq 3 ]
+check "20-data prints 4 create-table" [ "$(grep -c 'create-table' "$TMP/out")" -eq 4 ]
+check "20-data creates the assistant actions table: therapist_id HASH, proposal_id RANGE, pay per request" \
+  grep -Eq 'create-table --table-name therabrief-assistant-actions --billing-mode PAY_PER_REQUEST .*AttributeName=therapist_id,AttributeType=S AttributeName=proposal_id,AttributeType=S --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=proposal_id,KeyType=RANGE' "$TMP/out"
+check "20-data creates the assistant actions table without an index" bash -c \
+  "! grep 'create-table --table-name therabrief-assistant-actions' '$TMP/out' | grep -q 'global-secondary-indexes'"
+check "20-data turns on time to live on expires_at of the actions table" \
+  grep -q 'update-time-to-live --table-name therabrief-assistant-actions --time-to-live-specification Enabled=true,AttributeName=expires_at' "$TMP/out"
+check "20-data turns on time to live on no other table" bash -c \
+  "[ \"\$(grep -c 'update-time-to-live' '$TMP/out')\" -eq 1 ]"
 for want in "AttributeName=sk,AttributeType=S" "patient-index" "PAY_PER_REQUEST" "create-bucket" \
   "BlockPublicAcls=true" "AES256" "aws:SecureTransport" "http://localhost:8080" "https://therabrief.oz-ai.click" "AbortIncompleteMultipartUpload" \
   "create-secret" "--secret-string file://"; do
@@ -856,7 +879,7 @@ check "teardown never deletes a transcription job that is not therabrief-*" bash
 check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
 check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
 check "teardown deletes the app secret too" out_has "delete-secret --secret-id therabrief/dev/app-secrets"
-check "teardown dry run prints 3 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 3 ]
+check "teardown dry run prints 4 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 4 ]
 
 deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
 check "teardown --yes with the wrong account id is refused" \

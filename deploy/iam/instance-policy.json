@@ -17,6 +17,12 @@
       ]
     },
     {
+      "Sid": "AssistantActionsTable",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-assistant-actions"
+    },
+    {
       "Sid": "NotesProcessingIndex",
       "Effect": "Allow",
       "Action": "dynamodb:Query",
