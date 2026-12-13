@@ -437,3 +437,61 @@ def test_tests_use_fake_aws_credentials(aws):
     assert os.environ["AWS_SHARED_CREDENTIALS_FILE"] == os.devnull
     assert os.environ["AWS_CONFIG_FILE"] == os.devnull
     assert "AWS_PROFILE" not in os.environ
+
+
+# --- the therapist's view of one patient's appointments ----------------------------------
+
+PATIENT_APPOINTMENTS = "/therapist/patients/P1/appointments"
+
+
+def test_therapist_lists_appointments_with_one_patient_200(client, table):
+    past = seed(table, at(-3), status="booked", patient_id="P1")
+    later, sooner = new_slot(client, at(9)), new_slot(client, at(7))
+    for slot_id in (later, sooner):
+        book(client, slot_id)
+    book(client, new_slot(client, at(8)), patient("P2"))
+    new_slot(client, at(10))
+    response = client.get(PATIENT_APPOINTMENTS, headers=therapist())
+    assert response.status_code == 200
+    assert response.json() == [
+        {"start_time": start, "status": "booked"} for start in (past, sooner, later)
+    ]
+
+
+def test_therapist_sees_a_withdrawn_appointment_as_cancelled(client, table):
+    slot_id = new_slot(client)
+    book(client, slot_id)
+    withdraw(client, slot_id)
+    response = client.get(PATIENT_APPOINTMENTS, headers=therapist())
+    assert response.json() == [{"start_time": slot_id, "status": "cancelled"}]
+
+
+def test_therapist_does_not_see_another_therapists_appointments_with_that_id(client, table):
+    mine = new_slot(client, at(7))
+    book(client, mine)
+    seed(table, at(8), therapist_id="dev-t2", status="booked", patient_id="P1")
+    assert [i["start_time"] for i in client.get(PATIENT_APPOINTMENTS, headers=therapist()).json()] == [mine]
+    # The other therapist asking for the same id gets only theirs.
+    other = client.get(PATIENT_APPOINTMENTS, headers=therapist("dev-t2")).json()
+    assert [i["start_time"] for i in other] == [at(8)]
+
+
+def test_patient_with_no_appointments_gets_an_empty_list_200(client, table):
+    response = client.get("/therapist/patients/NOBODY/appointments", headers=therapist())
+    assert (response.status_code, response.json()) == (200, [])
+
+
+def test_patient_appointments_for_therapist_without_token_401(client, table):
+    for headers in ({}, {"Authorization": "Bearer garbage"}):
+        assert client.get(PATIENT_APPOINTMENTS, headers=headers).status_code == 401
+
+
+def test_patient_cannot_use_the_therapist_appointments_route_403(client, table):
+    book(client, new_slot(client))
+    response = client.get(PATIENT_APPOINTMENTS, headers=patient())
+    assert (response.status_code, response.json()) == (403, {"detail": "Forbidden"})
+
+
+def test_patient_id_with_odd_characters_is_422(client, table):
+    response = client.get("/therapist/patients/a.b/appointments", headers=therapist())
+    assert response.status_code == 422
