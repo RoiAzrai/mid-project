@@ -239,24 +239,27 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
   );
 }
 
-/** A patient's page, or the same page asked to prepare a brief. New tabs, to keep the conversation. */
+/** One compact row per patient: the name, then the patient page and a brief. New tabs, to keep the conversation. */
 function NextActions({ patientId, name }: { patientId: string; name: string }) {
   const href = `/therapist/patients/${patientId}`;
   return (
-    <div className={styles.actionRow}>
-      <a href={href} target="_blank" rel="noopener" title={`לדף של ${name}`} className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}>
-        <span className={styles.actionLabel}>לדף של {name}</span>
+    <div className={styles.patientRow}>
+      <span className={styles.patientName} title={name}>
+        {name}
+      </span>
+      <a href={href} target="_blank" rel="noopener" aria-label={`לדף של ${name}`} title={`לדף של ${name}`} className={styles.miniAction}>
+        דף
       </a>
       <a
         href={href}
         target="_blank"
         rel="noopener"
-        className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}
+        className={styles.miniAction}
         aria-label={`הכנת תקציר ל${name}`}
         title={`הכנת תקציר ל${name}`}
         onClick={() => putBriefRequest(patientId, "create")}
       >
-        <span className={styles.actionLabel}>הכנת תקציר</span>
+        תקציר
       </a>
     </div>
   );

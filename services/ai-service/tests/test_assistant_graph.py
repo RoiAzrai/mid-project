@@ -24,6 +24,7 @@ from assistant_fakes import (
     slot,
 )
 from botocore.exceptions import ClientError
+from pydantic import ValidationError
 from brief_fakes import BRIEF_ENV, HANDBOOK, FakeModel, draft, sentence
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
@@ -1318,11 +1319,19 @@ def test_patients_come_in_order_of_appearance_without_duplicates(tmp_path):
     assert named(reply) == [("P3", YOAV), ("P2", DANA_COHEN), ("P1", DANA_LEVI)]
 
 
-def test_at_most_three_patients_are_returned(tmp_path):
-    names = ["אורי בדוי", "גל בדוי", "טל בדוי", "רון בדוי"]
+def test_at_most_twelve_patients_are_returned(tmp_path):
+    names = [f"מטופל{chr(0x5d0 + n)} בדוי" for n in range(13)]
     services = Services(patients={"dev-t1": {f"P{n}": name for n, name in enumerate(names)}})
     reply = Setup(tmp_path, says(", ".join(names)), services=services).run()
-    assert [p.display_name for p in reply.patients] == names[:3]
+    assert [p.display_name for p in reply.patients] == names[:12]
+
+
+def test_a_reply_with_thirteen_patients_is_rejected_by_the_schema():
+    patients = [{"patient_id": f"P{n}", "display_name": "x"} for n in range(13)]
+    kwargs = {"reply": "r", "patient_id": None, "brief": None, "handbook_sources": []}
+    assert len(AssistantReply(**kwargs, patients=patients[:12]).patients) == 12
+    with pytest.raises(ValidationError):
+        AssistantReply(**kwargs, patients=patients)
 
 
 def test_another_therapists_patient_is_never_returned(tmp_path):
