@@ -17,6 +17,7 @@ const dictation = (over: Partial<SpeechInput> = {}): SpeechInput => ({
   listening: false,
   seconds: 0,
   error: null,
+  audioStarted: false,
   start: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),

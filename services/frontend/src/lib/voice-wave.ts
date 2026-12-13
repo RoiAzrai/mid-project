@@ -17,6 +17,10 @@ export type VoiceEnv = {
   reducedMotion: boolean;
 };
 
+/** Android Chrome gives the microphone to one user at a time: a second stream next to the speech recognition
+ * can starve it (it hears nothing, with no error). There the strip is only a made-up wave. */
+export const isAndroid = (userAgent: string): boolean => /Android/i.test(userAgent);
+
 export type WaveFrame = {
   /** Level 0..1 of each bar, the newest first. Missing bars are silence. */
   levels: readonly number[];
@@ -71,8 +75,22 @@ export function barRects(frame: WaveFrame, width: number, height: number, rtl: b
   return bars;
 }
 
-/** Starts the strip. `capacity` is how many bars fit; `draw` paints a frame. Returns the stop function. */
-export function startVoiceWave({ env, capacity, draw }: { env: VoiceEnv; capacity: () => number; draw: (frame: WaveFrame) => void }): () => void {
+/**
+ * Starts the strip. `capacity` is how many bars fit; `draw` paints a frame. Returns the stop function.
+ * `microphone: false` never opens a stream: the strip is the made-up wave (Android, or until the recognition
+ * has the microphone).
+ */
+export function startVoiceWave({
+  env,
+  capacity,
+  draw,
+  microphone = true,
+}: {
+  env: VoiceEnv;
+  capacity: () => number;
+  draw: (frame: WaveFrame) => void;
+  microphone?: boolean;
+}): () => void {
   let stopped = false;
   let handle = 0;
   let stream: MediaStream | null = null;
@@ -155,7 +173,8 @@ export function startVoiceWave({ env, capacity, draw }: { env: VoiceEnv; capacit
     handle = env.requestAnimationFrame(tick);
   }
 
-  void open();
+  if (microphone) void open();
+  else simulated = true;
   handle = env.requestAnimationFrame(tick);
 
   return () => {
