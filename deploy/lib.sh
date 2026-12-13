@@ -29,7 +29,9 @@ readonly NOTES_TABLE="therabrief-notes"
 readonly NOTES_INDEX="processing-index"
 readonly APPOINTMENTS_TABLE="therabrief-appointments"
 readonly APPOINTMENTS_INDEX="patient-index"
-readonly -a TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE")
+readonly ACTIONS_TABLE="therabrief-assistant-actions"
+readonly ACTIONS_TTL_ATTRIBUTE="expires_at"
+readonly -a TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE" "$ACTIONS_TABLE")
 readonly SECRET_NAME="therabrief/dev/dev-jwt-secret"
 readonly APP_SECRET_NAME="therabrief/dev/app-secrets"
 readonly BUCKET_PREFIX="therabrief-files"
@@ -219,6 +221,32 @@ create_appointments_table() {
     AttributeName=patient_id,AttributeType=S \
     --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=start_time,KeyType=RANGE \
     --global-secondary-indexes "[{\"IndexName\":\"$APPOINTMENTS_INDEX\",\"KeySchema\":[{\"AttributeName\":\"patient_id\",\"KeyType\":\"HASH\"},{\"AttributeName\":\"start_time\",\"KeyType\":\"RANGE\"}],\"Projection\":{\"ProjectionType\":\"ALL\"}}]"
+}
+
+# enable_ttl TABLE ATTRIBUTE: turns on the time-to-live attribute (epoch seconds) unless it is already on or
+# being turned on (DynamoDB refuses a second enable). On a table that does not exist yet (a dry run on an
+# empty account) the command is only printed.
+enable_ttl() {
+  local name=$1 attribute=$2 status=""
+  if exists ResourceNotFoundException aws dynamodb describe-table --table-name "$name"; then
+    status=$(lookup aws dynamodb describe-time-to-live --table-name "$name" \
+      --query TimeToLiveDescription.TimeToLiveStatus --output text)
+  fi
+  if [[ $status == ENABLED || $status == ENABLING ]]; then
+    info "time to live on $name is $status"
+    return
+  fi
+  run aws dynamodb update-time-to-live --table-name "$name" \
+    --time-to-live-specification "Enabled=true,AttributeName=$attribute"
+}
+
+# Wave 2: the assistant's pending proposals and action log. Keys and timestamps only (ids, action type,
+# status): no free text, no patient names. Rows expire through the expires_at attribute.
+create_actions_table() {
+  ensure_table "$ACTIONS_TABLE" \
+    --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=proposal_id,AttributeType=S \
+    --key-schema AttributeName=therapist_id,KeyType=HASH AttributeName=proposal_id,KeyType=RANGE
+  enable_ttl "$ACTIONS_TABLE" "$ACTIONS_TTL_ATTRIBUTE"
 }
 
 # --- Shared lookups ------------------------------------------------------------------------------

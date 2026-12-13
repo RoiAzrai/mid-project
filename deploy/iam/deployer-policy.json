@@ -102,7 +102,8 @@
       "Effect": "Allow",
       "Action": [
         "dynamodb:CreateTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable",
-        "dynamodb:TagResource", "dynamodb:ListTagsOfResource"
+        "dynamodb:TagResource", "dynamodb:ListTagsOfResource",
+        "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive"
       ],
       "Resource": "arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-*"
     },

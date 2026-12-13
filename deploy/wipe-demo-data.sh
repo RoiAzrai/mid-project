@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wipes the demo data on the dev instance so seed-demo can reseed from scratch. The three app tables are
+# Wipes the demo data on the dev instance so seed-demo can reseed from scratch. The four app tables are
 # deleted and created again with the definitions of 20-data.sh (same names, keys, indexes and billing).
 # The S3 objects under the three prefixes below are deleted; nothing else in the bucket is. Never clinic/
 # (the clinic handbook stays), never the bucket, the secret, IAM, or the dev users file.
@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib.sh"
 
 # The only S3 prefixes this script may delete. Exact matches: anything else is refused.
 readonly -a WIPE_S3_PREFIXES=("audio/" "transcripts/" "pdf/")
-readonly -a WIPE_TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE")
+readonly -a WIPE_TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE" "$ACTIONS_TABLE")
 
 # True only for one of the allowlisted prefixes. clinic/ is refused by name as well.
 s3_prefix_allowed() {
@@ -97,6 +97,7 @@ main() {
   create_patients_table
   create_notes_table
   create_appointments_table
+  create_actions_table
   if ! is_dry; then
     for name in "${WIPE_TABLES[@]}"; do
       wait_table_active "$name"

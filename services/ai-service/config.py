@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     assistant_summary_max_chars: int = Field(30_000, gt=0)
     # next_appointment: how many days ahead it looks.
     assistant_next_appointment_days: int = Field(30, gt=0)
+    # Wave 2: the DynamoDB table of the assistant's pending proposals and action log.
+    assistant_actions_table: str | None = None
     # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
     handbook_service_secret: SecretStr | None = None
     handbook_fetch_timeout_seconds: float = Field(5, gt=0)

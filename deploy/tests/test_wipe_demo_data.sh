@@ -18,7 +18,7 @@ ACCT=$(printf '%012d' 0)
 OTHER_ACCT=$(printf '%012d' 1)
 BUCKET="therabrief-files-$ACCT-us-east-1"
 
-# --- Fake aws: a table is present while its marker file exists; a fresh account has all three -----
+# --- Fake aws: a table is present while its marker file exists; a fresh account has all four -----
 mkdir -p "$TMP/bin" "$TMP/state"
 cat >"$TMP/bin/aws" <<'FAKE'
 #!/usr/bin/env bash
@@ -70,7 +70,7 @@ ENV
 fresh_account() {
   rm -f "$TMP/state"/has-*
   local t
-  for t in therabrief-patients therabrief-notes therabrief-appointments; do : >"$TMP/state/has-$t"; done
+  for t in therabrief-patients therabrief-notes therabrief-appointments therabrief-assistant-actions; do : >"$TMP/state/has-$t"; done
 }
 # wipe [VAR=value...]: runs the script with DRY_RUN and CONFIRM_WIPE unset, then the settings given.
 wipe() {
@@ -116,9 +116,10 @@ fi
 # --- 2. Dry run by default: counts are printed, nothing is changed --------------------------------
 wipe
 check "a dry run exits 0" [ "$?" -eq 0 ]
-check "a dry run prints the item counts of the three tables" bash -c "
+check "a dry run prints the item counts of the four tables" bash -c "
   grep -Fq 'therabrief-notes: 7 items' '$TMP/out' && grep -Fq 'therabrief-patients: 7 items' '$TMP/out' &&
-  grep -Fq 'therabrief-appointments: 7 items' '$TMP/out'"
+  grep -Fq 'therabrief-appointments: 7 items' '$TMP/out' &&
+  grep -Fq 'therabrief-assistant-actions: 7 items' '$TMP/out'"
 check "a dry run prints the object counts of the three prefixes" bash -c "
   grep -Fq 's3://$BUCKET/audio/: 2 objects' '$TMP/out' && grep -Fq 's3://$BUCKET/pdf/: 2 objects' '$TMP/out'"
 check "a dry run prints the delete it would do" \
@@ -143,15 +144,17 @@ check "root: nothing is deleted" log_has_no_change
 # --- 4. The real run: each table deleted and created again, the three prefixes deleted -------------
 wipe DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
 check "a real run exits 0" [ "$?" -eq 0 ]
-check "a real run deletes each of the three tables once" bash -c "
-  [ \"\$(grep -c '^dynamodb delete-table ' '$TMP/log')\" -eq 3 ]"
-check "a real run creates the three tables in the order of 20-data.sh" bash -c "
+check "a real run deletes each of the four tables once" bash -c "
+  [ \"\$(grep -c '^dynamodb delete-table ' '$TMP/log')\" -eq 4 ]"
+check "a real run creates the four tables in the order of 20-data.sh" bash -c "
   grep '^dynamodb create-table ' '$TMP/log' | awk '{print \$4}' | paste -sd, - |
-  grep -qx 'therabrief-patients,therabrief-notes,therabrief-appointments'"
+  grep -qx 'therabrief-patients,therabrief-notes,therabrief-appointments,therabrief-assistant-actions'"
 check "a real run waits until each table and its index are ACTIVE" bash -c "
-  [ \"\$(grep -c 'describe-table .*TableStatus' '$TMP/log')\" -eq 9 ] &&
-  [ \"\$(grep -c 'describe-table .*IndexStatus' '$TMP/log')\" -eq 9 ]"
-check "a real run ends with the three tables ACTIVE, and says so" out_has "therabrief-appointments and its indexes are ACTIVE"
+  [ \"\$(grep -c 'describe-table .*TableStatus' '$TMP/log')\" -eq 12 ] &&
+  [ \"\$(grep -c 'describe-table .*IndexStatus' '$TMP/log')\" -eq 12 ]"
+check "a real run ends with the four tables ACTIVE, and says so" out_has "therabrief-assistant-actions and its indexes are ACTIVE"
+check "a real run turns time to live on again for the actions table" bash -c "
+  grep -Fq 'dynamodb update-time-to-live --table-name therabrief-assistant-actions --time-to-live-specification Enabled=true,AttributeName=expires_at' '$TMP/log'"
 check "a real run deletes exactly the three allowlisted prefixes" bash -c "
   [ \"\$(grep -c '^s3 rm ' '$TMP/log')\" -eq 3 ] &&
   grep -Fq 's3 rm s3://$BUCKET/audio/ --recursive' '$TMP/log' &&
@@ -169,8 +172,8 @@ wipe DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
 check "a second real run exits 0" [ "$?" -eq 0 ]
 rm -f "$TMP/state"/has-*
 wipe DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
-check "a run with no tables creates the three and deletes none" bash -c "
-  [ \"\$(grep -c '^dynamodb create-table ' '$TMP/log')\" -eq 3 ] && [ \"\$(grep -c '^dynamodb delete-table ' '$TMP/log')\" -eq 0 ]"
+check "a run with no tables creates the four and deletes none" bash -c "
+  [ \"\$(grep -c '^dynamodb create-table ' '$TMP/log')\" -eq 4 ] && [ \"\$(grep -c '^dynamodb delete-table ' '$TMP/log')\" -eq 0 ]"
 check "a run with no tables exits 0 and says the tables are gone" out_has "is already gone"
 
 # --- 6. Named: the S3 allowlist refuses clinic/ and everything that is not exactly allowlisted -----
