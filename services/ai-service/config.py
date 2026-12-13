@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     aws_region: str | None = None
     bedrock_chat_model_id: str | None = None
     bedrock_timeout_seconds: float = Field(45, gt=0)
-    summary_max_tokens: int = Field(2000, gt=0)
+    summary_max_tokens: int = Field(4000, gt=0)
     summary_temperature: float = Field(0.2, ge=0, le=1)
     summary_max_transcript_chars: int = Field(150_000, gt=0)
     # Tracing is on only with all three. Content (transcript and summary text) is masked.
@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # BRIEF_NEWEST_NOTES is also how many of the newest notes the brief must cite.
     brief_records_max_chars: int = Field(60_000, gt=0)
     brief_newest_notes: int = Field(3, gt=0)
-    assistant_max_tokens: int = Field(1500, gt=0)
+    assistant_max_tokens: int = Field(2500, gt=0)
     assistant_temperature: float = Field(0.1, ge=0, le=1)
     assistant_max_tool_rounds: int = Field(4, gt=0)
     assistant_max_messages: int = Field(12, gt=0)

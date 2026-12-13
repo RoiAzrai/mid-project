@@ -163,7 +163,7 @@ def test_summary_settings_have_the_approved_defaults():
     settings = create_app().state.settings
     assert settings.summary_service_secret is None
     assert settings.bedrock_timeout_seconds == 45
-    assert settings.summary_max_tokens == 2000
+    assert settings.summary_max_tokens == 4000
     assert settings.summary_temperature == 0.2
     assert settings.summary_max_transcript_chars == 150_000
     assert settings.langfuse_log_content is False
@@ -183,7 +183,7 @@ def test_brief_and_assistant_settings_are_optional_with_the_approved_defaults():
     assert (settings.brief_max_tokens, settings.brief_temperature) == (5000, 0.2)
     assert not hasattr(settings, "brief_top_k")
     assert (settings.brief_records_max_chars, settings.brief_newest_notes) == (60_000, 3)
-    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (1500, 0.1)
+    assert (settings.assistant_max_tokens, settings.assistant_temperature) == (2500, 0.1)
     assert (settings.assistant_max_tool_rounds, settings.assistant_max_messages) == (4, 12)
 
 

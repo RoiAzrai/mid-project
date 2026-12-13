@@ -32,11 +32,12 @@ from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 from appointments_client import AppointmentsClient, AppointmentsError
 from assistant_graph import (
     HANDBOOK_UNAVAILABLE,
-    INVALID_CALL_MESSAGE,
+    UNKNOWN_TOOL_MESSAGE,
     NUMBERS_MESSAGE,
     ROUND_CAP_MESSAGE,
     AssistantGraph,
     AssistantReport,
+    invalid_call_message,
 )
 from assistant_model import FORMAT_TEXT, PROMPT_VERSION, SYSTEM_PROMPT, TOOL_CONFIG, AssistantModel
 from assistant_tools import NO_ACCESS, NOT_FOUND, AssistantTools
@@ -221,7 +222,7 @@ def test_the_model_gets_the_prompt_the_tools_and_the_parameters(tmp_path):
     assert call["system"][0] == {"text": SYSTEM_PROMPT}
     assert [b["text"] for b in call["system"][::2]] == [SYSTEM_PROMPT, FORMAT_TEXT]
     assert len(call["system"]) == 3
-    assert call["inferenceConfig"] == {"maxTokens": 1500, "temperature": 0.1}
+    assert call["inferenceConfig"] == {"maxTokens": 2500, "temperature": 0.1}
     assert call["toolConfig"] == TOOL_CONFIG
     specs = {t["toolSpec"]["name"]: t["toolSpec"] for t in TOOL_CONFIG["tools"]}
     assert {name: list(s["inputSchema"]["json"]["properties"]) for name, s in specs.items()} == {
@@ -984,6 +985,33 @@ BAD_CALLS = [
 INVALID_REASONS = ["unknown_tool"] + ["bad_tool_args"] * 6
 
 
+def expected_hint(tool):
+    """The hint the model is given: the unknown-tool text, or the tool's own allowed keys."""
+    return UNKNOWN_TOOL_MESSAGE if tool == "cancel_appointment" else invalid_call_message(tool)
+
+
+@pytest.mark.parametrize(
+    ("tool", "hint"),
+    [
+        ("search_handbook", "קריאה לא תקינה לכלי search_handbook; השדות המותרים: query"),
+        ("week_appointments", "קריאה לא תקינה לכלי week_appointments; השדות המותרים: from, to"),
+        ("get_patient_brief", "קריאה לא תקינה לכלי get_patient_brief; השדות המותרים: patient"),
+        ("todays_appointments", "קריאה לא תקינה לכלי todays_appointments; הכלי לא מקבל ארגומנטים, קרא לו בלי שדות"),
+        ("list_clinic_files", "קריאה לא תקינה לכלי list_clinic_files; הכלי לא מקבל ארגומנטים, קרא לו בלי שדות"),
+    ],
+)
+def test_the_hint_of_a_bad_call_names_the_tools_own_fields_only(tool, hint):
+    assert invalid_call_message(tool) == hint
+    if tool != "get_patient_brief":
+        assert "patient" not in hint
+
+
+def test_an_unknown_tool_is_told_to_use_the_listed_tools_and_its_name_is_not_echoed():
+    assert invalid_call_message(None) == UNKNOWN_TOOL_MESSAGE
+    assert invalid_call_message("cancel_appointment") == UNKNOWN_TOOL_MESSAGE
+    assert "cancel_appointment" not in UNKNOWN_TOOL_MESSAGE
+
+
 @pytest.mark.parametrize("bad", BAD_CALLS)
 def test_a_bad_tool_call_gets_an_error_result_and_the_next_model_call_succeeds(tmp_path, bad):
     setup = Setup(tmp_path, calls(bad), calls(brief_of("P1")), says("מוצג."))
@@ -992,7 +1020,7 @@ def test_a_bad_tool_call_gets_an_error_result_and_the_next_model_call_succeeds(t
     block = setup.model.calls[1]["messages"][-1]["content"][0]["toolResult"]
     assert block["toolUseId"] == "u0"
     assert block["status"] == "error"
-    assert block["content"] == [{"text": INVALID_CALL_MESSAGE}]
+    assert block["content"] == [{"text": expected_hint(bad[0])}]
     assert setup.writes() == ["PUT /patients/P1/brief"]
 
 
@@ -1009,9 +1037,11 @@ def test_the_error_result_never_holds_what_the_model_sent(tmp_path, bad):
     setup = Setup(tmp_path, calls(bad), says("לא הצלחתי."))
     setup.run()
     sent = json.dumps(setup.model.calls[1]["messages"][-1], ensure_ascii=False)
-    assert INVALID_CALL_MESSAGE in sent
-    rest = sent.replace(INVALID_CALL_MESSAGE, "")
-    for leaked in ("cancel_appointment", "dev-t2", "SECRET-NAME", "patient_name", "2026-01-01", "get_patient_brief"):
+    hint = expected_hint(bad[0])
+    assert hint in sent
+    rest = sent.replace(hint, "")
+    # The tool's own name is in the hint of a bad-args call; nothing else the model sent is.
+    for leaked in ("cancel_appointment", "dev-t2", "SECRET-NAME", "patient_name", "2026-01-01"):
         assert leaked not in rest
 
 

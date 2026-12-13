@@ -42,8 +42,9 @@ REWRITE_PROMPT = (
     "הפעל כלי כדי לקבל את הנתונים, או אמור במפורש שאין לך את המידע הזה. "
     "אל תשאיר משפט שהמספר הוסר ממנו (למשל \"פחות מ- שעות\" או \"נרשם ב-\")."
 )
-# What the model is told about a call it got wrong. Fixed: it never quotes the call.
-INVALID_CALL_MESSAGE = "קריאה לא תקינה לכלי; נסה שוב עם שם המטופל בשדה patient"
+# What the model is told about a call it got wrong. Built from fixed text and the allowed argument keys of
+# the tool: it never quotes the call, its arguments or an unknown tool's name.
+UNKNOWN_TOOL_MESSAGE = "כלי לא מוכר; השתמש רק בכלים שברשימת הכלים"
 HANDBOOK_UNAVAILABLE = "לא הצלחתי לבדוק את נוהלי המרפאה עכשיו. נסו שוב בעוד רגע."
 FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE, HANDBOOK_UNAVAILABLE)
 # A message with this word is a handbook question: "נוהלי" contains it too.
@@ -82,6 +83,17 @@ class _Range(_NoArguments):
 
 # The read tools that take a patient's name and need no more than the tool's own call.
 READ_TOOLS = ("patient_overview", "list_patient_sources", "patient_notes_for_summary")
+
+def invalid_call_message(tool: str | None) -> str:
+    """The fixed text for a call that is not run: the tool's own argument keys, or "unknown tool"."""
+    model = ARGUMENTS.get(tool or "")
+    if model is None:
+        return UNKNOWN_TOOL_MESSAGE
+    keys = [field.alias or name for name, field in model.model_fields.items()]
+    if not keys:
+        return f"קריאה לא תקינה לכלי {tool}; הכלי לא מקבל ארגומנטים, קרא לו בלי שדות"
+    return f"קריאה לא תקינה לכלי {tool}; השדות המותרים: {', '.join(keys)}"
+
 
 ARGUMENTS = {
     "list_patients": _NoArguments,
@@ -433,7 +445,7 @@ class AssistantGraph:
                         "toolResult": {
                             "toolUseId": call.tool_use_id,
                             "status": "error",
-                            "content": [{"text": INVALID_CALL_MESSAGE}],
+                            "content": [{"text": invalid_call_message(None if call.invalid == "unknown_tool" else call.name)}],
                         }
                     }
                 )

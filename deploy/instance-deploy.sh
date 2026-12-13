@@ -99,6 +99,7 @@ images_present() {
 
 # Writes the new release's files, builds its images if needed, starts it and checks it.
 new_release() {
+  local tmp secret site_domain acme_ca
   echo "2/8 Compose files"
   install -m 600 "$checkout/docker-compose.yml" "$app_dir/docker-compose.yml"
   # SITE_DOMAIN and ACME_CA (the proxy) are read from the release's own app.env.ec2, so a rollback keeps its own.
@@ -110,7 +111,6 @@ new_release() {
     "$site_domain" "$acme_ca" >"$app_dir/.env"
 
   echo "3/8 app.env (root only)"
-  local tmp secret site_domain acme_ca
   tmp=$(mktemp "$etc_dir/app.env.XXXXXX")
   trap 'rm -f "$tmp"' EXIT
   secret=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)

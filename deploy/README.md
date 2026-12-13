@@ -158,9 +158,10 @@ The site is `https://therabrief.oz-ai.click`. The `proxy` container (Caddy, `dep
 
 Recommended order (each script first as a dry run, then with `DRY_RUN=0`):
 
-1. **Merge first.** CD deploys the commit with the proxy. Port 80 is still closed to the world, so Caddy cannot get a certificate yet and `https://` fails. That is expected.
-2. **Security group.** `DRY_RUN=0 deploy/10-network.sh <your IP>`: 443 from your `/32`, port 80 from anywhere as the rule `acme-http-open`, the old port-80 owner rule removed. Later, from a new place: `DRY_RUN=0 deploy/set-my-ip.sh`.
-3. **CORS.** `DRY_RUN=0 deploy/20-data.sh` adds `https://therabrief.oz-ai.click` to the bucket's CORS origins.
+0. **Before anything else (already done):** the model settings in `deploy.env`, and `DRY_RUN=0 deploy/40-iam.sh`, so the instance role may call the chat model.
+1. **CORS, before the merge.** `DRY_RUN=0 deploy/20-data.sh` adds `https://therabrief.oz-ai.click` to the bucket's CORS origins. It is additive: the old origins stay.
+2. **Merge.** CD deploys the commit with the proxy. **For a few minutes the site is unreachable for the owner. This is expected and deliberate:** the frontend is no longer published on port 80, and 443 is not open yet. Opening port 80 to the world before the deploy would expose the old frontend and its dev login over plain HTTP.
+3. **Security group.** `DRY_RUN=0 deploy/10-network.sh <your IP>`: 443 from your `/32`, port 80 from anywhere as the rule `acme-http-open`, the old port-80 owner rule removed. Later, from a new place: `DRY_RUN=0 deploy/set-my-ip.sh`.
 4. **Restart the proxy** so Caddy asks for the certificate at once instead of waiting for its back-off. In an SSM session on the instance:
    ```bash
    cd /opt/therabrief && sudo docker compose restart proxy
@@ -170,11 +171,11 @@ Recommended order (each script first as a dry run, then with `DRY_RUN=0`):
 
 If issuance fails (port 80 closed, DNS wrong), Caddy retries with a back-off; fix the cause and restart the proxy once. Let's Encrypt limits repeated failures (5 failed validations per hour per name), so check DNS and the security group before step 4 and do not loop restarts.
 
-**Rollback.** Going back to an earlier release (one without the proxy) restores its compose file, which publishes the frontend on port 80 again; that port is now open to everyone and the frontend would be reachable over plain HTTP from anywhere with the dev login. To avoid it, roll back only to a commit that has the proxy, or close the open port-80 rule first (`aws ec2 revoke-security-group-ingress`, the rule described `acme-http-open`).
+**Rollback. Never roll back past the proxy commit while the open port-80 rule (`acme-http-open`) exists.** Going back to an earlier release (one without the proxy) restores its compose file, which publishes the frontend on port 80 again; that port is now open to everyone and the frontend would be reachable over plain HTTP from anywhere with the dev login. To avoid it, roll back only to a commit that has the proxy, or close the open port-80 rule first (`aws ec2 revoke-security-group-ingress`, the rule described `acme-http-open`).
 
 ## Review day (15-12)
 
-**SSM port-forwarding (no longer opens the app).** It needs no inbound rule, but port 80 is now only the redirect to https:
+**SSM port-forwarding is not a way in any more.** It needs no inbound rule, but port 80 is now only the redirect to https (shown only to explain why):
 
 ```bash
 aws ssm start-session --target <instance-id> \
@@ -182,7 +183,7 @@ aws ssm start-session --target <instance-id> \
   --parameters portNumber=80,localPortNumber=8080
 ```
 
-Then open `http://localhost:8080`: since the proxy (decision 44) it only answers with a redirect to the https address, so this path no longer opens the app. Use the fallback below.
+Then open `http://localhost:8080`: since the proxy (decision 44) it only answers with a redirect to the https address, so this path no longer opens the app. The way in is below.
 
 **Way in on review day:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site, then `https://therabrief.oz-ai.click`. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
 

@@ -230,3 +230,54 @@ def test_tool_retries_is_in_the_trace_metadata(retries):
     BriefTrace(brief, False).finish(report)
     assert summary.metadata["tool_retries"] == retries
     assert brief.metadata["tool_retries"] == retries
+
+
+# --- The retry has a time budget, and the model families are matched by ID ----------------------------
+
+import model_request  # noqa: E402
+from model_request import TOOL_RETRY_BUDGET_SECONDS  # noqa: E402
+
+
+def _clock(monkeypatch, first_call_seconds: float):
+    """time.monotonic as the retry sees it: the first call takes this long."""
+    ticks = iter([100.0, 100.0 + first_call_seconds])
+    monkeypatch.setattr(model_request.time, "monotonic", lambda: next(ticks))
+
+
+def test_a_slow_first_call_is_not_repeated(monkeypatch):
+    _clock(monkeypatch, TOOL_RETRY_BUDGET_SECONDS + 1)
+    client = Sequence(TEXT_ONLY, converse_response())
+    response = Summarizer(settings(SONNET), client).converse(TURNS)
+    assert len(client.calls) == 1
+    assert response["tool_retries"] == 0
+    with pytest.raises(InvalidOutput):
+        parse_summary(response)
+
+
+def test_a_fast_first_call_is_repeated(monkeypatch):
+    _clock(monkeypatch, TOOL_RETRY_BUDGET_SECONDS - 1)
+    client = Sequence(TEXT_ONLY, converse_response())
+    response = Summarizer(settings(SONNET), client).converse(TURNS)
+    assert len(client.calls) == 2
+    assert response["tool_retries"] == 1
+    assert parse_summary(response)
+
+
+def test_the_budget_is_short_enough_for_two_calls_inside_the_records_timeout():
+    assert 0 < TOOL_RETRY_BUDGET_SECONDS <= 20
+
+
+def test_an_arn_style_sonnet_id_is_not_matched_and_gets_the_nova_form():
+    arn = "arn:aws:bedrock:us-east-1:000000000000:inference-profile/us.anthropic.claude-sonnet-5-5"
+    assert converse_request(arn, request()) == request()
+    assert model_request.tool_is_forced(arn)
+
+
+def test_a_sonnet_5_stop_at_max_tokens_still_fails_the_summary():
+    cut_off = converse_response()
+    cut_off["stopReason"] = "max_tokens"
+    client = Sequence(cut_off)
+    response = Summarizer(settings(SONNET), client).converse(TURNS)
+    assert len(client.calls) == 1  # a cut-off answer is not a skipped tool
+    with pytest.raises(InvalidOutput):
+        parse_summary(response)

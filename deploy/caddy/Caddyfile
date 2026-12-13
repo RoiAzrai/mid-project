@@ -5,6 +5,10 @@
 	acme_ca {$ACME_CA}
 	# The redirect from http is written below, not added by Caddy, so there is one rule and no surprise.
 	auto_https disable_redirects
+	# HTTP/1.1 and HTTP/2 only: UDP 443 is not published or allowed, so HTTP/3 must not be advertised.
+	servers {
+		protocols h1 h2
+	}
 }
 
 # Port 443 (the security group lets in the owner's /32 only). Caddy sends the original Host and adds

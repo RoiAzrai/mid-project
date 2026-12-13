@@ -1,5 +1,7 @@
 """What a Converse request may carry, by model. Everything else about the request is the same for every
-model, so a model is switched with BEDROCK_CHAT_MODEL_ID alone.
+model. Amazon Nova works by changing BEDROCK_CHAT_MODEL_ID alone. Another model family that needs the
+Sonnet 5.5 form (no temperature, no forced tool choice) must also match _NO_SAMPLING; an ID that does not
+match, such as an ARN, gets the Nova form.
 
 Claude Sonnet 5.5 rejects (HTTP 400) a temperature, a forced tool choice and thinking "disabled", and it
 thinks by default. For it the request drops the temperature and the forced choice, and asks for the
@@ -9,6 +11,7 @@ the parsers). Docs: https://platform.claude.com/docs/en/models/sonnet-5-5/migrat
 
 import logging
 import re
+import time
 from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
@@ -31,6 +34,10 @@ def converse_request(model_id: str, request: dict) -> dict:
     adapted["additionalModelRequestFields"] = {"thinking": {"type": "between_tools"}}
     return adapted
 
+
+# The retry is skipped when the first call alone took longer than this: two calls must stay inside the
+# caller's timeout (records-service SUMMARY_TIMEOUT_SECONDS), and a slow model is not asked again.
+TOOL_RETRY_BUDGET_SECONDS = 20.0
 
 # Said to the model once, when it ended its turn without calling the required tool. Fixed text: nothing
 # the model wrote is repeated in it.
@@ -61,10 +68,15 @@ def with_tool_retry(model_id: str, call: Callable[[list[dict]], dict], messages:
 
     Only for a model that cannot be forced (Sonnet 5.5, decision 43); any other model is called once,
     as before. The answer is the second one, with the tokens of both calls in `usage` and
-    `tool_retries` (0 or 1) set. A second miss is returned as it is, and the parser fails it.
+    `tool_retries` (0 or 1) set. A second miss, or a first call slower than TOOL_RETRY_BUDGET_SECONDS, is returned as it is, and the parser fails it.
     """
+    started = time.monotonic()
     response = call(messages)
     if tool_is_forced(model_id) or not _skipped_the_tool(response):
+        response["tool_retries"] = 0
+        return response
+    if time.monotonic() - started > TOOL_RETRY_BUDGET_SECONDS:
+        logger.info("Model call not repeated: reason=no_tool_call_slow")
         response["tool_retries"] = 0
         return response
     logger.info("Model call repeated: reason=no_tool_call")

@@ -124,7 +124,7 @@ def test_converse_request_uses_the_configured_model_and_limits(monkeypatch):
                 "modelId": MODEL_ID,
                 "system": ANY,
                 "messages": ANY,
-                "inferenceConfig": {"maxTokens": 2000, "temperature": 0.2},
+                "inferenceConfig": {"maxTokens": 4000, "temperature": 0.2},
                 "toolConfig": ANY,
             },
         )
