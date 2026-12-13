@@ -78,7 +78,7 @@ services:
     build: ./deploy/caddy
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:-localhost}
-      ACME_CA: ${ACME_CA:-https://acme-staging-v02.api.letsencrypt.org/directory}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
     ports: ["80:80", "443:443"]
     # The certificate and its account key outlive a deploy and a rollback (a new volume would ask Let's Encrypt
     # again and could hit its rate limits).

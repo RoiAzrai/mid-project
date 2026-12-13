@@ -1,6 +1,6 @@
 # The only published service. Settings come from the container's environment (docker-compose.yml):
 #   SITE_DOMAIN  the site's name; the certificate is for it.
-#   ACME_CA      the Let's Encrypt directory: staging first, production once staging worked (deploy/README.md).
+#   ACME_CA      the Let's Encrypt directory: production by default, staging only for an experiment (deploy/README.md).
 {
 	acme_ca {$ACME_CA}
 	# The redirect from http is written below, not added by Caddy, so there is one rule and no surprise.

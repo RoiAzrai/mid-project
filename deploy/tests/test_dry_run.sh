@@ -348,8 +348,8 @@ check "compose: the proxy gets no env file (no secrets)" bash -c "
 check "compose: the certificate lives on named volumes" bash -c "
   grep -qx '      - caddy_data:/data' '$C' && grep -qx '      - caddy_config:/config' '$C' &&
   grep -qx '  caddy_data:' '$C' && grep -qx '  caddy_config:' '$C'"
-check "compose: the proxy builds deploy/caddy and the CA defaults to staging" bash -c "
-  grep -qx '    build: ./deploy/caddy' '$C' && grep -q 'ACME_CA: .*acme-staging-v02.api.letsencrypt.org' '$C'"
+check "compose: the proxy builds deploy/caddy and the CA defaults to production" bash -c "
+  grep -qx '    build: ./deploy/caddy' '$C' && grep -q 'ACME_CA: .*acme-v02.api.letsencrypt.org/directory' '$C' && ! grep -q 'ACME_CA: .*acme-staging' '$C'"
 check "deploy/caddy/Dockerfile is FROM caddy:2" grep -qx 'FROM caddy:2' "$DEPLOY/caddy/Dockerfile"
 check "Caddyfile: domain and CA from the environment, nothing hardcoded" bash -c "
   grep -q '{\$SITE_DOMAIN}' '$DEPLOY/caddy/Caddyfile' && grep -q 'acme_ca {\$ACME_CA}' '$DEPLOY/caddy/Caddyfile' &&
@@ -359,11 +359,12 @@ check "Caddyfile: port 80 only redirects to https" bash -c "
   ! sed -n '/^:80 {/,/^}/p' '$DEPLOY/caddy/Caddyfile' | grep -q reverse_proxy"
 check "Caddyfile: https goes to the frontend; no HSTS" bash -c "
   grep -q 'reverse_proxy frontend:3000' '$DEPLOY/caddy/Caddyfile' && ! grep -qi 'strict-transport' '$DEPLOY/caddy/Caddyfile'"
-check "app.env.ec2: Secure cookie, domain, staging CA" bash -c "
+check "app.env.ec2: Secure cookie, domain, production CA" bash -c "
   grep -qx 'COOKIE_SECURE=true' '$DEPLOY/app.env.ec2' && grep -qx 'SITE_DOMAIN=therabrief.oz-ai.click' '$DEPLOY/app.env.ec2' &&
-  grep -qx 'ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory' '$DEPLOY/app.env.ec2'"
-check ".env.example sets COOKIE_SECURE=true, SITE_DOMAIN and ACME_CA" bash -c "
-  grep -qx 'COOKIE_SECURE=true' '$REPO/.env.example' && grep -q '^SITE_DOMAIN=.' '$REPO/.env.example' && grep -q '^ACME_CA=.' '$REPO/.env.example'"
+  grep -qx 'ACME_CA=https://acme-v02.api.letsencrypt.org/directory' '$DEPLOY/app.env.ec2'"
+check ".env.example sets COOKIE_SECURE=true, SITE_DOMAIN and the production ACME_CA" bash -c "
+  grep -qx 'COOKIE_SECURE=true' '$REPO/.env.example' && grep -q '^SITE_DOMAIN=.' '$REPO/.env.example' &&
+  grep -qx 'ACME_CA=https://acme-v02.api.letsencrypt.org/directory' '$REPO/.env.example'"
 check "the local make-env.sh stays on COOKIE_SECURE=false for localhost" grep -q 'echo "COOKIE_SECURE=false"' "$REPO/scripts/local/make-env.sh"
 # `docker compose config` only reads the files (no daemon, no network, no build). Skipped without a real docker.
 REAL_PATH=${PATH#"$TMP/bin:"}
@@ -940,9 +941,9 @@ check "deploy passes: started without building or pulling" ups_never_build
 check "deploy passes: last-good-sha is the SHA" bash -c "[ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_A' ]"
 check "deploy passes: .env has the tag and no registry" \
   bash -c "grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' && ! grep -q 'ECR_REGISTRY' '$INST/opt/.env'"
-check "deploy passes: .env carries the proxy's domain and the staging CA from app.env.ec2" bash -c "
+check "deploy passes: .env carries the proxy's domain and the production CA from app.env.ec2" bash -c "
   grep -qx 'SITE_DOMAIN=therabrief.oz-ai.click' '$INST/opt/.env' &&
-  grep -qx 'ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory' '$INST/opt/.env'"
+  grep -qx 'ACME_CA=https://acme-v02.api.letsencrypt.org/directory' '$INST/opt/.env'"
 check "deploy passes: the proxy is one of the services built and started with the others" bash -c "
   grep -q '^readonly SERVICES=(records appointments ai frontend proxy)$' '$DEPLOY/instance-deploy.sh'"
 check "deploy passes: the release is kept for rollback" bash -c "
