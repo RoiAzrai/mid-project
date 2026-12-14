@@ -240,8 +240,9 @@ enable_ttl() {
     --time-to-live-specification "Enabled=true,AttributeName=$attribute"
 }
 
-# Wave 2: the assistant's pending proposals and action log. Keys and timestamps only (ids, action type,
-# status): no free text, no patient names. Rows expire through the expires_at attribute.
+# Wave 2: the assistant's pending proposals and action log. A row holds the summary text to be saved
+# (params.text, clinical) until its TTL removes it, which can lag by up to about 48 hours. It holds no
+# patient name, only patient_id. Rows expire through the expires_at attribute.
 create_actions_table() {
   ensure_table "$ACTIONS_TABLE" \
     --attribute-definitions AttributeName=therapist_id,AttributeType=S AttributeName=proposal_id,AttributeType=S \
