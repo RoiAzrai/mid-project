@@ -26,6 +26,8 @@ export type AssistantAnswer = {
 
 /** The label of a "write a summary" button, and the one fixed message it sends: a normal chat message, nothing more. */
 export const WRITE_SUMMARY_LABEL = "כתוב סיכום";
+/** On the button while the chat waits for the reply to its message. */
+export const WRITING_SUMMARY_LABEL = "יוצר סיכום…";
 export const summaryRequestMessage = (name: string) => `צור סיכום ל${name}`;
 
 /** The id of one conversation, made in the browser and sent with each message. Not a secret: a

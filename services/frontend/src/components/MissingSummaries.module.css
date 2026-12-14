@@ -35,3 +35,8 @@
   line-height: 1.2;
   white-space: nowrap;
 }
+
+/* Waiting for the reply: room at the start for Button's spinner, which this button's own padding would cover. */
+.button[aria-busy="true"] {
+  padding-inline-start: calc(var(--s4) + var(--s5));
+}

@@ -51,6 +51,8 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   const latest = useRef<HTMLLIElement>(null);
   // The input grows with what is typed, up to the height the style allows, then it scrolls.
   const area = useRef<HTMLTextAreaElement>(null);
+  // The whole chat: a "write a summary" button scrolls to its end, where the sent message and the wait show.
+  const chat = useRef<HTMLElement>(null);
   const dictation = useSpeechInput({ setDraft, maxChars: MESSAGE_MAX_CHARS });
   useEffect(() => {
     const box = area.current;
@@ -77,14 +79,18 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     submit(draft.trim());
   }
 
-  /** `keep` stays in the input: a ready question does not replace what was typed. True when the message was sent. */
-  function submit(content: string, keep = ""): boolean {
+  /**
+   * `keep` stays in the input: a ready question does not replace what was typed. True when the message was sent.
+   * `settled` hears whether a reply came; not after a redirect to /login.
+   */
+  function submit(content: string, keep = "", settled?: (ok: boolean) => void): boolean {
     if (!content || running.current) return false;
     running.current = true;
     dictation.cancel();
     const sessionId = (session.current ??= newSessionId());
     const asked: Turn[] = [...turns, { role: "user", content }];
     const takeBack = (message: string) => {
+      settled?.(false);
       setTurns(turns);
       setDraft(keep || content);
       setError(message);
@@ -97,6 +103,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     void sendMessageAction(recentMessages(asked, maxMessages), sessionId)
       .then((result) => {
         if (!result.ok) return takeBack(result.message);
+        settled?.(true);
         setTurns([...asked, { role: "assistant", content: result.answer.reply, answer: result.answer }]);
       })
       .catch((failure) => {
@@ -118,8 +125,16 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     return true;
   }
 
+  /** A "write a summary" button: sent like a typed message, then the chat's end comes into view after the next paint. */
+  function askForSummary(question: string, settled: (ok: boolean) => void): boolean {
+    if (!submit(question, draft, settled)) return false;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => chat.current?.scrollIntoView({ block: "end", behavior: still ? "instant" : "smooth" }));
+    return true;
+  }
+
   return (
-    <section className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy">
+    <section ref={chat} className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy">
       <div role="log">
         {turns.length === 0 && <EmptyState art>{ASSISTANT_MESSAGES.intro}</EmptyState>}
         {turns.length > 0 && (
@@ -144,7 +159,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                       {turn.content}
                     </p>
                     {turn.answer && (
-                      <Attached answer={turn.answer} at={at} sessionId={session.current ?? ""} onAsk={(question) => submit(question, draft)} busy={waiting} />
+                      <Attached answer={turn.answer} at={at} sessionId={session.current ?? ""} onAsk={askForSummary} busy={waiting} />
                     )}
                   </div>
                 </li>
@@ -188,7 +203,7 @@ function Attached({
   answer: AssistantAnswer;
   at: number;
   sessionId: string;
-  onAsk: (question: string) => boolean;
+  onAsk: (question: string, settled: (ok: boolean) => void) => boolean;
   busy: boolean;
 }) {
   const { brief, patientId, handbookSources, patients, proposal, missingSummaries } = answer;

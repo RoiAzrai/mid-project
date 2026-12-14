@@ -1433,6 +1433,118 @@ describe("a proposed save", () => {
       await done(screen);
     });
 
+    const PENDING = (name: string, when: string) => `יוצר סיכום ל${name}, ${when}`;
+    /** The chat section, with a fake element in its ref so a scroll request can be seen. */
+    const watchScroll = (screen: Screen) => {
+      const scrollIntoView = vi.fn();
+      const chat = screen.nodes().find((n) => n.type === "section")!;
+      (chat.props.ref as { current: unknown }).current = { scrollIntoView };
+      return scrollIntoView;
+    };
+    const motion = (reduce: boolean) => {
+      vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 0));
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduce && query === "(prefers-reduced-motion: reduce)" }));
+    };
+    // A click asks for a scroll on the next frame. Node has no frame and no media queries.
+    beforeEach(() => motion(false));
+
+    /** Opens the chat with the two buttons, then holds the next answer until `respond` is called. */
+    const holdNext = async () => {
+      let respond!: (response: Response) => void;
+      answer(reply({ missing_summaries: ITEMS }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+      return { screen, respond: (response: Response) => respond(response) };
+    };
+
+    it("test_a_summary_button_shows_a_spinner_and_is_disabled_and_busy_while_its_request_waits", async () => {
+      const { screen, respond } = await holdNext();
+      const [first, second] = ITEMS;
+      screen.click(WRITE(first.patient_name, first.when));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      const pending = screen.find(PENDING(first.patient_name, first.when))!;
+      expect(pending.props["aria-busy"]).toBe(true);
+      expect(pending.props.disabled).toBe(true);
+      expect(textOf(pending)).toBe("יוצר סיכום…");
+      expect(typeof pending.children[0]).not.toBe("string"); // the spinner comes before the label
+      // The chat runs one request at a time: the other meeting's button waits too, without a spinner.
+      const other = screen.find(WRITE(second.patient_name, second.when))!;
+      expect(other.props.disabled).toBe(true);
+      expect(other.props["aria-busy"]).toBeFalsy();
+      respond(jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס." })));
+      await done(screen);
+    });
+
+    it("test_a_summary_button_scrolls_the_chat_to_its_end_smoothly", async () => {
+      const { screen, respond } = await holdNext();
+      const scroll = watchScroll(screen);
+      screen.click(WRITE(ITEMS[0].patient_name, ITEMS[0].when));
+      expect(scroll).toHaveBeenCalledWith({ block: "end", behavior: "smooth" });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      respond(jsonResponse(reply()));
+      await done(screen);
+    });
+
+    it("test_a_summary_button_scrolls_at_once_with_reduced_motion", async () => {
+      motion(true);
+      const { screen, respond } = await holdNext();
+      const scroll = watchScroll(screen);
+      screen.click(WRITE(ITEMS[0].patient_name, ITEMS[0].when));
+      expect(scroll).toHaveBeenCalledWith({ block: "end", behavior: "instant" });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      respond(jsonResponse(reply()));
+      await done(screen);
+    });
+
+    it("test_the_spinner_ends_with_the_reply_and_the_button_stays_used", async () => {
+      const { screen, respond } = await holdNext();
+      const [first, second] = ITEMS;
+      screen.click(WRITE(first.patient_name, first.when));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      respond(jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס." })));
+      await done(screen);
+      expect(screen.find(PENDING(first.patient_name, first.when))).toBeUndefined();
+      const used = screen.find(WRITE(first.patient_name, first.when))!;
+      expect(used.props.disabled).toBe(true);
+      expect(used.props["aria-busy"]).toBeFalsy();
+      expect(textOf(used)).toBe("כתוב סיכום");
+      expect(screen.find(WRITE(second.patient_name, second.when))!.props.disabled).toBe(false);
+    });
+
+    it("test_the_spinner_ends_on_a_failure_and_the_button_can_be_pressed_again", async () => {
+      const { screen, respond } = await holdNext();
+      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
+      screen.click(name);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      respond(jsonResponse({ reply: 5 })); // a reply the page cannot read: the chat shows its failure
+      await done(screen);
+      expect(alertText(screen)).toBe(FAILED);
+      const again = screen.find(name)!;
+      expect(again.props.disabled).toBe(false);
+      expect(again.props["aria-busy"]).toBeFalsy();
+      expect(textOf(again)).toBe("כתוב סיכום");
+      answer(reply({ reply: "ההצעה מוצגת בכרטיס." }));
+      screen.click(name);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+      await done(screen);
+      expect(body().messages.at(-1)).toEqual({ role: "user", content: "צור סיכום לדנה דמיונית" });
+    });
+
+    it("test_the_spinner_ends_when_the_request_throws", async () => {
+      answer(reply({ missing_summaries: ITEMS }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      fetchMock.mockImplementation(async () => {
+        throw new TypeError("network");
+      });
+      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
+      screen.click(name);
+      await done(screen);
+      expect(screen.find(name)!.props.disabled).toBe(false);
+      expect(screen.find(PENDING(ITEMS[0].patient_name, ITEMS[0].when))).toBeUndefined();
+    });
+
     it("test_the_service_field_is_checked_and_capped_at_ten", async () => {
       const many = Array.from({ length: 11 }, (_, i) => ({ patient_name: `מטופל ${i}`, when: "x" }));
       answer(reply({ missing_summaries: many }));
