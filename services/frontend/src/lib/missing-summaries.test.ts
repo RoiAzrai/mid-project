@@ -48,6 +48,11 @@ describe("a meeting with a summary", () => {
     ["only a withdrawn one", [note({ status: "withdrawn" })], false],
     ["a failed one and a draft", [note({ status: "failed" }), note({ status: "draft" })], true],
     ["a written note on the same day (not a recording)", [note({ type: "written", appointment_id: null })], false],
+    ["a written note linked to the meeting", [note({ type: "written", status: "approved", appointment_id: SLOT_ID })], true],
+    ["a linked written note saved from a brief", [note({ type: "written", status: "approved", appointment_id: SLOT_ID, from_brief: true })], false],
+    ["a written note linked to another meeting", [note({ type: "written", status: "approved", appointment_id: "2026-12-05T08:00:00Z" })], false],
+    ["a linked written note and a recording still being processed", [note({ type: "written", status: "approved", appointment_id: SLOT_ID }), note({ status: "summarizing" })], false],
+    ["a linked written note and a failed recording", [note({ status: "failed" }), note({ type: "written", status: "approved", appointment_id: SLOT_ID })], true],
     ["a recording of another meeting", [note({ appointment_id: "2026-12-05T08:00:00Z" })], false],
   ])("%s", (_name, notes, expected) => {
     expect(hasSummary(notes, SLOT_ID)).toBe(expected);
@@ -70,5 +75,12 @@ describe("missingSummaries", () => {
 
   it("does not guess when a patient's notes could not be read", () => {
     expect(list([slot()], {})).toEqual([]);
+  });
+});
+
+describe("a meeting with only a linked written note", () => {
+  it("test_a_meeting_with_only_a_linked_written_note_is_not_listed", () => {
+    const linked = note({ type: "written", status: "approved", appointment_id: SLOT_ID });
+    expect(missingSummaries({ slots: [slot()], patients, notes: { "patient-1": [linked] }, now: NOW })).toEqual([]);
   });
 });

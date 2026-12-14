@@ -138,11 +138,15 @@ describe("the therapist home", () => {
       expect(html.indexOf('id="tasks-title"')).toBeLessThan(html.indexOf("לוח היום"));
     });
 
-    it("lists every past meeting newest first, each a link to the patient's page at its meetings section", async () => {
+    it("lists every past meeting newest first, each a link to the new-summary page of that meeting", async () => {
       serveNotes([past("5", "07"), past("6", "08", "patient-2"), past("6", "05")], {});
       const text = card(await render())!;
       const hrefs = [...text.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-      expect(hrefs).toEqual(["/therapist/patients/patient-2#recordings-title", "/therapist/patients/patient-1#recordings-title", "/therapist/patients/patient-1#recordings-title"]);
+      expect(hrefs).toEqual([
+        "/therapist/patients/patient-2/new?appointment=2026-12-06T08%3A00%3A00Z",
+        "/therapist/patients/patient-1/new?appointment=2026-12-06T05%3A00%3A00Z",
+        "/therapist/patients/patient-1/new?appointment=2026-12-05T07%3A00%3A00Z",
+      ]);
       expect(text.indexOf("איתי דמו")).toBeLessThan(text.indexOf("נועה דמו")); // 6 December 10:00 comes first
     });
 

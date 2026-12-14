@@ -101,7 +101,7 @@ export function availabilityErrorMessage(kind: ApiErrorKind): string {
 
 // Checked before an id becomes part of a service path.
 // A slot's id is its UTC start time (appointments-service slots.py).
-export const isSlotId = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value);
+export const isSlotId = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) && !Number.isNaN(Date.parse(value));
 export const isPatientId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const isNoteId = (value: unknown): value is string => typeof value === "string" && /^\d{8}T\d{12}Z-[0-9a-f]{16}$/.test(value);
 
