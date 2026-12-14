@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import threading
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import boto3
@@ -24,8 +26,8 @@ from test_assistant_graph import Setup, assistant_env  # noqa: F401  (the fixtur
 from test_assistant_taint import request_for
 
 import assistant_graph
-from assistant_actions import ActionStore, params_hash
-from assistant_confirm import SAVE_CONFLICT, SAVE_FAILED, SAVE_FORBIDDEN
+from assistant_actions import ActionsError, ActionStore, Conflict, params_hash
+from assistant_confirm import NOT_AVAILABLE, SAVE_CONFLICT, SAVE_FAILED, SAVE_FORBIDDEN, SAVE_UNKNOWN
 from assistant_graph import (
     ARGUMENTS,
     PROPOSAL_AFTER_TAINT,
@@ -417,41 +419,68 @@ def test_yes_in_the_chat_runs_nothing(monkeypatch, table):
 @pytest.mark.parametrize(
     ("answer", "status", "message"),
     [
-        (403, 403, SAVE_FORBIDDEN),
-        (409, 409, SAVE_CONFLICT),
-        (500, 502, SAVE_FAILED),
+        (401, 401, "Not authenticated"),  # 4xx client error: records-service refused, nothing saved
+        (403, 403, SAVE_FORBIDDEN),  # 4xx
+        (409, 409, SAVE_CONFLICT),  # 4xx
+        (422, 502, SAVE_FAILED),  # 4xx from records-service, shown as 502 (5xx) by ai-service
         (404, 502, SAVE_FAILED),
     ],
 )
-def test_a_failed_save_gives_a_fixed_message_records_failed_and_is_not_retried(monkeypatch, table, answer, status, message):
+def test_a_definite_refusal_is_failed_with_a_fixed_message_and_is_not_retried(monkeypatch, table, answer, status, message):
     chat, proposal_id = proposing(monkeypatch, table)
     chat.backend.fail["POST /patients/P1/notes"] = answer
 
     response = chat.confirm(proposal_id)
 
     assert response.status_code == status
-    assert response.json() == {"detail": message}
+    assert response.json()["detail"] == message
+    assert "outcome" not in response.json()
     assert chat.status(proposal_id) == "failed"
-    assert chat.backend.calls().count("POST /patients/P1/notes") == 1  # no retry, 4xx or 5xx
+    assert chat.backend.calls().count("POST /patients/P1/notes") == 1  # no retry on a 4xx
     assert chat.confirm(proposal_id).status_code == 409  # a failed proposal is not run again
 
 
-def test_records_401_is_passed_on(monkeypatch, table):
-    chat, proposal_id = proposing(monkeypatch, table)
-    chat.backend.fail["POST /patients/P1/notes"] = 401
-
-    assert chat.confirm(proposal_id).status_code == 401
-    assert chat.status(proposal_id) == "failed"
-
-
-def test_a_timeout_is_502(monkeypatch, table):
+def _lost_connection():
     import httpx
 
-    chat, proposal_id = proposing(monkeypatch, table)
-    chat.backend.fail["POST /patients/P1/notes"] = httpx.ReadTimeout("slow")
+    return httpx.ConnectError("lost")
 
-    assert chat.confirm(proposal_id).status_code == 502
-    assert chat.status(proposal_id) == "failed"
+
+def _timeout():
+    import httpx
+
+    return httpx.ReadTimeout("slow")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [500, 502, 503, 504, _timeout, _lost_connection],
+    ids=["500", "502", "503", "504", "timeout", "connection-lost"],
+)
+def test_an_answer_that_may_have_come_after_the_save_is_unknown_not_failed(monkeypatch, table, answer):
+    chat, proposal_id = proposing(monkeypatch, table)
+    chat.backend.fail["POST /patients/P1/notes"] = answer() if callable(answer) else answer
+
+    response = chat.confirm(proposal_id)
+
+    assert response.status_code == 502  # 5xx server error, with its own outcome field
+    assert response.json() == {"detail": SAVE_UNKNOWN, "outcome": "unknown"}
+    assert chat.status(proposal_id) == "unknown"
+    assert "params" not in chat.rows()[0]
+    assert chat.backend.calls().count("POST /patients/P1/notes") == 1  # a write is never retried
+    assert chat.confirm(proposal_id).status_code == 409  # an unknown one is never confirmed again
+    assert chat.backend.calls().count("POST /patients/P1/notes") == 1
+
+
+def test_failures_before_the_save_still_say_nothing_was_saved(monkeypatch, table):
+    chat, proposal_id = proposing(monkeypatch, table)
+    chat.client.app.state.actions.table = _BrokenTable()
+
+    response = chat.confirm(proposal_id)
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": NOT_AVAILABLE}  # no "outcome": nothing was sent
+    assert chat.backend.created_notes == []
 
 
 def test_if_the_result_cannot_be_recorded_the_row_stays_confirmed(monkeypatch, table):
@@ -578,3 +607,167 @@ def test_replacing_pending_proposals_leaves_the_others_alone(monkeypatch, table)
 
     assert store.replace_pending(OWNER) == 0
     assert chat.status(proposal_id) == "executed"
+
+
+# --- the text is removed at the end ---------------------------------------------------------
+
+
+def test_the_text_stays_while_pending_and_confirmed(monkeypatch, table):
+    chat, proposal_id = proposing(monkeypatch, table)
+    assert chat.rows()[0]["params"]["text"] == SUMMARY
+    store = chat.client.app.state.actions
+    store.finish = lambda *a, **k: (_ for _ in ()).throw(ActionsError())  # stays "confirmed"
+    chat.confirm(proposal_id)
+    assert chat.status(proposal_id) == "confirmed"
+    assert chat.rows()[0]["params"]["text"] == SUMMARY
+
+
+def test_the_text_is_removed_on_every_final_status_and_the_metadata_stays(monkeypatch, table):
+    executed, _ = proposing(monkeypatch, table)
+    [row] = executed.rows()
+    keep = {k: v for k, v in row.items() if k != "params"}
+    executed.confirm(row["proposal_id"])
+    [after] = executed.rows()
+    assert after["status"] == "executed" and "params" not in after
+    assert {k: after[k] for k in ("params_hash", "session_id", "action", "expires_at", "created_at")} == {
+        k: keep[k] for k in ("params_hash", "session_id", "action", "expires_at", "created_at")
+    }
+
+    cancelled, proposal_id = proposing(monkeypatch, table)
+    cancelled.confirm(proposal_id, action="cancel")
+    assert "params" not in cancelled.table.get_item(Key={"therapist_id": OWNER, "proposal_id": proposal_id})["Item"]
+    assert cancelled.confirm(proposal_id).status_code == 409  # confirm after cancel: 4xx client error
+
+
+def test_a_replaced_row_loses_its_text(monkeypatch, table):
+    chat = Chat(monkeypatch, table, calls(NOTES), calls(propose()), says("ההצעה בכרטיס."), says("בסדר."))
+    proposal_id = chat.proposal_id(chat.send())
+    chat.send("הודעה חדשה")
+    item = table.get_item(Key={"therapist_id": OWNER, "proposal_id": proposal_id})["Item"]
+    assert item["status"] == "replaced" and "params" not in item
+
+
+def test_a_failed_row_loses_its_text(monkeypatch, table):
+    chat, proposal_id = proposing(monkeypatch, table)
+    chat.backend.fail["POST /patients/P1/notes"] = 403
+    chat.confirm(proposal_id)
+    assert "params" not in chat.rows()[0]
+
+
+# --- the update's own condition, with no Python check in front of it ------------------------
+
+
+def _store(table, now=NOW, **kwargs) -> ActionStore:
+    return ActionStore(get_settings(), table, clock=lambda: now, **kwargs)
+
+
+def _stored(table, store=None) -> "tuple[ActionStore, object]":
+    store = store or _store(table)
+    params = {"patient_id": "P1", "text": SUMMARY, "homework": None}
+    store.propose(OWNER, SESSION, "save_summary", params)
+    [row] = table.query(KeyConditionExpression=Key("therapist_id").eq(OWNER))["Items"]
+    return store, store.get(OWNER, row["proposal_id"], SESSION)
+
+
+def test_the_update_itself_refuses_a_status_that_is_not_pending(table):
+    store, proposal = _stored(table)
+    store.cancel(proposal)
+
+    with pytest.raises(Conflict):
+        store.confirm(proposal)  # the object still says pending: only DynamoDB knows
+
+
+def test_the_update_itself_refuses_an_expired_proposal(table):
+    store, proposal = _stored(table)
+
+    with pytest.raises(Conflict):
+        _store(table, NOW + timedelta(seconds=900)).confirm(proposal)
+    assert store.get(OWNER, proposal.proposal_id, SESSION).status == "pending"
+
+
+def test_the_update_itself_refuses_a_wrong_hash(table):
+    store, proposal = _stored(table)
+    table.update_item(
+        Key={"therapist_id": OWNER, "proposal_id": proposal.proposal_id},
+        UpdateExpression="SET params_hash = :h",
+        ExpressionAttributeValues={":h": "0" * 64},
+    )
+
+    with pytest.raises(Conflict):
+        store.confirm(proposal)
+
+
+def test_the_update_itself_refuses_params_that_are_not_the_hashed_ones(table):
+    store, proposal = _stored(table)
+
+    with pytest.raises(Conflict):
+        store.confirm(replace(proposal, params={**proposal.params, "text": "טקסט אחר"}))
+
+
+def test_the_update_itself_refuses_a_proposal_that_does_not_exist(table):
+    store, proposal = _stored(table)
+
+    with pytest.raises(Conflict):
+        store.confirm(replace(proposal, proposal_id=str(uuid.uuid4())))  # attribute_exists in the condition
+    assert len(table.query(KeyConditionExpression=Key("therapist_id").eq(OWNER))["Items"]) == 1
+
+
+def test_two_simultaneous_confirms_save_once(monkeypatch, table):
+    chat, proposal_id = proposing(monkeypatch, table)
+    store = chat.client.app.state.actions
+    original = store.confirm
+    gate = threading.Barrier(2, timeout=10)
+
+    def released_together(proposal):
+        gate.wait()  # both requests passed their Python checks and now race on the update
+        return original(proposal)
+
+    store.confirm = released_together
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(chat.confirm(proposal_id).status_code)) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+
+    assert sorted(answers) == [200, 409]  # 2xx success once, 4xx client error for the loser
+    assert len(chat.backend.created_notes) == 1
+    assert chat.status(proposal_id) == "executed"
+
+
+# --- replacing pending proposals follows every page -----------------------------------------
+
+
+def test_replacing_follows_every_page_of_the_partition(table):
+    store = _store(table, page_size=2)
+    for _ in range(7):
+        store.propose(OWNER, SESSION, "save_summary", {"patient_id": "P1", "text": SUMMARY, "homework": None})
+    store.propose("dev-t2", SESSION, "save_summary", {"patient_id": "P9", "text": SUMMARY, "homework": None})
+
+    assert store.replace_pending(OWNER) == 7  # four pages of two rows
+    rows = table.query(KeyConditionExpression=Key("therapist_id").eq(OWNER))["Items"]
+    assert {r["status"] for r in rows} == {"replaced"} and not any("params" in r for r in rows)
+    [other] = table.query(KeyConditionExpression=Key("therapist_id").eq("dev-t2"))["Items"]
+    assert other["status"] == "pending"
+
+
+def test_the_page_cap_stops_the_loop_and_logs_no_text(table, caplog):
+    store = _store(table, page_size=1, max_pages=2)
+    for _ in range(5):
+        store.propose(OWNER, SESSION, "save_summary", {"patient_id": "P1", "text": SUMMARY, "homework": None})
+
+    with caplog.at_level("WARNING"):
+        assert store.replace_pending(OWNER) == 2
+    assert "page cap" in caplog.text and SUMMARY not in caplog.text
+
+
+# --- the number check runs on the homework too ----------------------------------------------
+
+
+def test_a_number_that_no_tool_gave_in_the_homework_stops_the_proposal(monkeypatch, table):
+    chat = Chat(monkeypatch, table, calls(NOTES), calls(propose(homework="לתרגל 33 דקות ביום.")), says("לא נוצרה."))
+
+    assert chat.send().json()["proposal"] is None
+    [result] = [r for r in chat.tool_results() if "not_proposed" in r]
+    assert "33" in result["not_proposed"]
+    assert chat.rows() == []

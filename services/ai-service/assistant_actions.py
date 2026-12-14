@@ -4,12 +4,21 @@ The model never confirms anything. A proposal is written by code from validated 
 runs only through POST /assistant/actions/{proposal_id}/confirm, which has no model in it.
 
 The row holds the text to be saved, which is clinical: never log it. The row holds no patient name.
-The instance role may Get, Put, Update and Query this table: nothing here deletes or scans. A
-row is removed by DynamoDB's TTL on `expires_at`, which can lag, so every read checks the time itself.
+The text (`params`) is removed in the same UpdateItem that moves the row to a final status
+(executed, failed, unknown, cancelled, replaced); the hash and the other metadata stay. A row that
+expires untouched keeps its text until DynamoDB's TTL deletes it, which can lag by up to about 48 hours.
+The instance role may Get, Put, Update and Query this table: nothing here deletes or scans. Every read
+checks `expires_at` itself, because the TTL deletion lags.
+
+Statuses: pending -> confirmed -> executed | failed | unknown; pending -> cancelled | replaced.
+"failed" means records-service definitely refused (nothing was saved); "unknown" means the request
+may have been received (timeout, lost connection, 5xx server error): the note may exist. An
+"unknown" row is never confirmed again.
 """
 
 import hashlib
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -35,7 +44,14 @@ MAX_HOMEWORK_CHARS = 20_000
 # What the browser sends back with a button: a random id it made for this conversation.
 SESSION_ID = re.compile(r"[0-9A-Za-z_-]{8,64}")
 
-Status = Literal["pending", "confirmed", "executed", "failed", "replaced", "cancelled", "expired"]
+Status = Literal["pending", "confirmed", "executed", "failed", "unknown", "replaced", "cancelled", "expired"]
+
+# replace_pending reads a therapist's rows page by page. The page size counts rows read, before the
+# status filter. The cap stops a runaway loop: a therapist has a handful of rows in 15 minutes.
+REPLACE_PAGE_SIZE = 100
+REPLACE_MAX_PAGES = 50
+
+logger = logging.getLogger(__name__)
 
 
 class SaveSummaryParams(BaseModel):
@@ -71,7 +87,7 @@ class Proposal:
     therapist_id: str
     proposal_id: str
     action: str
-    params: dict = field(repr=False)
+    params: dict | None = field(repr=False)  # None once the row reached a final status
     params_hash: str
     status: Status
     session_id: str
@@ -96,7 +112,7 @@ def _view(item: dict, now: int) -> Proposal:
         therapist_id=item["therapist_id"],
         proposal_id=item["proposal_id"],
         action=item["action"],
-        params=_plain(item["params"]),
+        params=_plain(item["params"]) if "params" in item else None,
         params_hash=item["params_hash"],
         status=status,
         session_id=item["session_id"],
@@ -110,8 +126,12 @@ class ActionStore:
         settings: Settings,
         table=None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        page_size: int = REPLACE_PAGE_SIZE,
+        max_pages: int = REPLACE_MAX_PAGES,
     ):
         self._clock = clock
+        self._page_size = page_size
+        self._max_pages = max_pages
         self._ttl = settings.assistant_proposal_ttl_seconds
         self.table = table
         if table is None and settings.assistant_actions_table and settings.aws_region:
@@ -180,43 +200,54 @@ class ActionStore:
     def cancel(self, proposal: Proposal) -> None:
         self._update(
             proposal,
-            "SET #s = :new",
+            "SET #s = :new REMOVE params",
             "attribute_exists(proposal_id) AND #s = :pending AND expires_at > :now",
             {":new": "cancelled", ":pending": "pending", ":now": self._now()},
         )
 
-    def finish(self, proposal: Proposal, status: Literal["executed", "failed"]) -> None:
-        """Records how the save went. A failure here leaves "confirmed": the save is never run again."""
+    def finish(self, proposal: Proposal, status: Literal["executed", "failed", "unknown"]) -> None:
+        """Records how the save went, and removes the text. A failure here leaves "confirmed": the
+        save is never run again."""
         self._update(
             proposal,
-            "SET #s = :new",
+            "SET #s = :new REMOVE params",
             "attribute_exists(proposal_id) AND #s = :confirmed",
             {":new": status, ":confirmed": "confirmed"},
         )
 
     def replace_pending(self, therapist_id: str) -> int:
         """A new message from the therapist: every pending proposal of theirs is replaced.
-        One page of the partition is enough: a therapist has a handful of rows in 15 minutes."""
-        try:
-            found = self.table.query(
-                KeyConditionExpression=Key("therapist_id").eq(therapist_id),
-                FilterExpression=Attr("status").eq("pending"),
-                ConsistentRead=True,
-            )
-        except (ClientError, BotoCoreError):
-            raise ActionsError from None
+        Follows every page of the partition, up to a cap."""
         replaced = 0
-        for item in found.get("Items", []):
+        start = None
+        for _ in range(self._max_pages):
+            query = {
+                "KeyConditionExpression": Key("therapist_id").eq(therapist_id),
+                "FilterExpression": Attr("status").eq("pending"),
+                "ConsistentRead": True,
+                "Limit": self._page_size,
+            }
+            if start:
+                query["ExclusiveStartKey"] = start
             try:
-                self._update(
-                    _view(item, self._now()),
-                    "SET #s = :new",
-                    "attribute_exists(proposal_id) AND #s = :pending",
-                    {":new": "replaced", ":pending": "pending"},
-                )
-                replaced += 1
-            except Conflict:
-                pass  # confirmed or cancelled meanwhile
+                found = self.table.query(**query)
+            except (ClientError, BotoCoreError):
+                raise ActionsError from None
+            for item in found.get("Items", []):
+                try:
+                    self._update(
+                        _view(item, self._now()),
+                        "SET #s = :new REMOVE params",
+                        "attribute_exists(proposal_id) AND #s = :pending",
+                        {":new": "replaced", ":pending": "pending"},
+                    )
+                    replaced += 1
+                except Conflict:
+                    pass  # confirmed or cancelled meanwhile
+            start = found.get("LastEvaluatedKey")
+            if not start:
+                return replaced
+        logger.warning("Assistant proposals: the page cap was reached while replacing")
         return replaced
 
     def _update(self, proposal: Proposal, expression: str, condition: str, values: dict) -> None:

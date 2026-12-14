@@ -7,7 +7,9 @@ Statuses. 200 success (2xx); 401 not logged in and 403 not a therapist (4xx clie
 such proposal under this therapist or this session (4xx); 409 already confirmed, cancelled,
 replaced or expired, or its parameters do not match their hash (4xx); 403 or 401 again when
 records-service refuses the save, and 409 when it answers 409 (4xx); 502 anything else that
-fails, in DynamoDB or in records-service (5xx server error). A 4xx is never retried. Nothing here
+fails before the save, in DynamoDB or in records-service (5xx server error). 502 with
+`"outcome": "unknown"` (5xx server error) is different: the request to records-service may have been
+received (timeout, lost connection, a 5xx answer), so the note may exist. A 4xx is never retried. Nothing here
 logs a request or response body, or the text of a proposal.
 """
 
@@ -15,6 +17,7 @@ import logging
 import uuid
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from assistant_actions import (
@@ -37,6 +40,8 @@ logger = logging.getLogger(__name__)
 SAVE_FORBIDDEN = "אין הרשאה לשמור את הסיכום אצל המטופל/ת הזה/זו. לא נשמר דבר."
 SAVE_CONFLICT = "הסיכום לא נשמר כי הרשומה מתנגשת עם רשומה קיימת. אפשר לבקש הצעה חדשה."
 SAVE_FAILED = "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה."
+# The outcome is not known: the note may have been saved.
+SAVE_UNKNOWN = "לא התקבל אישור שהסיכום נשמר. בדקו ברשימת הסיכומים של המטופל/ת לפני שמבקשים הצעה חדשה."
 NOT_AVAILABLE = "השמירה לא זמינה כרגע."
 
 
@@ -81,23 +86,24 @@ def add_confirm_routes(app: FastAPI) -> None:
         # require_role has already verified the header.
         return request.headers["authorization"].split(" ", 1)[1]
 
-    @app.post("/assistant/actions/{proposal_id}/confirm")
+    @app.post("/assistant/actions/{proposal_id}/confirm", response_model=Done)
     def confirm(
         proposal_id: str,
         body: ActionBody,
         request: Request,
         principal: Principal = Depends(require_role("therapist")),
-    ) -> Done:
+    ) -> Done | JSONResponse:
         actions: ActionStore = request.app.state.actions
         proposal = _proposal(request, principal, proposal_id, body)
-        # A stored proposal that does not hold valid parameters is never run.
+        # Only these checks run before the update; the update's own condition decides the rest.
+        if proposal.action != ACTION_SAVE_SUMMARY or proposal.status != "pending" or proposal.params is None:
+            raise HTTPException(409, "Conflict")
         params = proposal.params
+        # A stored proposal that does not hold valid parameters is never run.
         try:
             valid = SaveSummaryParams.model_validate(params)
         except ValueError:
             raise HTTPException(409, "Conflict") from None
-        if proposal.action != ACTION_SAVE_SUMMARY or proposal.status != "pending":
-            raise HTTPException(409, "Conflict")
         if params_hash(params) != proposal.params_hash:
             raise HTTPException(409, "Conflict")
         try:
@@ -109,10 +115,17 @@ def add_confirm_routes(app: FastAPI) -> None:
         records: RecordsClient = request.app.state.records
         try:
             records.create_summary_note(token_of(request), valid.patient_id, valid.text, valid.homework)
-        except RecordsError as exc:
-            _finish(actions, proposal, "failed")
-            logger.warning("Assistant save failed: service_status=%s", exc.status)
-            raise _save_error(exc.status) from None
+        except Exception as exc:
+            # Only a 4xx answer proves that nothing was saved. A timeout, a lost connection, a 5xx
+            # answer or anything else may have come after records-service created the note.
+            status = exc.status if isinstance(exc, RecordsError) else None
+            if status is not None and 400 <= status < 500:
+                _finish(actions, proposal, "failed")
+                logger.warning("Assistant save refused: service_status=%s", status)
+                raise _save_error(status) from None
+            _finish(actions, proposal, "unknown")
+            logger.warning("Assistant save outcome unknown: error=%s service_status=%s", type(exc).__name__, status)
+            return JSONResponse(status_code=502, content={"detail": SAVE_UNKNOWN, "outcome": "unknown"})
         _finish(actions, proposal, "executed")
         return Done(proposal_id=proposal.proposal_id, status="executed")
 
