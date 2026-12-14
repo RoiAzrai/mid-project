@@ -369,7 +369,7 @@ describe("saving a brief as a summary", () => {
   const PATIENT = { patient_id: "patient-1", display_name: "נועה דמו", treatment_approaches: [], focus_topics: [], index_event: null };
   const serve = (brief: () => Response) =>
     fetchMock.mockImplementation(async (url: string) => (url === SAVED ? brief() : jsonResponse(PATIENT)));
-  const render = async (query: { from?: string } = { from: "brief" }) =>
+  const render = async (query: { from?: string; appointment?: string } = { from: "brief" }) =>
     renderToStaticMarkup(await NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) }));
   const textarea = (html: string) => html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)![1];
 
@@ -379,6 +379,48 @@ describe("saving a brief as a summary", () => {
     expect(textarea(html)).toBe("SENTENCE-ONE SENTENCE-TWO");
     expect(html).not.toContain("SUGGESTION-ONE");
     expect(html).toContain('הטקסט מולא מהתקציר שנוצר ב-8 בדצמבר 2026, <bdi dir="ltr">09:30</bdi>');
+  });
+
+  // The elements the page returns, found by their props: the form is a client component.
+  const findProp = (node: unknown, name: string): unknown => {
+    if (!node || typeof node !== "object") return undefined;
+    const props = (node as { props?: Record<string, unknown> }).props;
+    if (props && name in props) return props[name];
+    for (const child of [props?.children].flat(Infinity)) {
+      const found = findProp(child, name);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  const tree = (query: { from?: string; appointment?: string }) =>
+    NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) });
+
+  it("test_new_page_passes_a_valid_appointment_to_the_form_and_shows_the_meeting_line", async () => {
+    serve(() => jsonResponse(BRIEF));
+    expect(findProp(await tree({ appointment: "2026-12-07T08:00:00Z" }), "appointmentId")).toBe("2026-12-07T08:00:00Z");
+    const html = (await render({ appointment: "2026-12-07T08:00:00Z" })).replaceAll("<!-- -->", "");
+    expect(html).toContain("סיכום לפגישה: <bdi>יום שני, 7 בדצמבר, 10:00</bdi>");
+  });
+
+  it.each(["tomorrow", "2026-12-07", "2026-13-45T08:00:00Z", "<b>x</b>"])("test_new_page_ignores_a_malformed_appointment_%s", async (appointment) => {
+    serve(() => jsonResponse(BRIEF));
+    expect(findProp(await tree({ appointment }), "appointmentId")).toBeUndefined();
+    const html = await render({ appointment });
+    expect(html).not.toContain("סיכום לפגישה");
+  });
+
+  it("test_new_page_without_an_appointment_shows_no_meeting_line", async () => {
+    serve(() => jsonResponse(BRIEF));
+    expect(await render({})).not.toContain("סיכום לפגישה");
+  });
+
+  it("test_note_form_sends_the_appointment_id_it_was_given", async () => {
+    answer({}, 500);
+    const screen = mount(<NoteForm patientId="patient-1" initialText="טקסט" appointmentId="2026-12-07T08:00:00Z" />);
+    const form = screen.nodes().find((n) => n.type === "form")!;
+    (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+    await settle();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: "טקסט", homework: null, appointment_id: "2026-12-07T08:00:00Z" });
   });
 
   it("leaves a plain new summary empty and does not read the brief", async () => {

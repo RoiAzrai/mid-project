@@ -18,6 +18,8 @@ type Props = {
   initialText?: string;
   /** The text came from a brief: the saved note is marked so. */
   fromBrief?: boolean;
+  /** The meeting this summary is for (a slot id the page has checked). Only the /new page sets it. */
+  appointmentId?: string;
   /** Set where the form is part of another screen (the assistant chat): it says what happened
    * there, and the page stays. Without them the form goes back to the patient page. */
   onSaved?: () => void;
@@ -27,7 +29,7 @@ type Props = {
 };
 
 /** Text and optional homework. A note has no title or session date. What was typed stays on a failure. */
-export function NoteForm({ patientId, initialText = "", fromBrief = false, onSaved, onCancel, labelledBy = "new-note-title" }: Props) {
+export function NoteForm({ patientId, initialText = "", fromBrief = false, appointmentId, onSaved, onCancel, labelledBy = "new-note-title" }: Props) {
   const router = useRouter();
   const [text, setText] = useState(initialText);
   const [homework, setHomework] = useState("");
@@ -46,7 +48,7 @@ export function NoteForm({ patientId, initialText = "", fromBrief = false, onSav
     }
     setError(null);
     startTransition(async () => {
-      const result = await createNoteAction(patientId, { text, homework, fromBrief });
+      const result = await createNoteAction(patientId, { text, homework, fromBrief, ...(appointmentId ? { appointmentId } : {}) });
       if (!result.ok) {
         setError(result.message);
         return;

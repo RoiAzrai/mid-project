@@ -11,7 +11,8 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: Record<stri
 
 const { TasksCard, tasksHref } = await import("./TasksCard");
 
-const item = (n: number) => ({ patientId: `patient-${n}`, name: `מטופל ${n}`, when: "יום שני, 7 בדצמבר, 09:00" });
+const SLOT = "2026-12-07T07:00:00Z";
+const item = (n: number) => ({ patientId: `patient-${n}`, slotId: SLOT, name: `מטופל ${n}`, when: "יום שני, 7 בדצמבר, 09:00" });
 const items = (n: number) => Array.from({ length: n }, (_, i) => item(i + 1));
 const toggle = (screen: ReturnType<typeof mount>) => screen.nodes().find((n) => n.type === "button")!;
 const list = (screen: ReturnType<typeof mount>) => screen.nodes().find((n) => n.type === "ul")!;
@@ -49,15 +50,23 @@ describe("the tasks card", () => {
     expect(textOf(toggle(mount(<TasksCard items={items(100)} />)))).toContain("99+");
   });
 
-  it("test_an_item_links_to_the_patient_page_at_the_meetings_section_and_sends_nothing", () => {
+  it("test_an_item_links_to_the_new_summary_page_of_that_meeting_and_sends_nothing", () => {
     const screen = mount(<TasksCard items={items(2)} />);
     const links = screen.nodes().filter((n) => n.type === "a");
-    expect(links.map((n) => n.props.href)).toEqual(["/therapist/patients/patient-1#recordings-title", "/therapist/patients/patient-2#recordings-title"]);
-    expect(tasksHref("p-1")).toBe("/therapist/patients/p-1#recordings-title");
+    expect(links.map((n) => n.props.href)).toEqual([
+      "/therapist/patients/patient-1/new?appointment=2026-12-07T07%3A00%3A00Z",
+      "/therapist/patients/patient-2/new?appointment=2026-12-07T07%3A00%3A00Z",
+    ]);
     expect(links.every((n) => n.props.onClick === undefined)).toBe(true);
   });
 
   it("test_nothing_is_shown_without_tasks", () => {
     expect(mount(<TasksCard items={[]} />).nodes()).toEqual([]);
+  });
+});
+
+describe("the link of one meeting", () => {
+  it("test_tasks_href_opens_the_new_summary_page_with_the_appointment_query", () => {
+    expect(tasksHref("p-1", "2026-12-06T08:00:00Z")).toBe("/therapist/patients/p-1/new?appointment=2026-12-06T08%3A00%3A00Z");
   });
 });

@@ -34,7 +34,7 @@ def withdraw_recordings(db: Database, patient_id: str, appointment_id: str) -> N
     Only an unconfirmed upload is withdrawn: nothing happens to a confirmed recording.
     """
     for note in db.list_notes(patient_id):
-        if note.get("appointment_id") != appointment_id:
+        if note["type"] != "audio" or note.get("appointment_id") != appointment_id:
             continue
         # False: the note was written after it was read. Read it again.
         while note["status"] == "uploaded" and not db.mark_for_cleanup(note):

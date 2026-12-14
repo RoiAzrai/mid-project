@@ -6,15 +6,15 @@ import { useState } from "react";
 import styles from "./home.module.css";
 import type { MissingSummariesData } from "./missing-summaries-data";
 
-/** Where an item goes: the patient's page at its meetings section, where a meeting's summary is made. There is no link to one meeting. */
-export const tasksHref = (patientId: string) => `/therapist/patients/${patientId}#recordings-title`;
+/** Where an item goes: the patient's new-summary page, for that one meeting. */
+export const tasksHref = (patientId: string, slotId: string) => `/therapist/patients/${patientId}/new?appointment=${encodeURIComponent(slotId)}`;
 
 /** The badge shows at most this many. */
 const BADGE_MAX = 99;
 
 /**
  * "משימות": closed until opened, with the number of open tasks (past meetings without a summary) in a small badge.
- * An item opens the patient's page. Nothing is sent to the assistant from here. With no tasks nothing is shown.
+ * An item opens the new-summary page of that meeting. Nothing is sent to the assistant from here. With no tasks nothing is shown.
  * Whether it is open is only this component's state.
  */
 export function TasksCard({ items }: MissingSummariesData) {
@@ -38,7 +38,7 @@ export function TasksCard({ items }: MissingSummariesData) {
       <ul id="tasks-list" className={styles.tasksList} hidden={!open} aria-label="פגישות ללא סיכום">
         {items.map((item, at) => (
           <li key={at}>
-            <Link href={tasksHref(item.patientId)} className={styles.tasksItem}>
+            <Link href={tasksHref(item.patientId, item.slotId)} className={styles.tasksItem}>
               <bdi>{item.name}</bdi>
               <span className={styles.tasksWhen}>
                 <bdi>{item.when}</bdi>

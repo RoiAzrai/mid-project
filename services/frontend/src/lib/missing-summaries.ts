@@ -1,17 +1,19 @@
 // Past meetings without a summary, for the home tasks card. The definition is ai-service's (assistant_tools.py
 // summary_status and without_summary): a booked meeting has a summary when the first of its recordings that is not
 // failed or withdrawn is a draft (ready) or approved. No recording, only failed ones, or one still being processed
-// is "without a summary". Only meetings that already started are listed. Names stay on the page: nothing here logs.
+// is "without a summary". With no live recording, a written note linked to the meeting (and not saved from a brief)
+// closes it too. Only meetings that already started are listed. Names stay on the page: nothing here logs.
 import type { Note, Patient, Slot } from "./api/schemas";
 
 /** How far back the home card looks. */
 export const MISSING_SUMMARIES_DAYS = 14;
-export type MissingSummary = { patientId: string; name: string; start: Date };
+export type MissingSummary = { patientId: string; slotId: string; name: string; start: Date };
 
 /** True when the appointment has a ready or approved summary: the test of ai-service's without_summary. */
 export function hasSummary(notes: Note[], slotId: string): boolean {
   const live = notes.filter((n) => n.type === "audio" && n.appointment_id === slotId && n.status !== "failed" && n.status !== "withdrawn");
-  return live.length > 0 && (live[0].status === "draft" || live[0].status === "approved");
+  if (live.length > 0) return live[0].status === "draft" || live[0].status === "approved";
+  return notes.some((n) => n.type !== "audio" && n.appointment_id === slotId && !n.from_brief);
 }
 
 /** Newest first. `notes` is each patient's notes by patient id; a patient whose notes are missing is skipped, never guessed. */
@@ -30,6 +32,6 @@ export function missingSummaries({
   return slots
     .filter((slot) => slot.status === "booked" && slot.patient_id !== null && Date.parse(slot.start_time) <= now.getTime())
     .filter((slot) => names.has(slot.patient_id!) && slot.patient_id! in notes && !hasSummary(notes[slot.patient_id!], slot.slot_id))
-    .map((slot) => ({ patientId: slot.patient_id!, name: names.get(slot.patient_id!)!, start: new Date(slot.start_time) }))
+    .map((slot) => ({ patientId: slot.patient_id!, slotId: slot.slot_id, name: names.get(slot.patient_id!)!, start: new Date(slot.start_time) }))
     .sort((a, b) => b.start.getTime() - a.start.getTime());
 }

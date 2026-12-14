@@ -67,6 +67,23 @@ describe("writing a note", () => {
     expect(sent()).toEqual({ text: "SECRET-TEXT", homework: "לתרגל" });
   });
 
+  it("test_create_note_action_sends_a_valid_appointment_id", async () => {
+    await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: "2026-12-07T08:00:00Z" });
+    expect(sent()).toEqual({ text: "x", homework: null, appointment_id: "2026-12-07T08:00:00Z" });
+  });
+
+  it.each(["tomorrow", "2026-12-07", "../x", 5, null])("test_create_note_action_refuses_a_bad_appointment_id_%j_without_calling_the_service", async (appointmentId) => {
+    const result = await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: appointmentId as never });
+    expect(result.ok).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("test_create_note_action_says_the_meeting_was_not_recognized_for_a_bad_appointment_id", async () => {
+    const result = await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: "2026-02-30T08:00:00Z" });
+    expect(result).toEqual({ ok: false, message: "הפגישה שנבחרה לא זוהתה. הסיכום לא נשמר." });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each(["", "   \n "])("sends null for empty homework (%j)", async (homework) => {
     await createNoteAction("patient-1", { text: "x", homework });
     expect(sent().homework).toBeNull();

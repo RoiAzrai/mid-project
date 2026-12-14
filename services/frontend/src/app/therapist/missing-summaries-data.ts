@@ -4,11 +4,11 @@ import { ApiError } from "../../lib/api/client";
 import { listNotes } from "../../lib/api/records";
 import type { Note, Patient } from "../../lib/api/schemas";
 import { MISSING_SUMMARIES_DAYS, missingSummaries } from "../../lib/missing-summaries";
-import { isPatientId } from "../../lib/therapist-text";
+import { isPatientId, isSlotId } from "../../lib/therapist-text";
 import { formatClock, formatDayAndMonth } from "../../lib/time";
 
 /** Every past meeting without a summary, newest first. The patient id is only for the link to the patient's page. */
-export type MissingSummariesData = { items: { patientId: string; name: string; when: string }[] };
+export type MissingSummariesData = { items: { patientId: string; slotId: string; name: string; when: string }[] };
 
 /** Anything but a 401 is "no card": the rest of the home is still shown. */
 const orNull = (error: unknown) => {
@@ -30,7 +30,7 @@ export async function loadMissingSummaries(token: string, patients: Patient[], n
   const notes: Record<string, Note[]> = {};
   for (const [id, list] of loaded) if (list) notes[id] = list;
   const items = missingSummaries({ slots, patients, notes, now })
-    .filter((m) => isPatientId(m.patientId))
-    .map((m) => ({ patientId: m.patientId, name: m.name, when: `${formatDayAndMonth(m.start, timeZone)}, ${formatClock(m.start, timeZone)}` }));
+    .filter((m) => isPatientId(m.patientId) && isSlotId(m.slotId))
+    .map((m) => ({ patientId: m.patientId, slotId: m.slotId, name: m.name, when: `${formatDayAndMonth(m.start, timeZone)}, ${formatClock(m.start, timeZone)}` }));
   return { items };
 }

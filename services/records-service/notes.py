@@ -57,6 +57,13 @@ class WrittenNoteIn(BaseModel):
 class NewNoteIn(WrittenNoteIn):
     # True when the text was filled in from a brief. Set once, at creation: an edit cannot change it.
     from_brief: StrictBool = False
+    # Optional link to the meeting this summary is for. Format only: an unknown slot closes nothing.
+    appointment_id: str | None = None
+
+    @field_validator("appointment_id")
+    @classmethod
+    def check_appointment_id(cls, value: str | None) -> str | None:
+        return value if value is None else check_slot_id(value)
 
 
 class UploadIn(BaseModel):
@@ -188,10 +195,14 @@ def clear_brief_citing(request: Request, patient: dict, note_id: str) -> None:
 
 
 def has_recording(request: Request, patient_id: str, appointment_id: str) -> bool:
-    """One recording per appointment. A failed or withdrawn one does not count."""
+    """One recording per appointment. A failed or withdrawn one does not count. Written notes never do."""
     form_lifetime = timedelta(seconds=request.app.state.settings.upload_url_ttl_seconds)
     for item in request.app.state.db.list_notes(patient_id):
-        if item.get("appointment_id") != appointment_id or item["status"] in ("failed", "withdrawn"):
+        if (
+            item["type"] != "audio"
+            or item.get("appointment_id") != appointment_id
+            or item["status"] in ("failed", "withdrawn")
+        ):
             continue
         # An upload that never happened stops counting once its form has expired.
         if (

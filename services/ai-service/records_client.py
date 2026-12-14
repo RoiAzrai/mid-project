@@ -47,6 +47,7 @@ class RecordedNote(BaseModel):
     type: str
     status: str
     appointment_id: str | None = None
+    from_brief: bool = False  # AI text saved from a brief: it never closes a meeting
 
 
 class SourceNote(BaseModel):

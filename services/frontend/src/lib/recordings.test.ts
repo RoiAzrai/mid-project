@@ -38,6 +38,17 @@ const note = (over: Partial<Note> = {}): Note => ({
 const views = (slots: Slot[], notes: Note[], consents: Consents = {}) =>
   sessionViews({ slots, notes, consents, patientId: "patient-1", timeZone: TZ });
 
+describe("a written note linked to a meeting", () => {
+  it("test_a_linked_written_note_is_not_a_recording_row", () => {
+    const linked = note({ type: "written", status: "approved", appointment_id: SLOT_ID, note_id: "20261207T100000000000Z-0123456789abcdef" });
+    const [row, ...rest] = views([slot()], [linked]);
+    expect(rest).toEqual([]);
+    expect(row.appointmentId).toBe(SLOT_ID);
+    expect(row.key).toBe(SLOT_ID);
+    expect(JSON.stringify(row)).not.toContain(linked.note_id);
+  });
+});
+
 describe("the content type of a recording", () => {
   it.each([
     ["a.mp3", "audio/mpeg"],
