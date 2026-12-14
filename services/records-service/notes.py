@@ -57,13 +57,14 @@ class WrittenNoteIn(BaseModel):
 class NewNoteIn(WrittenNoteIn):
     # True when the text was filled in from a brief. Set once, at creation: an edit cannot change it.
     from_brief: StrictBool = False
-    # Optional link to the meeting this summary is for. Format only: an unknown slot closes nothing.
-    appointment_id: str | None = None
+    # Required (decision 49): every new summary is linked to the meeting it is for. Format only: the
+    # server does not ask appointments-service, so an unknown slot is stored and closes nothing.
+    appointment_id: str
 
     @field_validator("appointment_id")
     @classmethod
-    def check_appointment_id(cls, value: str | None) -> str | None:
-        return value if value is None else check_slot_id(value)
+    def check_appointment_id(cls, value: str) -> str:
+        return check_slot_id(value)
 
 
 class UploadIn(BaseModel):

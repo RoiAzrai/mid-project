@@ -6,6 +6,7 @@ DynamoDB is moto; the brief is saved through the brief route, as ai-service does
 
 import pytest
 from conftest import (
+    NOTE_APPOINTMENT,
     audio_note,
     create_patient,
     patient,
@@ -41,6 +42,19 @@ def brief_status(client, patient_id: str) -> int:
 
 
 # --- the edit itself --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("link", ["2026-12-08T07:00:00Z", None])
+def test_patch_cannot_change_or_remove_the_meeting_link(client, aws, link):
+    patient_id = create_patient(client)
+    note_id = written_note(client, patient_id)
+
+    refused = edit(client, patient_id, note_id, {"text": "synthetic edit", "appointment_id": link})
+    kept = edit(client, patient_id, note_id, {"text": "synthetic edit"})
+
+    assert refused.status_code == 422
+    assert (kept.status_code, kept.json()["appointment_id"]) == (200, NOTE_APPOINTMENT)
+    assert stored(aws, note_id)["appointment_id"] == NOTE_APPOINTMENT
 
 
 def test_owner_edits_text_and_homework_and_the_note_stays_approved(client, aws):

@@ -145,7 +145,7 @@ def test_trace_has_tags_with_the_prompt_version_and_the_tools_used(monkeypatch, 
 
     assert list(span.attributes["langfuse.trace.tags"]) == [
         "assistant",
-        "assistant-v15",
+        "assistant-v16",
         "todays_appointments",
         "search_handbook",
         "get_patient_brief",
@@ -179,7 +179,7 @@ def test_trace_has_the_contract_fields(monkeypatch):
 
     assert span.name == "assistant-message"
     assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert metadata(span, "prompt_version") == "assistant-v15"
+    assert metadata(span, "prompt_version") == "assistant-v16"
     assert metadata(span, "tools") == [
         "todays_appointments",
         "search_handbook",
@@ -366,7 +366,7 @@ def test_trace_of_the_new_tools_with_content_off_has_no_names_or_text(monkeypatc
         monkeypatch,
         calls(("list_patients", {}), ("patient_overview", {"patient": NAME_ARGUMENT})),
         calls(("list_patient_sources", {"patient": NAME_ARGUMENT})),
-        calls(("patient_notes_for_summary", {"patient": NAME_ARGUMENT}), ("list_clinic_files", {})),
+        calls(("meetings_missing_summary", {"patient": NAME_ARGUMENT}), ("list_clinic_files", {})),
         says(ANSWER_MARKER),
         LANGFUSE_LOG_CONTENT="false",
     )
@@ -376,7 +376,7 @@ def test_trace_of_the_new_tools_with_content_off_has_no_names_or_text(monkeypatc
         "list_patients",
         "patient_overview",
         "list_patient_sources",
-        "patient_notes_for_summary",
+        "meetings_missing_summary",
         "list_clinic_files",
     ]
     for secret in secrets():

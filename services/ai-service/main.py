@@ -6,8 +6,6 @@ from opentelemetry.sdk.trace.export import SpanExporter
 
 from appointments_client import AppointmentsClient
 from assistant import add_assistant_routes
-from assistant_actions import ActionStore
-from assistant_confirm import add_confirm_routes
 from assistant_graph import AssistantGraph
 from assistant_model import AssistantModel
 from assistant_tools import AssistantTools
@@ -39,9 +37,8 @@ def create_app(
     span_exporter: SpanExporter | None = None,
     records_transport: httpx.BaseTransport | None = None,
     appointments_transport: httpx.BaseTransport | None = None,
-    actions_table=None,
 ) -> FastAPI:
-    """The arguments replace Bedrock, Langfuse, the two other services and DynamoDB in tests."""
+    """The arguments replace Bedrock, Langfuse and the two other services in tests."""
     app = FastAPI(title=SERVICE_NAME, lifespan=lifespan)
     app.state.settings = get_settings()
     app.state.jwks_client = make_jwks_client(app.state.settings)
@@ -69,9 +66,7 @@ def create_app(
         handbook,
         app.state.brief_graph,
     )
-    app.state.actions = ActionStore(settings, actions_table)
-    app.state.records = records
-    app.state.assistant_graph = AssistantGraph(settings, tools, model, app.state.actions)
+    app.state.assistant_graph = AssistantGraph(settings, tools, model)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -84,7 +79,6 @@ def create_app(
     add_summary_routes(app)
     add_brief_routes(app)
     add_assistant_routes(app)
-    add_confirm_routes(app)
     add_handbook_routes(app)
     return app
 

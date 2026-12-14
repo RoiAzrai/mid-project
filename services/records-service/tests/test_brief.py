@@ -3,7 +3,7 @@
 import copy
 
 import pytest
-from conftest import bearer, cognito_token, create_patient, patient, publish, therapist
+from conftest import NOTE_APPOINTMENT, bearer, cognito_token, create_patient, patient, publish, therapist
 
 NOTE_ID = "20261201T070000000000Z-0123456789abcdef"
 RECORD_SOURCE = {"note_id": NOTE_ID, "note_date": "2026-12-01"}
@@ -234,7 +234,7 @@ def test_delete_brief_with_unreachable_jwks_is_503(cognito_client, rsa_key, fake
 
 
 def create_note(client, patient_id: str, **fields):
-    body = {"text": "synthetic summary", **fields}
+    body = {"text": "synthetic summary", "appointment_id": NOTE_APPOINTMENT, **fields}
     return client.post(f"/patients/{patient_id}/notes", json=body, headers=therapist())
 
 

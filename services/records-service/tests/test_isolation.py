@@ -41,7 +41,7 @@ BODIES = {
     },
     ("GET", "/patients/{patient_id}/consents"): None,
     ("PUT", "/patients/{patient_id}/consents/{slot_id}"): {"consent": True},
-    ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic"},
+    ("POST", "/patients/{patient_id}/notes"): {"text": "synthetic", "appointment_id": "2026-12-01T07:00:00Z"},
     ("POST", "/patients/{patient_id}/notes/upload"): {"type": "pdf", "content_type": "application/pdf"},
     ("GET", "/patients/{patient_id}/notes"): None,
     ("GET", "/patients/{patient_id}/notes/{note_id}"): None,
