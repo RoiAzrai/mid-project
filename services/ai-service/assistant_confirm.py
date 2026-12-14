@@ -7,8 +7,8 @@ Statuses. 200 success (2xx); 401 not logged in and 403 not a therapist (4xx clie
 such proposal under this therapist or this session (4xx); 409 already confirmed, cancelled,
 replaced or expired, or its parameters do not match their hash (4xx); 403 or 401 again when
 records-service refuses the save, and 409 when it answers 409 (4xx); 502 anything else that
-fails before the save, in DynamoDB or in records-service (5xx server error). 502 with
-`"outcome": "unknown"` (5xx server error) is different: the request to records-service may have been
+fails before the save, or records-service refused it (5xx server error): its body has
+`"outcome": "not_saved"`. 502 with `"outcome": "unknown"` (5xx server error) is different: the request to records-service may have been
 received (timeout, lost connection, a 5xx answer), so the note may exist. A 4xx is never retried. Nothing here
 logs a request or response body, or the text of a proposal.
 """
@@ -57,31 +57,49 @@ class Done(BaseModel):
     status: str
 
 
+class _Respond(Exception):
+    """Carries a ready response out of a helper."""
+
+    def __init__(self, response: JSONResponse):
+        super().__init__()
+        self.response = response
+
+
+def _not_saved(detail: str) -> _Respond:
+    """502 (5xx server error) from this route, marked: nothing was sent to records-service, or it
+    refused. A 502 without this mark (a proxy's, for example) leaves the outcome unknown to the caller."""
+    return _Respond(JSONResponse(status_code=502, content={"detail": detail, "outcome": "not_saved"}))
+
+
 def _proposal(request: Request, principal: Principal, proposal_id: str, body: ActionBody) -> Proposal:
     """The therapist's own proposal of this conversation. Anything else is 404."""
     actions: ActionStore = request.app.state.actions
     if not actions.configured:
-        raise HTTPException(502, NOT_AVAILABLE)
+        raise _not_saved(NOT_AVAILABLE)
     try:
         uuid.UUID(proposal_id)
         return actions.get(principal.therapist_id, proposal_id, body.session_id)
     except (ValueError, NotFound):
         raise HTTPException(404, "Not found") from None
     except ActionsError:
-        raise HTTPException(502, NOT_AVAILABLE) from None
+        raise _not_saved(NOT_AVAILABLE) from None
 
 
-def _save_error(status: int | None) -> HTTPException:
+def _save_error(status: int | None) -> Exception:
     if status == 401:
         return HTTPException(401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
     if status == 403:
         return HTTPException(403, SAVE_FORBIDDEN)
     if status == 409:
         return HTTPException(409, SAVE_CONFLICT)
-    return HTTPException(502, SAVE_FAILED)
+    return _not_saved(SAVE_FAILED)
 
 
 def add_confirm_routes(app: FastAPI) -> None:
+    @app.exception_handler(_Respond)
+    def respond(_: Request, exc: _Respond) -> JSONResponse:
+        return exc.response
+
     def token_of(request: Request) -> str:
         # require_role has already verified the header.
         return request.headers["authorization"].split(" ", 1)[1]
@@ -111,7 +129,7 @@ def add_confirm_routes(app: FastAPI) -> None:
         except Conflict:
             raise HTTPException(409, "Conflict") from None
         except ActionsError:
-            raise HTTPException(502, NOT_AVAILABLE) from None
+            raise _not_saved(NOT_AVAILABLE) from None
         records: RecordsClient = request.app.state.records
         try:
             records.create_summary_note(token_of(request), valid.patient_id, valid.text, valid.homework)
@@ -143,7 +161,7 @@ def add_confirm_routes(app: FastAPI) -> None:
         except Conflict:
             raise HTTPException(409, "Conflict") from None
         except ActionsError:
-            raise HTTPException(502, NOT_AVAILABLE) from None
+            raise _not_saved(NOT_AVAILABLE) from None
         return Done(proposal_id=proposal.proposal_id, status="cancelled")
 
 

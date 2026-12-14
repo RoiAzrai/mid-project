@@ -434,7 +434,8 @@ def test_a_definite_refusal_is_failed_with_a_fixed_message_and_is_not_retried(mo
 
     assert response.status_code == status
     assert response.json()["detail"] == message
-    assert "outcome" not in response.json()
+    # A 502 (5xx server error) from this route says outcome "not_saved": records-service refused.
+    assert response.json().get("outcome") == ("not_saved" if status == 502 else None)
     assert chat.status(proposal_id) == "failed"
     assert chat.backend.calls().count("POST /patients/P1/notes") == 1  # no retry on a 4xx
     assert chat.confirm(proposal_id).status_code == 409  # a failed proposal is not run again
@@ -479,7 +480,7 @@ def test_failures_before_the_save_still_say_nothing_was_saved(monkeypatch, table
     response = chat.confirm(proposal_id)
 
     assert response.status_code == 502
-    assert response.json() == {"detail": NOT_AVAILABLE}  # no "outcome": nothing was sent
+    assert response.json() == {"detail": NOT_AVAILABLE, "outcome": "not_saved"}  # nothing was sent
     assert chat.backend.created_notes == []
 
 
