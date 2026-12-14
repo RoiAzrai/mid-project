@@ -113,11 +113,16 @@ class WeekAppointments:
 
 def summary_status(recordings: list[RecordedNote], slot_id: str) -> str:
     """The state of one appointment's summary. A failed or withdrawn recording does not count
-    as a summary, unless it is the only one: a failed one is then shown as failed."""
+    as a summary, unless it is the only one: a failed one is then shown as failed.
+    A written note linked to the meeting (not saved from a brief) closes it when no recording is live."""
     own = [r for r in recordings if r.type == "audio" and r.appointment_id == slot_id]
     live = [r for r in own if r.status not in ("failed", "withdrawn")]
     if live:
         return SUMMARY_OF_STATUS[live[0].status]
+    if any(
+        r.type != "audio" and r.appointment_id == slot_id and not r.from_brief for r in recordings
+    ):
+        return "approved"
     return "failed" if any(r.status == "failed" for r in own) else "none"
 
 

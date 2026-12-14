@@ -49,6 +49,48 @@ def policy_of(form: dict) -> dict:
 # --- written notes ----------------------------------------------------------------------
 
 
+def test_written_note_with_a_valid_appointment_id_is_stored_linked(client, aws):
+    patient_id = create_patient(client)
+    response = client.post(
+        f"/patients/{patient_id}/notes",
+        json={"text": "synthetic note", "appointment_id": "2026-12-01T07:00:00Z"},
+        headers=therapist(),
+    )
+    assert response.status_code == 201
+    assert response.json()["appointment_id"] == "2026-12-01T07:00:00Z"
+    assert stored_notes(aws)[0]["appointment_id"] == "2026-12-01T07:00:00Z"
+
+
+@pytest.mark.parametrize("bad", ["", "tomorrow", "2026-12-01", "2026-13-45T07:00:00Z", 5])
+def test_written_note_with_a_malformed_appointment_id_is_422(client, aws, bad):
+    patient_id = create_patient(client)
+    response = client.post(
+        f"/patients/{patient_id}/notes",
+        json={"text": "synthetic note", "appointment_id": bad},
+        headers=therapist(),
+    )
+    assert response.status_code == 422
+    assert stored_notes(aws) == []
+
+
+def test_written_note_without_an_appointment_id_stays_unlinked(client, aws):
+    patient_id = create_patient(client)
+    written_note(client, patient_id)
+    assert stored_notes(aws)[0]["appointment_id"] is None
+
+
+def test_a_second_written_note_for_the_same_meeting_is_allowed(client, aws):
+    patient_id = create_patient(client)
+    for _ in range(2):
+        response = client.post(
+            f"/patients/{patient_id}/notes",
+            json={"text": "synthetic note", "appointment_id": "2026-12-01T07:00:00Z"},
+            headers=therapist(),
+        )
+        assert response.status_code == 201
+    assert len(stored_notes(aws)) == 2
+
+
 def test_written_note_is_created_approved(client, aws):
     patient_id = create_patient(client)
     response = client.post(

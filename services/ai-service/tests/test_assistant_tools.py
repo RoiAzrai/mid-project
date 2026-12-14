@@ -573,6 +573,65 @@ def test_failed_and_withdrawn_notes_are_not_a_summary(tmp_path, recordings, expe
     assert appointment.summary_status == expected
 
 
+def written(appointment_id: str | None, number: int = 9, from_brief: bool = False) -> dict:
+    """A written note, as records-service returns it, optionally linked to a meeting."""
+    return {
+        **recording(appointment_id, "approved", number),
+        "type": "written",
+        "appointment_id": appointment_id,
+        "from_brief": from_brief,
+    }
+
+
+def test_a_linked_written_note_closes_the_meeting(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [written(WEEK)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "approved"
+
+
+def test_a_linked_note_from_a_brief_does_not_close_the_meeting(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [written(WEEK, from_brief=True)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "none"
+
+
+def test_a_written_note_without_an_appointment_id_does_not_close_a_meeting(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [written(None)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "none"
+
+
+def test_a_written_note_linked_to_another_meeting_does_not_close_this_one(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [written("2026-12-08T08:00:00Z")]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "none"
+
+
+def test_a_processing_recording_still_wins_over_a_linked_written_note(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [written(WEEK), recording(WEEK, "transcribing", 1)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "processing"
+
+
+def test_a_failed_recording_with_a_linked_written_note_is_approved(tmp_path):
+    services = Services(slots=[slot(WEEK, "P1")])
+    services.patient_notes["P1"] = [recording(WEEK, "failed", 1), written(WEEK)]
+    [appointment] = week(Setup(tmp_path, services)).appointments
+    assert appointment.summary_status == "approved"
+
+
+def test_a_meeting_with_only_a_linked_written_note_is_not_counted_without_summary(tmp_path):
+    services = Services(slots=[slot("2026-12-06T07:00:00Z", "P1"), slot("2026-12-07T07:00:00Z", "P1")])
+    services.patient_notes["P1"] = [written("2026-12-06T07:00:00Z")]
+    result = week(Setup(tmp_path, services))
+    assert result.without_summary == len(result.missing_summaries) == 1
+
+
 def test_week_output_has_no_summary_text(tmp_path):
     services = Services(slots=[slot(WEEK, "P1")])
     services.patient_notes["P1"] = [recording(WEEK, "approved")]

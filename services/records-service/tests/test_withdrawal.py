@@ -120,6 +120,20 @@ def test_withdrawal_leaves_other_appointments_notes_and_patients(client, aws, si
         assert consents[appointment_id][side] is True
 
 
+@pytest.mark.parametrize("side", SIDES)
+def test_withdrawal_does_not_touch_a_written_note_linked_to_that_meeting(client, aws, side):
+    patient_id = create_patient(client)
+    grant_both(client, patient_id)
+    linked = client.post(
+        f"/patients/{patient_id}/notes",
+        json={"text": "synthetic note", "appointment_id": APPOINTMENT},
+        headers=therapist(),
+    ).json()["note_id"]
+    before = stored(aws, linked)
+    withdraw(client, patient_id, side)
+    assert stored(aws, linked) == before
+
+
 @pytest.mark.parametrize("status", ["transcribing", "draft", "approved", "failed"])
 def test_withdrawal_never_touches_a_processed_recording(client, aws, status):
     patient_id = create_patient(client)

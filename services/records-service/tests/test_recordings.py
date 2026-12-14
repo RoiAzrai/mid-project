@@ -189,6 +189,18 @@ def test_second_recording_for_an_appointment_is_rejected(client, aws):
     assert audio_note(client, create_patient(client))["appointment_id"] == APPOINTMENT
 
 
+def test_linked_written_note_does_not_block_a_recording_of_that_meeting(client, aws):
+    patient_id = create_patient(client)
+    grant_both(client, patient_id)
+    response = client.post(
+        f"/patients/{patient_id}/notes",
+        json={"text": "synthetic note", "appointment_id": APPOINTMENT},
+        headers=therapist(),
+    )
+    assert response.status_code == 201
+    assert upload(client, patient_id, "audio", "audio/mpeg").status_code == 201
+
+
 @pytest.mark.parametrize("status", ["transcribing", "summarizing", "draft", "approved"])
 def test_processed_recording_keeps_its_appointment(client, aws, status):
     patient_id = create_patient(client)
