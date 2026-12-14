@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -84,11 +85,102 @@ describe("the therapist home", () => {
     expect(pageModule.dynamic).toBe("force-dynamic");
   });
 
-  it("makes no request for the assistant: the page only reads today's slots, the coming ones and the patients", async () => {
+  it("makes no request for the assistant: the page only reads today's slots, the coming ones, the past ones and the patients", async () => {
     serve([]);
     await render();
     const calls = fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${new URL(url).pathname}`);
-    expect(calls.sort()).toEqual(["GET /patients", "GET /slots", "GET /slots"]);
+    // Today's slots, the coming ones (next appointment) and the past ones (meetings without a summary).
+    expect(calls.sort()).toEqual(["GET /patients", "GET /slots", "GET /slots", "GET /slots"]);
+  });
+
+  describe("the tasks card", () => {
+    const CARD_TITLE = "משימות";
+    const card = (html: string) => html.match(/<section[^>]*aria-labelledby="tasks-title".*?<\/section>/)?.[0];
+    const note = (over: Record<string, unknown> = {}) => ({
+      note_id: "20261206T090000000000Z-0123456789abcdef",
+      patient_id: "patient-1",
+      type: "audio",
+      status: "draft",
+      text: "T",
+      homework: null,
+      s3_key: null,
+      published: false,
+      created_at: "2026-12-06T09:00:00+00:00",
+      updated_at: "2026-12-06T09:00:00+00:00",
+      appointment_id: null,
+      attempt: 1,
+      failed_stage: null,
+      error_code: null,
+      files_deleted_at: null,
+      edited_at: null,
+      ...over,
+    });
+    // Notes per patient id; /slots gives `slots`; the brief is 404.
+    const serveNotes = (slots: unknown[], notes: Record<string, unknown[]>, notesStatus = 200) =>
+      fetchMock.mockImplementation(async (url: string) => {
+        const path = new URL(url).pathname;
+        if (path.endsWith("/brief")) return jsonResponse({}, 404);
+        if (path.endsWith("/notes")) return jsonResponse(notesStatus === 200 ? (notes[path.split("/")[2]] ?? []) : {}, notesStatus);
+        return jsonResponse(path === "/slots" ? slots : PATIENTS);
+      });
+    const past = (day: string, hour: string, patient = "patient-1") => slot(`2026-12-0${day}T${hour}:00:00Z`, { patient_id: patient });
+
+    it("is closed by default, with the number of open tasks in a badge, between the assistant box and the day schedule", async () => {
+      serveNotes([past("5", "07"), past("6", "08", "patient-2"), past("6", "05")], {});
+      const html = await render();
+      const text = card(html)!;
+      expect(text).toContain(CARD_TITLE);
+      expect(text).toMatch(/aria-expanded="false"/);
+      expect(text).toMatch(/aria-controls="tasks-list"/);
+      expect(text).toMatch(/<ul id="tasks-list"[^>]*hidden/);
+      expect(text).toMatch(/aria-hidden="true">3</);
+      expect(html.indexOf("ask-assistant")).toBeLessThan(html.indexOf('id="tasks-title"'));
+      expect(html.indexOf('id="tasks-title"')).toBeLessThan(html.indexOf("לוח היום"));
+    });
+
+    it("lists every past meeting newest first, each a link to the patient's page at its meetings section", async () => {
+      serveNotes([past("5", "07"), past("6", "08", "patient-2"), past("6", "05")], {});
+      const text = card(await render())!;
+      const hrefs = [...text.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+      expect(hrefs).toEqual(["/therapist/patients/patient-2#recordings-title", "/therapist/patients/patient-1#recordings-title", "/therapist/patients/patient-1#recordings-title"]);
+      expect(text.indexOf("איתי דמו")).toBeLessThan(text.indexOf("נועה דמו")); // 6 December 10:00 comes first
+    });
+
+    it("uses the same definition as the assistant: a draft or an approved summary is left out, a failed one is not", async () => {
+      const slots = [past("6", "05"), past("6", "06"), past("6", "07")];
+      serveNotes(slots, {
+        "patient-1": [
+          note({ appointment_id: slots[0].slot_id, status: "approved" }),
+          note({ note_id: "2", appointment_id: slots[1].slot_id, status: "failed" }),
+          note({ note_id: "3", appointment_id: slots[2].slot_id, status: "draft" }),
+        ],
+      });
+      const text = card(await render())!;
+      expect(text.match(/href=/g)).toHaveLength(1);
+      expect(text).toMatch(/aria-hidden="true">1</);
+    });
+
+    it("lists all of them, with no cap and no 'more' line, and not meetings that have not started", async () => {
+      const slots = Array.from({ length: 7 }, (_, i) => past("6", String(i).padStart(2, "0")));
+      serveNotes([...slots, past("9", "08")], {});
+      const text = card(await render())!;
+      expect(text.match(/href=/g)).toHaveLength(7);
+      expect(text).not.toContain("ועוד");
+    });
+
+    it("shows nothing when there is no task, and when the notes cannot be read", async () => {
+      serveNotes([], {});
+      expect(card(await render())).toBeUndefined();
+      serveNotes([past("6", "05")], {}, 500);
+      const html = await render();
+      expect(card(html)).toBeUndefined();
+      expect(html).toContain("שלום דנה דמו"); // the rest of the home is there
+    });
+
+    it("test_the_card_never_sends_to_the_assistant", () => {
+      const source = readFileSync(new URL("./TasksCard.tsx", import.meta.url), "utf8");
+      expect(source).not.toMatch(/putHandoff|sendMessage|fetch|callService|assistant-handoff/);
+    });
   });
 
   describe("the next appointment card", () => {

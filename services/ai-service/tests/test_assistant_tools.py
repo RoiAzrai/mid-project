@@ -635,7 +635,8 @@ def test_processing_is_not_counted_in_with_summary(tmp_path):
     result = week(Setup(tmp_path, services))
     assert result.booked_count == 4
     assert (result.with_summary, result.approved_count, result.processing_count) == (2, 1, 1)
-    assert result.without_summary == 2  # the processing one and the one with no recording
+    # NOW is 09:00 UTC: the processing one has started; the one at 10:00 with no recording has not, so it is not counted.
+    assert result.without_summary == 1
 
 
 # All tools
@@ -718,3 +719,59 @@ def test_tool_errors_carry_no_names_or_token(tmp_path, caplog, outcome):
     shown = "".join(traceback.format_exception(excinfo.value)) + caplog.text
     for secret in (*NAMES, TOKEN):
         assert secret not in shown
+
+
+# The meetings without a summary, for the "write a summary" buttons
+
+
+def test_missing_summaries_are_past_booked_meetings_that_are_not_ready_or_approved(tmp_path):
+    # NOW is Tuesday 08.12 at 09:00 UTC. The definition is the one of without_summary: not ready, not approved.
+    slots = [
+        slot("2026-12-06T07:00:00Z", "P1"),  # no recording
+        slot("2026-12-07T07:00:00Z", "P2"),  # ready
+        slot("2026-12-07T09:00:00Z", "P3"),  # approved
+        slot("2026-12-07T11:00:00Z", "P1"),  # processing
+        slot("2026-12-08T07:00:00Z", "P3"),  # failed
+        slot("2026-12-08T12:00:00Z", "P2"),  # not started yet: never listed
+    ]
+    services = Services(slots=slots)
+    services.patient_notes = {
+        "P2": [recording("2026-12-07T07:00:00Z", "draft", 2)],
+        "P3": [
+            recording("2026-12-07T09:00:00Z", "approved", 3),
+            recording("2026-12-08T07:00:00Z", "failed", 4),
+        ],
+        "P1": [recording("2026-12-07T11:00:00Z", "summarizing", 5)],
+    }
+    result = week(Setup(tmp_path, services))
+    assert [(m.patient_name, m.when) for m in result.missing_summaries] == [
+        (DANA_LEVI, "יום ראשון, 06.12, 09:00"),
+        (DANA_LEVI, "יום שני, 07.12, 13:00"),
+        (YOAV, "יום שלישי, 08.12, 09:00"),
+    ]
+    # The count is the number of buttons: the future meeting (no recording yet) is not counted.
+    assert result.without_summary == len(result.missing_summaries) == 3
+
+
+def test_missing_summaries_are_capped_and_skip_a_meeting_without_a_known_patient(tmp_path):
+    slots = [slot(f"2026-12-07T{6 + i // 6:02d}:{(i % 6) * 10:02d}:00Z", "P1") for i in range(14)]
+    slots.append(slot("2026-12-07T05:00:00Z", status="booked"))  # booked, patient unknown
+    result = week(Setup(tmp_path, Services(slots=slots)))
+    assert len(result.missing_summaries) == 10
+    assert all(m.patient_name == DANA_LEVI for m in result.missing_summaries)
+
+
+def test_without_summary_counts_only_meetings_that_started_and_keeps_the_true_total_past_the_button_cap(tmp_path):
+    # 14 started meetings and 3 not yet started, none with a recording.
+    started = [slot(f"2026-12-07T{6 + i // 6:02d}:{(i % 6) * 10:02d}:00Z", "P1") for i in range(14)]
+    future = [slot(f"2026-12-09T{8 + i:02d}:00:00Z", "P2") for i in range(3)]
+    result = week(Setup(tmp_path, Services(slots=started + future)))
+    assert result.booked_count == 17
+    assert result.without_summary == 14  # the model reports 14, not 17 and not the 10 buttons
+    assert len(result.missing_summaries) == 10
+
+
+def test_a_future_meeting_without_a_recording_is_not_counted(tmp_path):
+    result = week(Setup(tmp_path, Services(slots=[slot("2026-12-09T08:00:00Z", "P1")])))
+    assert result.booked_count == 1
+    assert (result.without_summary, result.missing_summaries) == (0, [])

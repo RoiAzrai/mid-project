@@ -724,6 +724,18 @@ def test_two_simultaneous_confirms_save_once(monkeypatch, table):
         return original(proposal)
 
     store.confirm = released_together
+    # Real DynamoDB checks a condition and writes the item as one atomic step. moto does not: without a lock
+    # two threads can both pass the same condition (63 of 300 raw races, with none of our code involved). So the
+    # fake table gets that atomicity here; the two requests still race up to the update, and the update is
+    # still the only thing that lets one of them win.
+    atomic = threading.Lock()
+    real_update = store.table.update_item
+
+    def one_at_a_time(**kwargs):
+        with atomic:
+            return real_update(**kwargs)
+
+    monkeypatch.setattr(store.table, "update_item", one_at_a_time)
     answers = []
     threads = [threading.Thread(target=lambda: answers.append(chat.confirm(proposal_id).status_code)) for _ in range(2)]
     for thread in threads:

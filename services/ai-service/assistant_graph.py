@@ -34,7 +34,7 @@ from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from embedder import EmbeddingError
 from handbook_loader import HandbookError
-from schemas import AssistantReply, ChatMessage, HandbookSource, NamedPatient, ProposalCard
+from schemas import AssistantReply, ChatMessage, HandbookSource, MissingSummaryItem, NamedPatient, ProposalCard
 from summarizer import InvalidOutput
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,10 @@ ONE_BRIEF_ONLY = (
 LIST_MARKER = re.compile(r"^[ \t]*\d{1,2}[.)](?=[ \t]+\S)", re.MULTILINE)
 # Amazon Nova writes its reasoning into the answer.
 THINKING = re.compile(r"<thinking>.*?</thinking>", re.DOTALL)
+
+
+# The therapist's own word in the last message that lets the "write a summary" buttons show.
+SUMMARY_WORD = "סיכום"
 
 
 class _NoArguments(BaseModel):
@@ -210,6 +214,8 @@ class _Request:
     therapist_id: str = ""
     session_id: str | None = None
     proposal: ProposalCard | None = None
+    # From the week tool's result of this message: past meetings without a summary. Never from the model.
+    missing_summaries: list[MissingSummaryItem] = field(default_factory=list)
 
 
 class _State(TypedDict, total=False):
@@ -252,6 +258,7 @@ def _values(result) -> str:
 def _week_result(week: WeekAppointments) -> dict:
     """The model's view of the week: the range is keyed "from" and "to", as the tool takes it."""
     result = asdict(week)
+    result.pop("missing_summaries")  # for the buttons only
     result["from"] = result.pop("range_from")
     result["to"] = result.pop("range_to")
     return result
@@ -428,6 +435,8 @@ class AssistantGraph:
             handbook_sources=request.handbook_sources,
             patients=self._patients(token, reply, messages),
             proposal=request.proposal,
+            # Only when the therapist asked about a summary: a week list alone shows no buttons.
+            missing_summaries=request.missing_summaries if SUMMARY_WORD in messages[-1].content else [],
         )
 
     def _patients(self, token: str, reply: str, messages: list[ChatMessage]) -> list[NamedPatient]:
@@ -584,6 +593,9 @@ class AssistantGraph:
             )
             if isinstance(outcome, Refusal):
                 return {"refusal": outcome.message}
+            request.missing_summaries = [
+                MissingSummaryItem(patient_name=m.patient_name, when=m.when) for m in outcome.missing_summaries
+            ]
             return _week_result(outcome)
         # Once, whatever the outcome: the model can neither pick one of several matches nor try
         # other names, and a reply has room for one brief.

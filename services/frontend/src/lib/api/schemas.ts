@@ -138,6 +138,11 @@ export const AssistantReply = z.object({
     })
     .nullable()
     .default(null),
+  // Past meetings without a summary, built by ai-service from its week tool: a "write a summary" button each. Missing from an older ai-service.
+  missing_summaries: z
+    .array(z.object({ patient_name: z.string().min(1), when: z.string().min(1) }))
+    .max(10)
+    .default([]),
 });
 
 /** ai-service's answer to a confirm or a cancel of a proposal. */

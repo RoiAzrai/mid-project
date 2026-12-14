@@ -22,7 +22,9 @@ import { withSession } from "../../lib/session";
 import { addDays, weekRange, zonedParts } from "../../lib/week";
 import { AskAssistant } from "./AskAssistant";
 import styles from "./home.module.css";
+import { loadMissingSummaries } from "./missing-summaries-data";
 import { loadNextSession } from "./next-session-data";
+import { TasksCard } from "./TasksCard";
 import { NextSessionCard } from "./NextSessionCard";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +41,7 @@ export default async function TherapistHome() {
   const date = zonedParts(now.toISOString(), timeZone)!.date;
 
   // day is null when it could not be loaded.
-  const { session, day, next } = await withSession("therapist", async (session) => {
+  const { session, day, next, missing } = await withSession("therapist", async (session) => {
     try {
       // From today 00:00 to tomorrow 00:00 in the zone.
       const range = { from: weekRange(date, timeZone).from, to: weekRange(addDays(date, 1), timeZone).from };
@@ -48,6 +50,7 @@ export default async function TherapistHome() {
       return {
         session,
         next: await loadNextSession(session.token, patients, now, timeZone),
+        missing: await loadMissingSummaries(session.token, patients, now, timeZone),
         day: {
           appointments: todayPatients({ date, ...input }),
           grid: buildScheduleGrid({ dates: [date], now, ...input }),
@@ -55,7 +58,7 @@ export default async function TherapistHome() {
         },
       };
     } catch (error) {
-      if (error instanceof ApiError && error.kind !== "unauthorized") return { session, day: null, next: null };
+      if (error instanceof ApiError && error.kind !== "unauthorized") return { session, day: null, next: null, missing: null };
       throw error; // a 401 goes to /login
     }
   });
@@ -81,6 +84,7 @@ export default async function TherapistHome() {
 
       {next && <NextSessionCard {...next} />}
       <AskAssistant />
+      {missing && <TasksCard {...missing} />}
 
       {day === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את פגישות היום. נסו שוב בעוד רגע.</Alert>
