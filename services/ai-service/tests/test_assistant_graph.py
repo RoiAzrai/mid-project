@@ -160,7 +160,7 @@ def test_the_system_prompt_is_the_one_in_the_build_plan():
 # SHA-256 of the v14 tools line, the v14 rules (from "כללים:" to the end) and FORMAT_TEXT. A change to one of
 # them needs a new prompt version and a matching build-plan block. FORMAT_TEXT is unchanged since v12.
 V14_TOOLS_LINE = "46eed6d55e32336f6a78e3689cc2c460ff935f07fc54b8b15ffa83aee155e973"
-V14_RULES = "5baf3f5faafecc8ec7d721c1db051b6074506aa9e65e3f7ef7a22f70912d24ac"
+V14_RULES = "848c706e877f00a9dd29a760fc5e20ccc3ef0f778873b67c519aae62027bc73f"
 V12_FORMAT_TEXT = "a0c8b36031cb7cf6f98e653cf3de9e7103f77ef4b466252bf2c5c41009b6b6ee"
 
 
@@ -203,6 +203,24 @@ def test_prompt_v14_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
     assert "אתה לא שומר סיכום" not in SYSTEM_PROMPT
     assert "17. גודל קובץ (size_text) ותאריך (uploaded_text" in SYSTEM_PROMPT
     assert "לעולם אל תמיר, תחשב או תעביר לפורמט אחר" in SYSTEM_PROMPT
+
+
+def _rule(number: int) -> str:
+    return next(line for line in SYSTEM_PROMPT.split("\n") if line.startswith(f"{number}. "))
+
+
+def test_the_saving_rules_are_consistent_and_have_no_slash_forms():
+    rule5, rule16, rule18 = _rule(5), _rule(16), _rule(18)
+    assert "הוא לוחץ עליו" not in rule5
+    assert "לעולם לא על ידי העוזר" in rule5
+    assert "עד שלוחצים על הכפתור" in rule18
+    assert "לוחץ/ת" not in rule18 and "מוצגת למטפל/ת" not in rule5
+    # Rule 18: no proposal only when the therapist explicitly asks not to save.
+    assert "בלי לשמור" in rule18 and "רק תראה לי" in rule18 and "ואל תפעיל propose_save_summary" in rule18
+    assert "בכל מקרה אחר נוצרת הצעה" in rule18
+    # Rule 16 agrees: the draft is in the card with a proposal, in the reply (marked as not saved) without one.
+    assert "הטיוטה מוצגת בכרטיס ולא בתשובה" in rule16
+    assert "הטיוטה מוצגת בתשובה וציין שהיא לא נשמרה" in rule16
 
 
 def test_the_format_rule_lists_every_item_on_a_line_with_the_count_first():
