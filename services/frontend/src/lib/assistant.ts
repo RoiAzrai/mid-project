@@ -20,7 +20,13 @@ export type AssistantAnswer = {
   patients: { patientId: string; name: string }[];
   /** A save the assistant proposes. Nothing is saved until the therapist presses the button. */
   proposal: { proposalId: string; cardText: string; action: string } | null;
+  /** Past meetings without a summary, from the service's own tool result: a button each. The model never writes them. */
+  missingSummaries: { name: string; when: string }[];
 };
+
+/** The label of a "write a summary" button, and the one fixed message it sends: a normal chat message, nothing more. */
+export const WRITE_SUMMARY_LABEL = "כתוב סיכום";
+export const summaryRequestMessage = (name: string) => `צור סיכום ל${name}`;
 
 /** The id of one conversation, made in the browser and sent with each message. Not a secret: a
  * proposal is confirmed only with the id it was made under. */
@@ -86,6 +92,9 @@ export const PROPOSAL_MESSAGES = {
   invalid: "ההצעה לא תקינה. אפשר לבקש הצעה חדשה.",
   gone: "ההצעה כבר טופלה, הוחלפה או שפג תוקפה. אפשר לבקש הצעה חדשה.",
   failed: "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה.",
+  /** Shown on the clicked button while its request is pending. */
+  confirming: "שומר...",
+  cancelling: "מבטל...",
   /** The request may have reached the service: the note may exist, so it never says "nothing was saved". */
   unknown: "לא התקבל אישור שהסיכום נשמר. בדקו ברשימת הסיכומים של המטופל/ת לפני שמבקשים הצעה חדשה.",
 } as const;

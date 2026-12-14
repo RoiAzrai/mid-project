@@ -1,0 +1,37 @@
+/* "Write a summary": one row per meeting, the name and time, then the button. */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  margin-block-start: var(--s4);
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.button {
+  flex: 0 0 auto;
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
+  padding-block: var(--s2);
+  padding-inline: var(--s4);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}

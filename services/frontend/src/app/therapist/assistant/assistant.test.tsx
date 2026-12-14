@@ -1106,6 +1106,8 @@ describe("a proposed save", () => {
   const proposal = { proposal_id: PROPOSAL_ID, card_text: CARD, action: "save_summary" };
   const SAVE_LABEL = "שמירה";
   const CANCEL_LABEL = "ביטול";
+  const PENDING_SAVE = "שומר...";
+  const PENDING_CANCEL = "מבטל...";
   const SUCCESS = "הסיכום נשמר בתיק של המטופל/ת.";
   const GONE = "ההצעה כבר טופלה, הוחלפה או שפג תוקפה. אפשר לבקש הצעה חדשה.";
   const FAILED_SAVE = "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה.";
@@ -1180,17 +1182,25 @@ describe("a proposed save", () => {
     route(() => new Promise<Response>((resolve) => (finish = resolve)));
     const screen = open();
     await send(screen, "צור סיכום");
+    const confirmClick = screen.find(SAVE_LABEL)!.props.onClick as () => void;
+    const cancelClick = screen.find(CANCEL_LABEL)!.props.onClick as () => void;
     screen.click(SAVE_LABEL);
     // A click that still reaches the handler (a double tap before the next render) does nothing.
-    (screen.find(SAVE_LABEL)!.props.onClick as () => void)();
-    (screen.find(CANCEL_LABEL)!.props.onClick as () => void)();
+    confirmClick();
+    cancelClick();
     await vi.waitFor(() => expect(actionCalls()).toHaveLength(1));
-    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
+    // Pending: the clicked button says so and shows a spinner, and both stay off.
+    const pending = screen.find(PENDING_SAVE)!;
+    expect(pending.props.disabled).toBe(true);
+    expect(pending.props["aria-busy"]).toBe(true);
     expect(screen.find(CANCEL_LABEL)!.props.disabled).toBe(true);
+    expect(screen.find(CANCEL_LABEL)!.props["aria-busy"]).toBe(false);
     finish(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
     await vi.waitFor(() => expect(outcomeText(screen)).toBe(SUCCESS));
     expect(actionCalls()).toHaveLength(1);
-    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
+    // A final state removes the buttons: nothing is left to press a second time.
+    expect(screen.find(SAVE_LABEL)).toBeUndefined();
+    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
   });
 
   it("test_cancel_calls_the_cancel_route_and_says_nothing_was_saved", async () => {
@@ -1200,6 +1210,63 @@ describe("a proposed save", () => {
     await pressed(screen, CANCEL_LABEL);
     expect(actionCalls()[0][0]).toBe(`${AI_BASE}/assistant/actions/${PROPOSAL_ID}/cancel`);
     expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר.");
+  });
+
+  it("test_cancel_shows_its_own_pending_label_and_both_buttons_are_removed_after_it", async () => {
+    let finish!: (response: Response) => void;
+    route(() => new Promise<Response>((resolve) => (finish = resolve)));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    screen.click(CANCEL_LABEL);
+    await vi.waitFor(() => expect(actionCalls()).toHaveLength(1));
+    expect(screen.find(PENDING_CANCEL)!.props.disabled).toBe(true);
+    expect(screen.find(PENDING_CANCEL)!.props["aria-busy"]).toBe(true);
+    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
+    finish(jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" }));
+    await vi.waitFor(() => expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר."));
+    expect(screen.find(SAVE_LABEL)).toBeUndefined();
+    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
+    expect(screen.find(PENDING_CANCEL)).toBeUndefined();
+  });
+
+  // Named: after every final state no button of the card is left in the DOM, only the message.
+  it.each([
+    ["saved", SAVE_LABEL, jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" })],
+    ["cancelled", CANCEL_LABEL, jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" })],
+    ["gone", SAVE_LABEL, jsonResponse({ detail: "x" }, 409)],
+    ["failed with nothing saved", SAVE_LABEL, jsonResponse({ detail: "x", outcome: "not_saved" }, 502)],
+    ["unknown outcome", SAVE_LABEL, jsonResponse({ detail: "x" }, 504)],
+  ])("test_no_button_is_left_after_a_final_state_%s", async (_name, label, response) => {
+    route(response);
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, label);
+    const labels = [SAVE_LABEL, CANCEL_LABEL, PENDING_SAVE, PENDING_CANCEL];
+    for (const name of labels) expect(screen.find(name)).toBeUndefined();
+    // The only buttons left on the screen are the chat's own (send and the ready questions), none of the card's.
+    expect(screen.nodes().filter((n) => n.type === "button" && labels.includes(textOf(n)))).toEqual([]);
+  });
+
+  it("test_the_final_message_is_in_a_polite_live_region_and_takes_the_focus", async () => {
+    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    const region = () => screen.nodes().find((n) => n.props["aria-live"] === "polite" && textOf(n).includes(SUCCESS));
+    expect(screen.nodes().some((n) => n.props["aria-live"] === "polite" && textOf(n) === "")).toBe(true); // there before the message
+    await pressed(screen, SAVE_LABEL);
+    expect(region()).toBeDefined();
+    const message = screen.nodes().find((n) => n.props.role === "status" && textOf(n) === SUCCESS)!;
+    expect(message.props.tabIndex).toBe(-1); // focusable by code: the focus goes here when the buttons go
+    expect(String(message.props.className)).toContain("saved"); // the check mark and the bolder style
+  });
+
+  it("test_the_card_styles_have_no_loading_cursor_on_a_plain_disabled_button_and_a_bold_message", () => {
+    const button = readFileSync(new URL("../../../components/Button.module.css", import.meta.url), "utf8");
+    expect(button).toMatch(/\.button:disabled\s*\{[^}]*cursor:\s*default/);
+    expect(button).toMatch(/\.button\[aria-busy="true"\]:disabled\s*\{[^}]*cursor:\s*progress/);
+    expect(button).not.toMatch(/\.button:disabled\s*\{[^}]*cursor:\s*progress/);
+    const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.outcome\s*\{[^}]*font-weight:\s*700/);
   });
 
   const UNKNOWN = "לא התקבל אישור שהסיכום נשמר. בדקו ברשימת הסיכומים של המטופל/ת לפני שמבקשים הצעה חדשה.";
@@ -1222,8 +1289,8 @@ describe("a proposed save", () => {
     await pressed(screen, SAVE_LABEL);
     expect(alertText(screen)).toBe(message);
     expect(JSON.stringify(screen.nodes().map(textOf))).not.toContain("RAW-BACKEND-TEXT");
-    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true); // not sent a second time, whatever the outcome
-    expect(screen.find(CANCEL_LABEL)!.props.disabled).toBe(true);
+    expect(screen.find(SAVE_LABEL)).toBeUndefined(); // not sent a second time, whatever the outcome: no button is left
+    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
   });
 
   it("test_a_lost_connection_on_confirm_may_have_saved_so_it_does_not_say_nothing_was_saved", async () => {
@@ -1301,6 +1368,90 @@ describe("a proposed save", () => {
       expect(await run(PROPOSAL_ID, "x")).toMatchObject({ ok: false });
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("buttons for meetings without a summary", () => {
+    const ITEMS = [
+      { patient_name: "דנה דמיונית", when: "יום שני, 07.12, 09:00" },
+      { patient_name: "יואב דמיוני", when: "יום שלישי, 08.12, 10:00" },
+    ];
+    const WRITE = (name: string, when: string) => `כתוב סיכום ל${name}, ${when}`;
+    const sentBodies = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/assistant/messages")).map((_, call) => body(call));
+
+    it("test_one_button_per_meeting_is_built_from_the_service_field", async () => {
+      answer(reply({ missing_summaries: ITEMS }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      for (const item of ITEMS) expect(screen.find(WRITE(item.patient_name, item.when))).toBeDefined();
+      expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toHaveLength(2);
+    });
+
+    it("test_a_reply_without_the_field_or_with_the_model_text_alone_shows_no_summary_button", async () => {
+      answer(reply({ reply: "יש פגישה ללא סיכום עם דנה דמיונית." }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toEqual([]);
+    });
+
+    it("test_the_button_sends_the_fixed_message_through_the_normal_path_with_no_ids_and_only_once", async () => {
+      answer(reply({ missing_summaries: ITEMS }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
+      const click = screen.find(name)!.props.onClick as () => void;
+      answer(reply({ reply: "ההצעה מוצגת בכרטיס." }));
+      screen.click(name);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await done(screen);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const second = sentBodies()[1];
+      expect(second.messages.at(-1)).toEqual({ role: "user", content: "צור סיכום לדנה דמיונית" });
+      // The same body as a typed message: the messages and the conversation id, no patient or therapist id.
+      expect(Object.keys(second).sort()).toEqual(["messages", "session_id"]);
+      expect(JSON.stringify(second)).not.toMatch(/patient_id|therapist_id|patient-/);
+      expect(second.session_id).toBe(sentBodies()[0].session_id);
+      // Used up: disabled, and a click that still reaches the handler sends nothing more.
+      click();
+      await done(screen);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(screen.find(name)!.props.disabled).toBe(true);
+    });
+
+    it("test_a_click_while_a_message_is_waiting_sends_nothing_and_does_not_use_the_button_up", async () => {
+      let respond!: (response: Response) => void;
+      answer(reply({ missing_summaries: ITEMS }));
+      const screen = open();
+      await send(screen, "כמה פגישות בלי סיכום?");
+      fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+      type(screen, "שאלה אחרת");
+      screen.click(SEND);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(screen.find(WRITE(ITEMS[1].patient_name, ITEMS[1].when))!.props.disabled).toBe(true);
+      (screen.find(WRITE(ITEMS[1].patient_name, ITEMS[1].when))!.props.onClick as () => void)();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      respond(jsonResponse(reply()));
+      await done(screen);
+    });
+
+    it("test_the_service_field_is_checked_and_capped_at_ten", async () => {
+      const many = Array.from({ length: 11 }, (_, i) => ({ patient_name: `מטופל ${i}`, when: "x" }));
+      answer(reply({ missing_summaries: many }));
+      const screen = open();
+      type(screen, "סיכום?");
+      screen.click(SEND);
+      await done(screen);
+      expect(alertText(screen)).toBe(FAILED);
+    });
+  });
+
+  it("test_the_chat_icons_are_fifteen_percent_smaller_and_the_buttons_keep_their_tap_area", async () => {
+    const { ICON_SIZE } = await import("../../../components/ChatIcons");
+    expect(ICON_SIZE).toBeCloseTo(22 * 0.85, 1);
+    const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
+    const mini = css.match(/\.miniAction\s*\{[^}]*\}/)![0];
+    expect(mini).toContain("min-block-size: var(--tap)");
+    expect(mini).toContain("min-inline-size: var(--tap)");
+    expect(readFileSync(new URL("../../../app/globals.css", import.meta.url), "utf8")).toMatch(/--tap:\s*2\.75rem/); // 44px, over the 40px floor
   });
 
   it("a reply without a proposal shows no card", async () => {

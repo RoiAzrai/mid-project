@@ -15,8 +15,13 @@
 }
 
 .button:disabled {
-  cursor: progress;
+  cursor: default;
   opacity: 0.6;
+}
+
+/* The progress cursor only while a request is really pending (Button's busy prop sets aria-busy). */
+.button[aria-busy="true"]:disabled {
+  cursor: progress;
 }
 
 .primary {

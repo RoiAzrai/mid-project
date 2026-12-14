@@ -8,6 +8,7 @@ import { Button } from "../../../components/Button";
 import { BriefIcon, PatientPageIcon } from "../../../components/ChatIcons";
 import buttonStyles from "../../../components/Button.module.css";
 import { Composer } from "../../../components/Composer";
+import { MissingSummaries } from "../../../components/MissingSummaries";
 import { EmptyState } from "../../../components/EmptyState";
 import { Logo } from "../../../components/Illustrations";
 import { ReadyQuestions } from "../../../components/ReadyQuestions";
@@ -76,9 +77,9 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     submit(draft.trim());
   }
 
-  /** `keep` stays in the input: a ready question does not replace what was typed. */
-  function submit(content: string, keep = "") {
-    if (!content || running.current) return;
+  /** `keep` stays in the input: a ready question does not replace what was typed. True when the message was sent. */
+  function submit(content: string, keep = ""): boolean {
+    if (!content || running.current) return false;
     running.current = true;
     dictation.cancel();
     const sessionId = (session.current ??= newSessionId());
@@ -114,6 +115,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
         running.current = false;
         setWaiting(false);
       });
+    return true;
   }
 
   return (
@@ -141,7 +143,9 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                     <p dir="auto" className={shared.text}>
                       {turn.content}
                     </p>
-                    {turn.answer && <Attached answer={turn.answer} at={at} sessionId={session.current ?? ""} />}
+                    {turn.answer && (
+                      <Attached answer={turn.answer} at={at} sessionId={session.current ?? ""} onAsk={(question) => submit(question, draft)} busy={waiting} />
+                    )}
                   </div>
                 </li>
               );
@@ -174,8 +178,20 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
 }
 
 /** What came with a reply: the saved brief, the handbook sources and the next actions. */
-function Attached({ answer, at, sessionId }: { answer: AssistantAnswer; at: number; sessionId: string }) {
-  const { brief, patientId, handbookSources, patients, proposal } = answer;
+function Attached({
+  answer,
+  at,
+  sessionId,
+  onAsk,
+  busy,
+}: {
+  answer: AssistantAnswer;
+  at: number;
+  sessionId: string;
+  onAsk: (question: string) => boolean;
+  busy: boolean;
+}) {
+  const { brief, patientId, handbookSources, patients, proposal, missingSummaries } = answer;
   // The attached brief has its own link and actions.
   const others = patients.filter((patient) => !(brief && patient.patientId === patientId));
   const [editing, setEditing] = useState(false);
@@ -227,6 +243,7 @@ function Attached({ answer, at, sessionId }: { answer: AssistantAnswer; at: numb
         </div>
       )}
       {proposal && <ProposalCard proposal={proposal} sessionId={sessionId} />}
+      {missingSummaries.length > 0 && <MissingSummaries items={missingSummaries} onAsk={onAsk} busy={busy} label="פגישות ללא סיכום" />}
       {handbookSources.length > 0 && (
         <aside className={shared.suggestions} aria-label={SUGGESTION_LABEL}>
           <p className={shared.label}>{SUGGESTION_LABEL}</p>
@@ -276,26 +293,34 @@ function NextActions({ patientId, name }: { patientId: string; name: string }) {
 
 /**
  * What the assistant proposes to save, as plain text with the whole text to be saved. Only the
- * Confirm button saves it; a message in the chat never does. After one click both buttons stay off:
- * a proposal runs at most once, and a failed one is asked for again in the chat.
+ * Confirm button saves it; a message in the chat never does. A click turns both buttons off and shows
+ * a pending label; when the request ends, in any way, the buttons are removed and only the status message
+ * stays: a proposal runs at most once, and a failed one is asked for again in the chat.
  */
 function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<AssistantAnswer["proposal"]>; sessionId: string }) {
   const router = useRouter();
-  const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<{ ok: boolean; message: string; saved: boolean } | null>(null);
+  // Which button was pressed while its request is pending.
+  const [pending, setPending] = useState<"confirm" | "cancel" | null>(null);
   // Set at once, unlike the state: a second click before the next render does nothing.
   const clicked = useRef(false);
+  // The buttons disappear with the answer: the focus goes to the status message, not to the page body.
+  const message = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (outcome) message.current?.focus({ preventScroll: true });
+  }, [outcome]);
 
   /** `lost` is shown when the answer never came back: for a confirm the save may have happened. */
-  function press(run: typeof confirmActionAction, refresh: boolean, lost: string) {
+  function press(which: "confirm" | "cancel", lost: string) {
     if (clicked.current) return;
     clicked.current = true;
-    setBusy(true);
-    void run(proposal.proposalId, sessionId)
+    setPending(which);
+    const confirming = which === "confirm";
+    void (confirming ? confirmActionAction : cancelActionAction)(proposal.proposalId, sessionId)
       .then((result) => {
-        setOutcome(result);
+        setOutcome({ ...result, saved: confirming && result.ok });
         // The saved summary is in the patient's list and in "Patients and summaries": the page reads it again.
-        if (result.ok && refresh) router.refresh();
+        if (result.ok && confirming) router.refresh();
       })
       .catch((failure) => {
         try {
@@ -307,9 +332,9 @@ function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<Assistant
           });
           return;
         }
-        setOutcome({ ok: false, message: lost });
+        setOutcome({ ok: false, message: lost, saved: false });
       })
-      .finally(() => setBusy(false));
+      .finally(() => setPending(null));
   }
 
   return (
@@ -318,19 +343,31 @@ function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<Assistant
       <p dir="auto" className={shared.text}>
         {proposal.cardText}
       </p>
-      <div className={styles.actionRow}>
-        <Button className={styles.action} onClick={() => press(confirmActionAction, true, PROPOSAL_MESSAGES.unknown)} disabled={busy || outcome !== null}>
-          <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.confirm}</span>
-        </Button>
-        <Button variant="secondary" className={styles.action} onClick={() => press(cancelActionAction, false, PROPOSAL_MESSAGES.failed)} disabled={busy || outcome !== null}>
-          <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.cancel}</span>
-        </Button>
-      </div>
-      {outcome && (
-        <p role={outcome.ok ? "status" : "alert"} className={shared.note}>
-          {outcome.message}
-        </p>
+      {/* Gone for good after any final state: no retry on the same card. */}
+      {!outcome && (
+        <div className={styles.actionRow}>
+          <Button className={styles.action} busy={pending === "confirm"} disabled={pending !== null} onClick={() => press("confirm", PROPOSAL_MESSAGES.unknown)}>
+            <span className={styles.actionLabel}>{pending === "confirm" ? PROPOSAL_MESSAGES.confirming : PROPOSAL_MESSAGES.confirm}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            className={styles.action}
+            busy={pending === "cancel"}
+            disabled={pending !== null}
+            onClick={() => press("cancel", PROPOSAL_MESSAGES.failed)}
+          >
+            <span className={styles.actionLabel}>{pending === "cancel" ? PROPOSAL_MESSAGES.cancelling : PROPOSAL_MESSAGES.cancel}</span>
+          </Button>
+        </div>
       )}
+      {/* The region is there before the message, so a screen reader announces it. */}
+      <div aria-live="polite">
+        {outcome && (
+          <p ref={message} tabIndex={-1} role={outcome.ok ? "status" : "alert"} className={`${shared.note} ${styles.outcome}${outcome.saved ? ` ${styles.saved}` : ""}`}>
+            {outcome.message}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

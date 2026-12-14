@@ -41,6 +41,7 @@ export async function sendMessageAction(messages: ChatMessage[], sessionId?: str
             cardText: result.proposal.card_text,
             action: result.proposal.action,
           },
+          missingSummaries: result.missing_summaries.map((m) => ({ name: m.patient_name, when: m.when })),
         },
       };
     } catch (error) {

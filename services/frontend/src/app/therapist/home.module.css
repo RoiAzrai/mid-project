@@ -91,3 +91,108 @@
     padding-inline: var(--s4);
   }
 }
+
+/* Tasks: a card between the assistant box and the day schedule, closed until opened. */
+.tasks {
+  margin-block-end: var(--s5);
+  padding-block: var(--s2);
+  padding-inline: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.tasksHeading {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.tasksToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* A small rounded square with the number of open tasks. */
+.tasksBadge {
+  min-inline-size: 1.75rem;
+  padding-block: var(--s1);
+  padding-inline: var(--s2);
+  border-radius: var(--radius-badge);
+  background: var(--peach-tint);
+  color: var(--clay);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.tasksChevron {
+  margin-inline-start: auto;
+  color: var(--stone);
+  transition: transform 150ms ease;
+}
+
+.tasksToggle[aria-expanded="true"] .tasksChevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tasksChevron {
+    transition: none;
+  }
+}
+
+/* A long list scrolls inside the card. */
+.tasksList {
+  max-block-size: 18rem;
+  margin: 0;
+  margin-block-end: var(--s3);
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.tasksList[hidden] {
+  display: none;
+}
+
+.tasksItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-block-size: var(--tap);
+  padding-block: var(--s2);
+  border-block-start: 1px solid var(--rule);
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.tasksItem:hover {
+  background: var(--mist);
+}
+
+.tasksWhen {
+  color: var(--stone);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+@media (max-width: 52rem) {
+  .tasks {
+    padding-inline: var(--s4);
+  }
+}
