@@ -1201,21 +1201,82 @@ describe("a proposed save", () => {
     expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר.");
   });
 
-  // The service's own text is never shown: a fixed Hebrew message for each failure.
+  const UNKNOWN = "לא התקבל אישור שהסיכום נשמר. בדקו ברשימת הסיכומים של המטופל/ת לפני שמבקשים הצעה חדשה.";
+  // The service's own text is never shown: a fixed Hebrew message for each failure. "Nothing was saved"
+  // is said only when it is certain (4xx, or a 502 of the route marked "not_saved").
   it.each([
-    [404, GONE],
-    [409, GONE],
-    [403, "אין לך הרשאה לפעולה הזו."],
-    [502, FAILED_SAVE],
-    [500, FAILED_SAVE],
-  ])("test_a_%i_on_confirm_shows_a_fixed_message", async (status, message) => {
-    route(jsonResponse({ detail: "RAW-BACKEND-TEXT דנה דמיונית" }, status));
+    [404, undefined, GONE],
+    [409, undefined, GONE],
+    [403, undefined, "אין לך הרשאה לפעולה הזו."],
+    [502, "not_saved", FAILED_SAVE],
+    [502, "unknown", UNKNOWN],
+    [502, undefined, UNKNOWN], // a proxy's 502: the request may have reached the service
+    [500, undefined, UNKNOWN],
+    [503, undefined, UNKNOWN],
+    [504, undefined, UNKNOWN],
+  ])("test_a_%i_with_outcome_%s_on_confirm_shows_a_fixed_message", async (status, outcome, message) => {
+    route(jsonResponse({ detail: "RAW-BACKEND-TEXT דנה דמיונית", ...(outcome ? { outcome } : {}) }, status));
     const screen = open();
     await send(screen, "צור סיכום");
     await pressed(screen, SAVE_LABEL);
     expect(alertText(screen)).toBe(message);
     expect(JSON.stringify(screen.nodes().map(textOf))).not.toContain("RAW-BACKEND-TEXT");
-    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true); // not sent a second time
+    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true); // not sent a second time, whatever the outcome
+    expect(screen.find(CANCEL_LABEL)!.props.disabled).toBe(true);
+  });
+
+  it("test_a_lost_connection_on_confirm_may_have_saved_so_it_does_not_say_nothing_was_saved", async () => {
+    route(() => Promise.reject(new TypeError("fetch failed")));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, SAVE_LABEL);
+    expect(alertText(screen)).toBe(UNKNOWN);
+    expect(alertText(screen)).not.toContain("לא נשמר דבר");
+  });
+
+  it("test_a_response_that_is_not_json_on_confirm_is_unknown", async () => {
+    route(new Response("<html>", { status: 200 }));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, SAVE_LABEL);
+    expect(alertText(screen)).toBe(UNKNOWN);
+  });
+
+  it("test_a_failed_cancel_never_says_a_save_is_in_doubt", async () => {
+    route(jsonResponse({ detail: "x" }, 500));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, CANCEL_LABEL);
+    expect(alertText(screen)).toBe(FAILED_SAVE);
+  });
+
+  it("test_the_unknown_message_is_the_one_text_for_every_doubtful_case", async () => {
+    const { confirmErrorMessage } = await import("../../../lib/assistant");
+    for (const kind of ["failed", "timeout", "unavailable", "bad-response"] as const) expect(confirmErrorMessage(kind)).toBe(UNKNOWN);
+    expect(confirmErrorMessage("failed", "not_saved")).toBe(FAILED_SAVE);
+    expect(confirmErrorMessage("forbidden")).not.toContain("נשמר");
+  });
+
+  it("test_a_session_id_is_made_without_randomUUID_and_without_getRandomValues", async () => {
+    const { newSessionId, isSessionId } = await import("../../../lib/assistant");
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(newSessionId()).toMatch(UUID); // the normal case
+    vi.stubGlobal("crypto", { getRandomValues: (a: Uint8Array) => a.fill(7) });
+    expect(newSessionId()).toMatch(UUID);
+    expect(isSessionId(newSessionId())).toBe(true);
+    vi.stubGlobal("crypto", undefined);
+    const last = newSessionId();
+    expect(last).toMatch(UUID);
+    expect(isSessionId(last)).toBe(true);
+    expect(newSessionId()).not.toBe(last);
+  });
+
+  it("test_the_chat_still_sends_when_randomUUID_does_not_exist", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: (a: Uint8Array) => a.map((_, i) => i * 3) });
+    answer(reply());
+    const screen = open();
+    await send(screen, "שלום");
+    expect(body().session_id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("test_a_confirm_without_a_login_goes_to_login", async () => {

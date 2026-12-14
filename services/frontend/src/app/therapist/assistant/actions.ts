@@ -8,6 +8,7 @@ import {
   assistantErrorMessage,
   isProposalId,
   isSessionId,
+  confirmErrorMessage,
   PROPOSAL_MESSAGES,
   proposalErrorMessage,
   recentMessages,
@@ -54,12 +55,16 @@ export type ProposalResult = { ok: true; message: string } | { ok: false; messag
 
 /** The Confirm button: the one way a proposal is saved. The ids are the page's own; the service checks them again. */
 export async function confirmActionAction(proposalId: string, sessionId: string): Promise<ProposalResult> {
-  return runProposal(proposalId, sessionId, confirmAssistantAction, PROPOSAL_MESSAGES.saved);
+  return runProposal(proposalId, sessionId, confirmAssistantAction, PROPOSAL_MESSAGES.saved, (error) =>
+    confirmErrorMessage(error.kind, error.outcome),
+  );
 }
 
 /** The Cancel button. */
 export async function cancelActionAction(proposalId: string, sessionId: string): Promise<ProposalResult> {
-  return runProposal(proposalId, sessionId, cancelAssistantAction, PROPOSAL_MESSAGES.cancelled);
+  return runProposal(proposalId, sessionId, cancelAssistantAction, PROPOSAL_MESSAGES.cancelled, (error) =>
+    proposalErrorMessage(error.kind),
+  );
 }
 
 function runProposal(
@@ -67,6 +72,7 @@ function runProposal(
   sessionId: string,
   call: typeof confirmAssistantAction,
   done: string,
+  failure: (error: ApiError) => string,
 ): Promise<ProposalResult> {
   return withSession("therapist", async (session): Promise<ProposalResult> => {
     if (!isProposalId(proposalId) || !isSessionId(sessionId)) return { ok: false, message: PROPOSAL_MESSAGES.invalid };
@@ -75,7 +81,7 @@ function runProposal(
       return { ok: true, message: done };
     } catch (error) {
       // A 401 sends the user to /login; every other failure is a fixed Hebrew message, never the service's.
-      if (error instanceof ApiError && error.kind !== "unauthorized") return { ok: false, message: proposalErrorMessage(error.kind) };
+      if (error instanceof ApiError && error.kind !== "unauthorized") return { ok: false, message: failure(error) };
       throw error;
     }
   });

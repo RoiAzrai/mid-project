@@ -15,6 +15,7 @@ import { Thinking } from "../../../components/Thinking";
 import {
   ASSISTANT_MESSAGES,
   MESSAGE_MAX_CHARS,
+  newSessionId,
   PROPOSAL_MESSAGES,
   recentMessages,
   startsGroup,
@@ -80,7 +81,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     if (!content || running.current) return;
     running.current = true;
     dictation.cancel();
-    const sessionId = (session.current ??= crypto.randomUUID());
+    const sessionId = (session.current ??= newSessionId());
     const asked: Turn[] = [...turns, { role: "user", content }];
     const takeBack = (message: string) => {
       setTurns(turns);
@@ -285,7 +286,8 @@ function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<Assistant
   // Set at once, unlike the state: a second click before the next render does nothing.
   const clicked = useRef(false);
 
-  function press(run: typeof confirmActionAction, refresh: boolean) {
+  /** `lost` is shown when the answer never came back: for a confirm the save may have happened. */
+  function press(run: typeof confirmActionAction, refresh: boolean, lost: string) {
     if (clicked.current) return;
     clicked.current = true;
     setBusy(true);
@@ -305,7 +307,7 @@ function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<Assistant
           });
           return;
         }
-        setOutcome({ ok: false, message: PROPOSAL_MESSAGES.failed });
+        setOutcome({ ok: false, message: lost });
       })
       .finally(() => setBusy(false));
   }
@@ -317,10 +319,10 @@ function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<Assistant
         {proposal.cardText}
       </p>
       <div className={styles.actionRow}>
-        <Button className={styles.action} onClick={() => press(confirmActionAction, true)} disabled={busy || outcome !== null}>
+        <Button className={styles.action} onClick={() => press(confirmActionAction, true, PROPOSAL_MESSAGES.unknown)} disabled={busy || outcome !== null}>
           <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.confirm}</span>
         </Button>
-        <Button variant="secondary" className={styles.action} onClick={() => press(cancelActionAction, false)} disabled={busy || outcome !== null}>
+        <Button variant="secondary" className={styles.action} onClick={() => press(cancelActionAction, false, PROPOSAL_MESSAGES.failed)} disabled={busy || outcome !== null}>
           <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.cancel}</span>
         </Button>
       </div>
