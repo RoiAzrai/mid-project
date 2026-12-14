@@ -35,7 +35,7 @@ export const Note = z.object({
   published: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
-  // Recordings only; null on written and PDF notes.
+  // The meeting: recordings, and written notes created since decision 49. Null on PDFs and legacy written notes.
   appointment_id: z.string().nullable(),
   attempt: z.number().nullable(),
   failed_stage: z.enum(["transcription", "summary"]).nullable(),

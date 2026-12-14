@@ -293,12 +293,16 @@ describe("the patient page", () => {
 });
 
 describe("the new note page", () => {
-  // From a link with the meeting (the tasks card or Togepy): the page reads only the patient.
+  // From a link with the meeting (the tasks card or Togepy): the meeting must be one of this patient's.
+  const MEETING = "2026-12-07T08:00:00Z";
+  const SLOT = { slot_id: MEETING, start_time: MEETING, end_time: MEETING, status: "booked", published: true, patient_id: "patient-1" };
+  const serveNew = () =>
+    fetchMock.mockImplementation(async (url: string) => (url.includes("/slots") ? jsonResponse([SLOT]) : url.endsWith("/notes") ? jsonResponse([]) : jsonResponse(PATIENT)));
   const renderNew = async (id = "patient-1") =>
-    renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ appointment: "2026-12-07T08:00:00Z" }) }));
+    renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ appointment: MEETING }) }));
 
   it("shows the title, the patient name, both fields, save and cancel", async () => {
-    fetchMock.mockImplementation(async () => jsonResponse(PATIENT));
+    serveNew();
     const html = await renderNew();
     expect(html).toMatch(/<h1[^>]*>סיכום חדש<\/h1>/);
     expect(html).toContain("<bdi>נועה דמו</bdi>");
@@ -307,7 +311,7 @@ describe("the new note page", () => {
     expect(html).toMatch(/<a[^>]*href="\/therapist\/patients\/patient-1"[^>]*>ביטול<\/a>/);
     expect(html).not.toContain("<input");
     expect(html).not.toContain("SECRET-EVENT");
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["http://records.test:8002/patients/patient-1"]); // no notes are read
+    expect(html).toContain("סיכום לפגישה");
     expect(newModule.dynamic).toBe("force-dynamic");
     expect(Object.keys(newModule).sort()).toEqual(["default", "dynamic"]);
   });

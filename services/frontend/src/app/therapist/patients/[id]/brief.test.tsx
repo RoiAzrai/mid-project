@@ -440,10 +440,36 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
 
   it("test_new_page_passes_a_valid_appointment_to_the_form_and_shows_the_meeting_line", async () => {
     serve();
-    expect(findProp(await tree({ appointment: "2026-12-07T08:00:00Z" }), "appointmentId")).toBe("2026-12-07T08:00:00Z");
-    const html = await render({ appointment: "2026-12-07T08:00:00Z" });
-    expect(html).toContain("סיכום לפגישה: <bdi>יום שני, 7 בדצמבר, 10:00</bdi>");
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("סיכום לפגישה: <bdi>יום שלישי, 1 בדצמבר, 10:00</bdi>");
     expect(html).not.toContain("<select"); // the meeting is known: no picker
+  });
+
+  it("test_new_page_keeps_an_appointment_whose_meeting_already_has_a_summary", async () => {
+    serve(); // a second summary for the same meeting is allowed
+    expect(findProp(await tree({ appointment: "2026-11-24T08:00:00Z" }), "appointmentId")).toBe("2026-11-24T08:00:00Z");
+  });
+
+  it.each([
+    ["another patient's meeting", "2026-12-03T08:00:00Z"],
+    ["a cancelled meeting", "2026-12-02T08:00:00Z"],
+    ["a meeting that has not started", "2030-01-06T08:00:00Z"],
+    ["an unknown meeting", "2026-12-07T08:00:00Z"],
+  ])("test_new_page_ignores_an_appointment_not_in_this_patients_meetings_and_shows_the_picker (%s)", async (_case, appointment) => {
+    serve();
+    expect(findProp(await tree({ appointment }), "appointmentId")).toBeUndefined();
+    const html = await render({ appointment });
+    expect(html).not.toContain("סיכום לפגישה");
+    expect(html).toMatch(/<select[^>]*required/);
+  });
+
+  it("test_new_page_with_an_appointment_shows_no_form_when_the_meetings_cannot_be_read", async () => {
+    serve({ slots: { detail: "RAW-BODY" }, slotsStatus: 500 });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    expect(html).not.toContain("סיכום לפגישה");
+    expect(html).not.toContain("<form");
   });
 
   it.each(["tomorrow", "2026-12-07", "2026-13-45T08:00:00Z", "<b>x</b>"])("test_new_page_treats_a_malformed_appointment_as_none_and_asks_for_a_meeting_%s", async (appointment) => {

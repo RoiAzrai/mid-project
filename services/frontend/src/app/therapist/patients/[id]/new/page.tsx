@@ -22,15 +22,13 @@ type Props = {
 export default async function Page({ params, searchParams }: Props) {
   const { id } = await params;
   const query = await searchParams;
-  // The meeting this summary is for. Format only: a value that is not a slot id is ignored, and the page asks for one.
-  const appointmentId = isSlotId(query?.appointment) ? query.appointment : undefined;
+  const requested = isSlotId(query?.appointment) ? query.appointment : undefined;
   const timeZone = getConfig().APP_TIME_ZONE;
   const when = (start: Date) => `${formatDayAndMonth(start, timeZone)}, ${formatClock(start, timeZone)}`;
   const loaded = await loadPatient(id, async (token) => {
-    const patient = await getPatient(token, id);
-    if (appointmentId) return { name: patient.display_name, meetings: [] as MeetingOption[] };
-    // Without a meeting, the picker: the same reads as the patient page (all the therapist's slots, and the notes).
-    const [slots, notes] = await Promise.all([
+    // The same reads as the patient page (all the therapist's slots, and the notes): the picker, and the check of ?appointment.
+    const [patient, slots, notes] = await Promise.all([
+      getPatient(token, id),
       listSlots(token).catch((error) => {
         if (error instanceof ApiError && error.kind !== "unauthorized") return null;
         throw error;
@@ -47,7 +45,9 @@ export default async function Page({ params, searchParams }: Props) {
 
   if ("error" in loaded) return <Alert tone="danger">{loaded.error}</Alert>;
 
-  const meeting = appointmentId ? new Date(appointmentId) : null;
+  // ?appointment is kept only when it is one of this patient's meetings that started; otherwise the page asks for one.
+  const meeting = loaded.meetings?.find((option) => option.slotId === requested);
+  const appointmentId = meeting?.slotId;
 
   return (
     <section className={styles.card} aria-labelledby="new-note-title">
@@ -57,7 +57,7 @@ export default async function Page({ params, searchParams }: Props) {
       </p>
       {meeting && (
         <p className={styles.note}>
-          סיכום לפגישה: <bdi>{when(meeting)}</bdi>
+          סיכום לפגישה: <bdi>{meeting.label}</bdi>
         </p>
       )}
       {!meeting && loaded.meetings === null && <Alert tone="danger">{THERAPIST_MESSAGES.meetingsFailed}</Alert>}

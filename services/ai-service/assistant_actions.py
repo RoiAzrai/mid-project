@@ -1,10 +1,11 @@
 """The assistant's proposals: one DynamoDB row each, from "pending" until the therapist presses a button.
 
-Not used since decision 49: Togepy proposes and saves nothing, and no route reads this store. The
-class and the table definition are kept for a later write action.
+Unused since decision 49: Togepy proposes and saves nothing, the confirm and cancel routes were
+removed, and no route reads or writes this store. The class and the table definition are kept for a
+later write action; the settings keys are kept so existing .env files still load.
 
-The model never confirms anything. A proposal is written by code from validated parameters, and it
-runs only through POST /assistant/actions/{proposal_id}/confirm, which has no model in it.
+The design, for that later action: the model never confirms anything. A proposal is written by code
+from validated parameters, and it runs only after the therapist presses a button, with no model in it.
 
 The row holds the text to be saved, which is clinical: never log it. The row holds no patient name.
 The text (`params`) is removed in the same UpdateItem that moves the row to a final status

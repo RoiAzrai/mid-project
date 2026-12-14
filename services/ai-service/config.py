@@ -69,14 +69,13 @@ class Settings(BaseSettings):
     # list_patient_sources: the sources listed (the count is not capped), and the characters of each description.
     assistant_sources_max_items: int = Field(50, gt=0)
     assistant_source_description_chars: int = Field(150, gt=0)
-    # patient_notes_for_summary: the characters of note text given to the model for a summary.
+    # Unused since decision 49; kept so existing .env files still load (extra="forbid").
     assistant_summary_max_chars: int = Field(30_000, gt=0)
     # next_appointment: how many days ahead it looks.
     assistant_next_appointment_days: int = Field(30, gt=0)
-    # Wave 2: the DynamoDB table of the assistant's pending proposals and action log.
+    # The two keys below are unused since decision 49; kept so existing .env files still load (extra="forbid").
+    # The DynamoDB table of the assistant's proposals (ActionStore), and how long a proposal would wait.
     assistant_actions_table: str | None = None
-    # How long a proposal waits for the confirm button. The row is read as expired after this, even
-    # while DynamoDB's TTL has not removed it yet.
     assistant_proposal_ttl_seconds: int = Field(900, gt=0)
     # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
     handbook_service_secret: SecretStr | None = None
