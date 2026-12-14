@@ -143,11 +143,12 @@ describe("R7: the phone menu", () => {
     expect(nav).toMatch(/menuButton\.current\?\.contains\(target\) \|\| panel\.current\?\.contains\(target\)/);
   });
 
-  it("test_R7_the_menu_button_is_first_at_the_start_and_the_logo_last_at_the_end_with_logical_css", () => {
+  it("test_R7_the_row_is_menu_then_logo_then_logout_at_the_end_with_logical_css", () => {
     const css = read("../components/Shell.module.css");
     const narrow = inMedia(css, "max-width: 52rem");
     expect(narrow).toMatch(/\.menuButton \{\s*order: 0;\s*margin-inline-end: auto;/);
-    expect(narrow).toMatch(/\.sidebar \.brand \{\s*order: 2;/);
+    expect(narrow).toMatch(/\.sidebar \.brand \{\s*order: 1;/);
+    expect(narrow).toMatch(/\.logoutHeader \{\s*display: block;\s*order: 2;/);
     expect(narrow).not.toMatch(/\.sidebar \.brand \{\s*flex: 1/);
     expect(narrow).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right)\s*:/m);
     // Wide screens keep their layout: no rule outside the media query orders the row.
