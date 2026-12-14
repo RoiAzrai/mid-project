@@ -9,6 +9,7 @@ import httpx
 import langsmith
 import pytest
 from assistant_fakes import (
+    OWNER,
     DANA_COHEN,
     DANA_LEVI,
     NOAM,
@@ -21,6 +22,7 @@ from assistant_fakes import (
     calls,
     handbook,
     model_response,
+    recording,
     says,
     slot,
 )
@@ -143,7 +145,7 @@ def test_the_assistant_says_its_name_is_togepy():
 
 def test_the_system_prompt_is_the_one_in_the_build_plan():
     block = re.search(
-        r"Assistant, `assistant-v14`:\n\n```text\n(.*?)\n```",
+        r"Assistant, `assistant-v15`:\n\n```text\n(.*?)\n```",
         BUILD_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
@@ -157,10 +159,10 @@ def test_the_system_prompt_is_the_one_in_the_build_plan():
     )
 
 
-# SHA-256 of the v14 tools line, the v14 rules (from "כללים:" to the end) and FORMAT_TEXT. A change to one of
+# SHA-256 of the v15 tools line, the v15 rules (from "כללים:" to the end) and FORMAT_TEXT. A change to one of
 # them needs a new prompt version and a matching build-plan block. FORMAT_TEXT is unchanged since v12.
-V14_TOOLS_LINE = "46eed6d55e32336f6a78e3689cc2c460ff935f07fc54b8b15ffa83aee155e973"
-V14_RULES = "848c706e877f00a9dd29a760fc5e20ccc3ef0f778873b67c519aae62027bc73f"
+V15_TOOLS_LINE = "46eed6d55e32336f6a78e3689cc2c460ff935f07fc54b8b15ffa83aee155e973"
+V15_RULES = "175c4448813a277bafd96d779481e38226f24b943823d4116751e52a28a37619"
 V12_FORMAT_TEXT = "a0c8b36031cb7cf6f98e653cf3de9e7103f77ef4b466252bf2c5c41009b6b6ee"
 
 
@@ -168,7 +170,7 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def test_prompt_v14_has_the_persona_block():
+def test_prompt_v15_has_the_persona_block():
     head, persona, rest = SYSTEM_PROMPT.partition("\nאופי:\n")
     assert persona
     assert head.startswith("אתה עוזר אישי ומזכיר של המטפל/ת באפליקציית TheraBrief.")
@@ -186,16 +188,16 @@ def test_prompt_v14_has_the_persona_block():
         assert any(text in line for line in block), text
 
 
-def test_prompt_v14_is_pinned_in_its_tools_line_rules_and_format_text():
+def test_prompt_v15_is_pinned_in_its_tools_line_rules_and_format_text():
     lines = SYSTEM_PROMPT.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("כלים:"))
-    assert _sha(lines[start]) == V14_TOOLS_LINE
-    assert _sha("\n".join(lines[start + 1 :])) == V14_RULES
+    assert _sha(lines[start]) == V15_TOOLS_LINE
+    assert _sha("\n".join(lines[start + 1 :])) == V15_RULES
     assert _sha(FORMAT_TEXT) == V12_FORMAT_TEXT
 
 
-def test_prompt_v14_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
-    assert PROMPT_VERSION == "assistant-v14"
+def test_prompt_v15_says_the_brief_is_saved_and_how_to_quote_sizes_and_dates():
+    assert PROMPT_VERSION == "assistant-v15"
     # The brief is saved by itself; the button saves it as a note. No wording says it is not saved.
     assert "התקציר נשמר אוטומטית כתקציר האחרון של המטופל/ת" in SYSTEM_PROMPT
     assert 'ב"הצג תקציר אחרון"' in SYSTEM_PROMPT
@@ -221,6 +223,15 @@ def test_the_saving_rules_are_consistent_and_have_no_slash_forms():
     # Rule 16 agrees: the draft is in the card with a proposal, in the reply (marked as not saved) without one.
     assert "הטיוטה מוצגת בכרטיס ולא בתשובה" in rule16
     assert "הטיוטה מוצגת בתשובה וציין שהיא לא נשמרה" in rule16
+
+
+def test_the_saved_summary_holds_the_summary_only_and_remarks_go_in_the_reply():
+    rule16, rule18 = _rule(16), _rule(18)
+    assert "הארגומנט text הוא הסיכום עצמו בלבד" in rule18
+    assert "אסור שיכלול הערה, אזהרה, אי-עקביות או המלצה למטפל/ת" in rule18
+    assert "ולעולם לא בטקסט שנשמר" in rule18
+    assert "בתשובה בצ'אט" in rule18
+    assert "בלי הערות, אזהרות או המלצות למטפל/ת" in rule16
 
 
 def test_the_format_rule_lists_every_item_on_a_line_with_the_count_first():
@@ -1463,3 +1474,66 @@ def test_patient_names_are_hidden_in_repr(tmp_path):
 def test_the_prompt_asks_for_neutral_hebrew_without_slash_forms():
     assert 'בלי צורות עם לוכסן כמו "המטופל/ת" או "הוא/היא"' in SYSTEM_PROMPT
     assert '"הפגישה הבאה היא עם <שם המטופל>"' in SYSTEM_PROMPT
+
+
+# Buttons for meetings without a summary: built from the week tool's result, never from the model's text.
+
+ASK_MISSING = "כמה פגישות קרו ולא נכתב להם סיכום?"
+
+
+def _missing_services():
+    services = Services(slots=[slot("2026-12-07T07:00:00Z", "P1"), slot("2026-12-07T09:00:00Z", "P3")])
+    services.patient_notes = {"P3": [recording("2026-12-07T09:00:00Z", "approved", 3)]}
+    return services
+
+
+def test_missing_summary_buttons_come_from_the_week_tool_result(tmp_path):
+    setup = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "", "to": ""})),
+        says("יש פגישה אחת ללא סיכום."),
+        services=_missing_services(),
+    )
+    reply = setup.run(ASK_MISSING)
+    assert [(m.patient_name, m.when) for m in reply.missing_summaries] == [(DANA_LEVI, "יום שני, 07.12, 09:00")]
+    # The model never sees the field: it is not in the tool result it got.
+    assert all("missing_summaries" not in result for result in setup.results())
+    assert "missing_summaries" in reply.model_dump()
+
+
+def test_missing_summary_buttons_ignore_names_the_model_writes(tmp_path):
+    setup = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "", "to": ""})),
+        says(f"יש פגישה ללא סיכום עם {YOAV} ועם בדוי מומצא."),
+        services=_missing_services(),
+    )
+    reply = setup.run(ASK_MISSING)
+    assert [m.patient_name for m in reply.missing_summaries] == [DANA_LEVI]
+
+
+def test_no_buttons_without_the_week_tool_or_when_the_question_is_not_about_a_summary(tmp_path):
+    no_tool = Setup(tmp_path, says("שלום."), services=_missing_services())
+    assert no_tool.run(ASK_MISSING).missing_summaries == []
+    other = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "", "to": ""})),
+        says("יש 2 פגישות השבוע."),
+        services=_missing_services(),
+    )
+    assert other.run("כמה פגישות יש לי השבוע?").missing_summaries == []
+
+
+def test_the_model_sees_the_count_of_started_meetings_without_a_summary_and_not_the_buttons(tmp_path):
+    services = _missing_services()
+    services.slots[OWNER].append(slot("2026-12-09T08:00:00Z", "P2"))  # not started: not counted
+    setup = Setup(
+        tmp_path,
+        calls(("week_appointments", {"from": "", "to": ""})),
+        says("יש פגישה אחת ללא סיכום."),
+        services=services,
+    )
+    setup.run(ASK_MISSING)
+    [week] = setup.results()
+    assert week["without_summary"] == 1
+    assert "missing_summaries" not in week

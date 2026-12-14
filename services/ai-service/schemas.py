@@ -106,6 +106,16 @@ class ProposalCard(_Strict):
     action: str
 
 
+MAX_MISSING_SUMMARIES = 10
+
+
+class MissingSummaryItem(_Strict):
+    """A past meeting without a summary. Code builds it from the week tool's result, never the model."""
+
+    patient_name: str = Field(repr=False)
+    when: str
+
+
 class AssistantReply(_Strict):
     reply: str = Field(repr=False)
     # Set only when a brief was made. The brief is the saved one, never the model's wording.
@@ -116,3 +126,5 @@ class AssistantReply(_Strict):
     patients: list[NamedPatient] = Field(default_factory=list, max_length=MAX_NAMED_PATIENTS)
     # Set only when the assistant proposed a save. Nothing is saved until the confirm route runs.
     proposal: ProposalCard | None = None
+    # Past meetings without a summary, from the week tool's result: a "write a summary" button each.
+    missing_summaries: list[MissingSummaryItem] = Field(default_factory=list, max_length=MAX_MISSING_SUMMARIES)

@@ -26,7 +26,7 @@ from records_client import (
     RecordsError,
     SourceNote,
 )
-from schemas import MAX_NAMED_PATIENTS, Brief
+from schemas import MAX_MISSING_SUMMARIES, MAX_NAMED_PATIENTS, Brief
 
 # The two refusals the assistant prompt names.
 NOT_FOUND = "לא נמצא"
@@ -87,6 +87,14 @@ class WeekAppointment:
 
 
 @dataclass(frozen=True)
+class MissingSummary:
+    """A past meeting without a summary, for a button under the reply. Built from the tool result, never by the model."""
+
+    patient_name: str = field(repr=False)
+    when: str  # day_label and HH:MM in APP_TIME_ZONE, as the list shows it
+
+
+@dataclass(frozen=True)
 class WeekAppointments:
     range_from: str  # the range asked for, or the working week: always named
     range_to: str
@@ -95,9 +103,12 @@ class WeekAppointments:
     with_summary: int  # ready or approved; processing is not counted here
     approved_count: int
     processing_count: int
-    without_summary: int
+    without_summary: int  # meetings that already started and are not ready or approved: what the buttons stand for
     appointments: list[WeekAppointment]  # at most ASSISTANT_WEEK_MAX_ITEMS
     truncated: bool
+    # Code only, never shown to the model: the meetings that already started and are counted in
+    # without_summary (not ready and not approved), at most MAX_MISSING_SUMMARIES, oldest first.
+    missing_summaries: list[MissingSummary] = field(default_factory=list)
 
 
 def summary_status(recordings: list[RecordedNote], slot_id: str) -> str:
@@ -351,6 +362,9 @@ class AssistantTools:
                         return Refusal(NO_ACCESS)
                     raise
         rows = []
+        missing: list[MissingSummary] = []
+        started_without = 0  # the true total behind the buttons, which are capped
+        now = self._clock()
         for s in booked:
             local = s.start_time.astimezone(self._time_zone)
             status = (
@@ -358,14 +372,18 @@ class AssistantTools:
                 if s.patient_id
                 else "none"
             )
-            rows.append(
-                WeekAppointment(
-                    day_label(local.date()),
-                    local.strftime("%H:%M"),
-                    names.get(s.patient_id),
-                    status,
-                )
+            row = WeekAppointment(
+                day_label(local.date()),
+                local.strftime("%H:%M"),
+                names.get(s.patient_id),
+                status,
             )
+            rows.append(row)
+            # The same test as without_summary below: not ready and not approved.
+            if status not in ("ready", "approved") and row.patient_name and s.start_time <= now:
+                started_without += 1
+                if len(missing) < MAX_MISSING_SUMMARIES:
+                    missing.append(MissingSummary(row.patient_name, f"{row.day}, {row.time}"))
         counts = Counter(row.summary_status for row in rows)
         with_summary = counts["ready"] + counts["approved"]
         period = day_label(start_day)
@@ -379,9 +397,10 @@ class AssistantTools:
             with_summary=with_summary,
             approved_count=counts["approved"],
             processing_count=counts["processing"],
-            without_summary=len(rows) - with_summary,
+            without_summary=started_without,
             appointments=rows[: self._max_items],
             truncated=len(rows) > self._max_items,
+            missing_summaries=missing,
         )
 
     def _range(self, first: str, last: str) -> tuple[date, date] | None:
