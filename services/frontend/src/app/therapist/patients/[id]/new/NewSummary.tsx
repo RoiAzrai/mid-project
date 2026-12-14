@@ -5,7 +5,6 @@ import { useState } from "react";
 
 import { Button } from "../../../../../components/Button";
 import type { AppointmentConsent } from "../../../../../lib/api/schemas";
-import { markReplace } from "../../../../../lib/back-stack";
 import { RECORDING_SUCCESS } from "../../../../../lib/recordings";
 import { focusTitleOnArrival } from "../PatientTitle";
 import { RecordingUpload } from "../RecordingUpload";
@@ -31,7 +30,6 @@ export function NewSummary({ patientId, appointmentId, title, consent }: Props) 
 
   function done() {
     focusTitleOnArrival();
-    markReplace(); // the back button must not return to this form
     router.replace(`/therapist/patients/${patientId}`); // the meeting's row shows that the recording is being processed
   }
 

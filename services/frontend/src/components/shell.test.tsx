@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -124,6 +125,39 @@ describe("AppShell", () => {
     const main = html().match(/<main[^>]*>/)![0];
     expect(main).toContain('id="main-content"');
     expect(main).toContain('tabindex="-1"');
+  });
+});
+
+// Decision 51: the in-app back arrow is gone; the browser's own Back is the only way back.
+describe("no back button", () => {
+  // The test tag reads the settings.
+  beforeAll(() => {
+    for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("test_D2_no_back_button_is_rendered_on_any_page_of_either_shell", () => {
+    for (const [role, home] of [["therapist", "/therapist"], ["patient", "/patient"]] as const) {
+      for (const inner of [`${home}/notes`, `${home}/patients/p1/new`, `${home}/assistant`, home]) {
+        path = inner;
+        const html = renderToStaticMarkup(
+          <AppShell label="x" links={NAV[role]} displayName="נועה דמו">
+            <p>תוכן</p>
+          </AppShell>,
+        );
+        expect(html).not.toMatch(/aria-label="חזרה"/);
+        expect(html).not.toMatch(/<button[^>]*title="חזרה"/);
+      }
+    }
+  });
+
+  it("test_D2_the_back_button_component_and_its_history_memory_are_gone_from_the_source", () => {
+    expect(existsSync(new URL("./BackButton.tsx", import.meta.url))).toBe(false);
+    expect(existsSync(new URL("./BackButton.module.css", import.meta.url))).toBe(false);
+    expect(existsSync(new URL("../lib/back-stack.ts", import.meta.url))).toBe(false);
+    expect(readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8")).not.toMatch(/BackButton|back-stack/);
   });
 });
 

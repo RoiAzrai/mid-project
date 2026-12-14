@@ -480,17 +480,17 @@ a.marker:hover {
   }
 }
 
-/* One card per meeting that started: its title and status, a button when it has no summary, then what belongs to it. */
+/* One compact row per meeting that started: its title and status (and the badge of a draft), the add button, the chevron. Details open under it. */
 .meetings {
   display: grid;
-  gap: var(--s4);
+  gap: var(--s3);
   margin: var(--s3) 0 0;
   padding: 0;
   list-style: none;
 }
 
 .meeting {
-  padding: var(--s4) var(--s5);
+  padding: var(--s3) var(--s5);
   border: 1px solid var(--rule);
   border-radius: var(--radius-card);
   background: var(--surface);
@@ -501,19 +501,47 @@ a.marker:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s4);
+  min-block-size: var(--tap);
+}
+
+.meetingTitle {
+  margin: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.meetingChips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* At the end of the row; on a narrow screen the row wraps and they stay together at the end. */
+.meetingActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-inline-start: auto;
 }
 
 .addSummary {
-  margin-inline-start: auto;
   text-decoration: none;
 }
 
-.meeting > .list {
+/* No display here: it would override the hidden attribute of closed details. */
+.meetingDetails {
+  padding-block-start: var(--s3);
+}
+
+.meetingDetails > .list,
+.meetingDetails > .sessions {
   margin-block-start: var(--s3);
 }
 
-.meeting > .sessions {
-  margin-block-start: var(--s3);
+.meetingDetails > .list:first-child,
+.meetingDetails > .sessions:first-child {
+  margin-block-start: 0;
 }
 
 /* The meetings to come: read only, one line each. */

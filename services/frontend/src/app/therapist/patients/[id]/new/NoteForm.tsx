@@ -6,7 +6,6 @@ import { useState, useTransition, type FormEvent } from "react";
 
 import { Alert } from "../../../../../components/Alert";
 import { Button } from "../../../../../components/Button";
-import { markReplace } from "../../../../../lib/back-stack";
 import { MAX_NOTE_LENGTH, THERAPIST_MESSAGES, THERAPIST_SUCCESS } from "../../../../../lib/therapist-text";
 import { createNoteAction } from "../../../actions";
 import styles from "../patient.module.css";
@@ -64,7 +63,6 @@ export function NoteForm({ patientId, appointmentId, meetings = [] }: Props) {
 
   function done() {
     focusTitleOnArrival();
-    markReplace(); // the back button must not return to this form
     router.replace(patientPage); // the meeting's row shows the new summary
   }
 
