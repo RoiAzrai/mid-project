@@ -145,7 +145,7 @@ def test_trace_has_tags_with_the_prompt_version_and_the_tools_used(monkeypatch, 
 
     assert list(span.attributes["langfuse.trace.tags"]) == [
         "assistant",
-        "assistant-v13",
+        "assistant-v14",
         "todays_appointments",
         "search_handbook",
         "get_patient_brief",
@@ -179,7 +179,7 @@ def test_trace_has_the_contract_fields(monkeypatch):
 
     assert span.name == "assistant-message"
     assert span.attributes["langfuse.observation.model.name"] == BRIEF_ENV["BEDROCK_CHAT_MODEL_ID"]
-    assert metadata(span, "prompt_version") == "assistant-v13"
+    assert metadata(span, "prompt_version") == "assistant-v14"
     assert metadata(span, "tools") == [
         "todays_appointments",
         "search_handbook",
