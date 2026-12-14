@@ -78,6 +78,9 @@ class ChatMessage(_Strict):
 class AssistantRequest(_Strict):
     # The most messages is a setting (ASSISTANT_MAX_MESSAGES), so the route checks it.
     messages: list[ChatMessage] = Field(min_length=1)
+    # A random id the browser makes for one conversation. A proposal is confirmed only with the id
+    # it was made under. Without it the assistant makes no proposal.
+    session_id: str | None = Field(None, pattern=r"^[0-9A-Za-z_-]{8,64}$")
 
     @field_validator("messages")
     @classmethod
@@ -95,6 +98,14 @@ class NamedPatient(_Strict):
     display_name: str = Field(repr=False)  # never in a log or a traceback
 
 
+class ProposalCard(_Strict):
+    """A proposed save, shown with Confirm and Cancel buttons. Code builds it, never the model."""
+
+    proposal_id: str
+    card_text: str = Field(repr=False)  # the full text to be saved: clinical
+    action: str
+
+
 class AssistantReply(_Strict):
     reply: str = Field(repr=False)
     # Set only when a brief was made. The brief is the saved one, never the model's wording.
@@ -103,3 +114,5 @@ class AssistantReply(_Strict):
     handbook_sources: list[HandbookSource]
     # The therapist's patients named in the reply or the question. Code fills it, never the model.
     patients: list[NamedPatient] = Field(default_factory=list, max_length=MAX_NAMED_PATIENTS)
+    # Set only when the assistant proposed a save. Nothing is saved until the confirm route runs.
+    proposal: ProposalCard | None = None

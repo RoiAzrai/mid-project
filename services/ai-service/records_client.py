@@ -121,6 +121,16 @@ class RecordsClient(ServiceClient):
         # A PUT replaces the saved brief, so sending it again is safe.
         self._send("PUT", token, patient_id, "/brief", json=brief)
 
+    def create_summary_note(
+        self, token: str, patient_id: str, text: str, homework: str | None
+    ) -> None:
+        """A written, approved note of the caller's own patient. Sent once, never retried.
+
+        `from_brief` is how records-service marks AI text: it is never indexed or cited as a source.
+        """
+        body = {"text": text, "homework": homework, "from_brief": True}
+        self._send("POST", token, patient_id, "/notes", json=body)
+
     def _send(
         self, method: str, token: str, patient_id: str, suffix: str = "", json: dict | None = None
     ) -> bytes:

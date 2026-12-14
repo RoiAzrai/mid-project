@@ -50,7 +50,7 @@ const NO_NEW = "לא נוצר תקציר חדש להצגה. אפשר להציג 
 const DELETED = "התקציר נמחק";
 const DELETE_FAILED = "מחיקת התקציר נכשלה. נסו שוב בעוד רגע.";
 const NOTHING_TO_SAVE = "לא נמצא תקציר שמור לשמירה כסיכום";
-const FROM_BRIEF = "נוצר מתקציר";
+const FROM_BRIEF = "נוצר בעזרת Togepy";
 const NONE_YET = "עדיין לא נוצר תקציר";
 const NOT_ENOUGH = "אין מספיק מידע ברשומות";
 const LOAD_FAILED = "לא הצלחנו לטעון את התקציר השמור";
@@ -493,7 +493,10 @@ describe("the saved brief on the patient page", () => {
         url === SAVED || url.includes("/slots") ? [] : url.endsWith("/consents") ? {} : url.endsWith("/notes") ? [{ ...NOTE, from_brief: true }, { ...NOTE, note_id: OTHER_ID }] : PATIENT,
       ),
     );
-    expect((await render()).split(FROM_BRIEF)).toHaveLength(2);
+    const html = await render();
+    expect(html.split(FROM_BRIEF)).toHaveLength(2); // one marker, on the one note saved from a brief
+    expect(html).not.toContain("נוצר מתקציר");
+    expect(html).not.toContain("מקור: תקציר לפני פגישה");
   });
 
   it("says none was created on a 404", async () => {

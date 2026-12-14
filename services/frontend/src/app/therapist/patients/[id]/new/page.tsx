@@ -48,7 +48,7 @@ export default async function Page({ params, searchParams }: Props) {
       {written && (
         <p className={styles.note}>
           הטקסט מולא מהתקציר שנוצר ב-{written.day}, <bdi dir="ltr">{written.time}</bdi>. אפשר לערוך לפני השמירה. הסיכום
-          יסומן &quot;נוצר מתקציר&quot; ולא ישמש מקור לתקצירים הבאים.
+          יסומן &quot;נוצר בעזרת Togepy&quot; ולא ישמש מקור לתקצירים הבאים.
         </p>
       )}
       <NoteForm key={`${id}-${written ? "brief" : "new"}`} patientId={id} initialText={text} fromBrief={written !== null} />

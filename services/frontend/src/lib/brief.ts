@@ -19,7 +19,7 @@ export const BRIEF_MESSAGES = {
   deleted: "התקציר נמחק",
   deleteFailed: "מחיקת התקציר נכשלה. נסו שוב בעוד רגע.",
   /** In the assistant chat, after the brief was saved as a summary. */
-  savedInChat: 'הסיכום נשמר בדף המטופל/ת, מסומן "נוצר מתקציר". הוא פרטי עד שתשתפו אותו.',
+  savedInChat: 'הסיכום נשמר בדף המטופל/ת, מסומן "נוצר בעזרת Togepy". הוא פרטי עד שתשתפו אותו.',
   nothingToSave: "לא נמצא תקציר שמור לשמירה כסיכום, או שלא ניתן לטעון אותו כרגע.",
   patientMissing: "המטופל/ת לא נמצא/ה",
 } as const;

@@ -19,6 +19,7 @@ package = false
 
 [dependency-groups]
 dev = [
+    "moto[dynamodb]~=5.2",
     "pytest~=9.2",
     "pytest-cov>=7.1.0",
     "pytest-randomly>=5.1.0",

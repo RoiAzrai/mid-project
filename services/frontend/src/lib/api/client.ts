@@ -33,13 +33,16 @@ export class ApiError extends Error {
   readonly status?: number;
   /** A 422's fixed message from the service, when it sent one. A screen shows it only if it knows it. */
   readonly detail?: string;
+  /** A 502 of ai-service's confirm route says whether the note may exist: "unknown" or "not_saved". */
+  readonly outcome?: "unknown" | "not_saved";
 
-  constructor(kind: ApiErrorKind, message: string, status?: number, detail?: string) {
+  constructor(kind: ApiErrorKind, message: string, status?: number, detail?: string, outcome?: "unknown" | "not_saved") {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
     this.detail = detail;
+    this.outcome = outcome;
   }
 }
 
@@ -80,7 +83,8 @@ export async function callService<S extends z.ZodType>(
   if (!response.ok) {
     const kind = KIND_BY_STATUS[response.status] ?? "failed";
     const detail = response.status === 413 || response.status === 422 ? await fixedDetail(response) : undefined;
-    throw new ApiError(kind, `${what}: HTTP ${response.status}`, response.status, detail);
+    const outcome = response.status === 502 ? await fixedOutcome(response) : undefined;
+    throw new ApiError(kind, `${what}: HTTP ${response.status}`, response.status, detail, outcome);
   }
 
   let data: unknown;
@@ -100,6 +104,17 @@ async function fixedDetail(response: Response): Promise<string | undefined> {
     const body: unknown = await response.json();
     const detail = typeof body === "object" && body !== null ? (body as { detail?: unknown }).detail : undefined;
     return typeof detail === "string" ? detail : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only the two known words of a 502's `outcome` are kept. */
+async function fixedOutcome(response: Response): Promise<"unknown" | "not_saved" | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const outcome = typeof body === "object" && body !== null ? (body as { outcome?: unknown }).outcome : undefined;
+    return outcome === "unknown" || outcome === "not_saved" ? outcome : undefined;
   } catch {
     return undefined;
   }

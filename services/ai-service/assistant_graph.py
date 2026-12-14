@@ -22,13 +22,19 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context  # installed with langgraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from assistant_actions import (
+    ACTION_SAVE_SUMMARY,
+    ActionsError,
+    ActionStore,
+    valid_save_summary,
+)
 from assistant_model import AssistantModel
 from assistant_tools import NOT_FOUND, AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
 from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from embedder import EmbeddingError
 from handbook_loader import HandbookError
-from schemas import AssistantReply, ChatMessage, HandbookSource, NamedPatient
+from schemas import AssistantReply, ChatMessage, HandbookSource, NamedPatient, ProposalCard
 from summarizer import InvalidOutput
 
 logger = logging.getLogger(__name__)
@@ -51,6 +57,21 @@ FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE, HANDBOOK_UNAVAILABLE)
 HANDBOOK_WORD = "נוהל"
 # The id of the search the graph runs itself, before the model: it is shown to the model as a tool call.
 FIRST_SEARCH_ID = "handbook-first"
+# What the model is told when a proposal is not made. Fixed text, without digits: a number in a
+# tool result counts as known for the number check.
+PROPOSAL_AFTER_TAINT = (
+    "הצעה לשמירה לא מותרת אחרי קריאה לכלי שמחזיר טקסט חופשי שנכתב על ידי אחרים בהודעה הזו. "
+    "אמור למטפל/ת שאפשר לבקש שוב בהודעה חדשה."
+)
+PROPOSAL_UNAVAILABLE = "הצעת שמירה לא זמינה כרגע. אפשר לשמור את הסיכום במסכי האפליקציה."
+PROPOSAL_INVALID = "הטקסט של הסיכום או של המשימות לבית ריק או ארוך מדי. קצר או תקן והצע שוב."
+PROPOSAL_NUMBERS = (
+    "הסיכום כולל מספרים שלא מופיעים בתוצאות הכלים בהודעה הזו: {numbers}. הצעה לא נוצרה ושום דבר לא "
+    "נשמר. נסח את הסיכום מחדש בלי מספרים שאינם בתוצאות הכלים, והצע שוב."
+)
+ONE_PROPOSAL_ONLY = "הצעה אחת בכל הודעה. ההצעה הראשונה כבר מוצגת למטפל/ת."
+PROPOSAL_CARD_TITLE = "הצעה לשמירה: סיכום כללי עבור {name}"
+HOMEWORK_TITLE = "משימות לבית:"
 ONE_BRIEF_ONLY = (
     "get_patient_brief פועל פעם אחת בכל הודעה. ענה לפי התוצאה שכבר התקבלה. "
     "אם התבקש תקציר למטופל/ת נוסף/ת, אמור למטפל/ת שאפשר להציג תקציר של מטופל/ת אחד/ת בלבד "
@@ -75,6 +96,12 @@ class _Query(_NoArguments):
     query: str
 
 
+class _SaveSummary(_NoArguments):
+    patient: str
+    text: str
+    homework: str  # "" when there is none
+
+
 class _Range(_NoArguments):
     # "from" is a Python keyword, so the field has an alias. Both are "" for the working week.
     from_: str = Field(alias="from")
@@ -88,6 +115,15 @@ TAINTING_TOOLS = (
     "search_handbook",
     "list_patient_sources",
 )
+# A propose_* tool only stores a proposal; the therapist's button is what saves. After a tool that
+# returned free text written by others (TAINTING_TOOLS), every propose_* tool is refused in code,
+# except these. Why they are allowed: writing a summary needs the notes and transcripts, which are
+# such text, so the exception cannot be avoided; and the card shows the FULL text that will be
+# saved, the patient is chosen by the therapist's words and checked by code against the therapist's
+# own patient list, and the save is a write into the therapist's own record that the therapist
+# reads before pressing the button. Any other propose_* tool added later stays blocked after tainting.
+TAINT_ALLOWED_PROPOSALS = frozenset({"propose_save_summary", "propose_save_brief"})
+PROPOSE_PREFIX = "propose_"
 # The read tools that take a patient's name and need no more than the tool's own call.
 READ_TOOLS = ("patient_overview", "list_patient_sources", "patient_notes_for_summary")
 
@@ -113,6 +149,7 @@ ARGUMENTS = {
     "get_patient_brief": _Patient,
     "search_handbook": _Query,
     "week_appointments": _Range,
+    "propose_save_summary": _SaveSummary,
 }
 
 
@@ -167,8 +204,12 @@ class _Request:
     handbook_sources: list[HandbookSource] = field(default_factory=list)
     # The digits in every tool result of this message.
     numbers: set[str] = field(default_factory=set)
-    # True once a tool returned free text written by others. Only set here; nothing reads it yet.
+    # True once a tool returned free text written by others: a propose_* tool then needs TAINT_ALLOWED_PROPOSALS.
     tainted: bool = False
+    # From the verified token and the request: never from the model.
+    therapist_id: str = ""
+    session_id: str | None = None
+    proposal: ProposalCard | None = None
 
 
 class _State(TypedDict, total=False):
@@ -214,6 +255,15 @@ def _week_result(week: WeekAppointments) -> dict:
     result["from"] = result.pop("range_from")
     result["to"] = result.pop("range_to")
     return result
+
+
+def _card_text(name: str, text: str, homework: str | None) -> str:
+    """The card the therapist reads before pressing the button: a fixed title, the patient and the
+    whole text. Built from the validated parameters, never from the model's reply."""
+    lines = [PROPOSAL_CARD_TITLE.format(name=name), "", text]
+    if homework:
+        lines += ["", HOMEWORK_TITLE, homework]
+    return "\n".join(lines)
 
 
 def _failed(content: str) -> bool:
@@ -305,7 +355,14 @@ def _parse(response: dict) -> tuple[dict, str, list[_ToolCall]]:
 
 
 class AssistantGraph:
-    def __init__(self, settings: Settings, tools: AssistantTools, model: AssistantModel):
+    def __init__(
+        self,
+        settings: Settings,
+        tools: AssistantTools,
+        model: AssistantModel,
+        actions: ActionStore | None = None,
+    ):
+        self._actions = actions
         self._max_rounds = settings.assistant_max_tool_rounds
         self._log_content = settings.langfuse_log_content
         self._tools = tools
@@ -313,14 +370,28 @@ class AssistantGraph:
         self._graph = self._build()
 
     def run(
-        self, token: str, messages: list[ChatMessage], report: AssistantReport | None = None
+        self,
+        token: str,
+        messages: list[ChatMessage],
+        report: AssistantReport | None = None,
+        therapist_id: str = "",
+        session_id: str | None = None,
     ) -> AssistantReply:
-        """The reply to the last message. A service or model failure raises."""
+        """The reply to the last message. A service or model failure raises.
+
+        `therapist_id` is the verified token's, `session_id` the browser's conversation id."""
         for name in OLD_TRACING_VARS:
             os.environ.pop(name, None)
         today = self._model.today()
         # The digits of the date text count as known, like those of a tool result.
-        request = _Request(token, report or AssistantReport(), today, numbers=set(_numbers(today)))
+        request = _Request(
+            token,
+            report or AssistantReport(),
+            today,
+            numbers=set(_numbers(today)),
+            therapist_id=therapist_id,
+            session_id=session_id,
+        )
         if self._log_content:
             request.report.content = AssistantContent(messages=[m.model_dump() for m in messages])
         # Two steps a round, and room for the rewrite. This wins over the environment.
@@ -356,6 +427,7 @@ class AssistantGraph:
             brief=patient.brief if patient else None,
             handbook_sources=request.handbook_sources,
             patients=self._patients(token, reply, messages),
+            proposal=request.proposal,
         )
 
     def _patients(self, token: str, reply: str, messages: list[ChatMessage]) -> list[NamedPatient]:
@@ -485,6 +557,10 @@ class AssistantGraph:
         report.tools.append(call.name)  # one of ARGUMENTS, never other model text
         if call.name in TAINTING_TOOLS:
             request.tainted = True
+        if call.name.startswith(PROPOSE_PREFIX) and request.tainted and call.name not in TAINT_ALLOWED_PROPOSALS:
+            return {"refused": PROPOSAL_AFTER_TAINT}
+        if call.name == "propose_save_summary":
+            return self._propose_save_summary(request, call.arguments)
         if call.name == "todays_appointments":
             return asdict(self._tools.todays_appointments(request.token))
         if call.name == "next_appointment":
@@ -539,6 +615,51 @@ class AssistantGraph:
             ],
         }
 
+    def _propose_save_summary(self, request: _Request, arguments: _SaveSummary) -> dict:
+        """Stores a pending proposal, and only that. The model is told {"proposed": true}: the card,
+        with the full text, is built here and goes to the therapist in AssistantReply.proposal."""
+        if self._actions is None or not self._actions.configured or not request.session_id or not request.therapist_id:
+            return {"not_proposed": PROPOSAL_UNAVAILABLE}
+        if request.proposal is not None:
+            return {"not_run": ONE_PROPOSAL_ONLY}
+        found = self._tools.find_patient(request.token, arguments.patient)
+        if isinstance(found, Refusal):
+            return {"refusal": found.message}
+        if isinstance(found, Candidates):
+            return {"several_matches": [p.display_name for p in found.patients]}
+        text, homework = arguments.text.strip(), arguments.homework.strip()
+        params = valid_save_summary(
+            {"patient_id": found.patient_id, "text": text, "homework": homework or None}
+        )
+        if params is None:
+            return {"not_proposed": PROPOSAL_INVALID}
+        # The same check as a reply: clinical text with a number no tool gave is not stored.
+        unknown = self._unknown_numbers(f"{text}\n{homework}", request.numbers)
+        if unknown:
+            return {"not_proposed": PROPOSAL_NUMBERS.format(numbers=", ".join(unknown))}
+        try:
+            stored = self._actions.propose(
+                request.therapist_id, request.session_id, ACTION_SAVE_SUMMARY, params.model_dump()
+            )
+        except ActionsError:
+            return {"not_proposed": PROPOSAL_UNAVAILABLE}
+        request.proposal = ProposalCard(
+            proposal_id=stored.proposal_id,
+            card_text=_card_text(found.display_name, params.text, params.homework),
+            action=ACTION_SAVE_SUMMARY,
+        )
+        return {"proposed": True}
+
+    def _unknown_numbers(self, text: str, known: set[str]) -> list[str]:
+        """The numbers written in `text` that no tool result of this message gave."""
+        body = LIST_MARKER.sub("", text)
+        unknown = _unknown(body, known)
+        if unknown:
+            # Only now is the index read: a text with no unknown number costs nothing.
+            body = _without_versions(body, self._tools.handbook_versions())
+            unknown = _unknown(body, known)
+        return unknown
+
     def _search_handbook(self, request: _Request, query: str) -> dict:
         chunks = self._tools.search_handbook(query, request.report.retrieved_handbook)
         for chunk in chunks:
@@ -560,12 +681,7 @@ class AssistantGraph:
         }
 
     def _check(self, state: _State, runtime: Runtime[_Request]) -> _State:
-        body = LIST_MARKER.sub("", state["text"])
-        unknown = _unknown(body, runtime.context.numbers)
-        if unknown:
-            # Only now is the index read: a reply with no unknown number costs nothing.
-            body = _without_versions(body, self._tools.handbook_versions())
-            unknown = _unknown(body, runtime.context.numbers)
+        unknown = self._unknown_numbers(state["text"], runtime.context.numbers)
         if not unknown:
             return {"reply": state["text"]}
         if state.get("rewritten"):

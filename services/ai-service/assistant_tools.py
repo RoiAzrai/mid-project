@@ -435,6 +435,10 @@ class AssistantTools:
             return Refusal(NOT_FOUND)
         return matches[0] if len(matches) == 1 else Candidates(matches)
 
+    def find_patient(self, token: str, patient: str) -> PatientName | Candidates | Refusal:
+        """One of the caller's own patients by name, from records-service with the caller's token."""
+        return self._resolve(token, patient)
+
     def list_patients(self, token: str) -> PatientList:
         patients = self._records.list_patients(token)
         return PatientList(

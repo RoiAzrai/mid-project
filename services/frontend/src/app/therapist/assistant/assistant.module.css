@@ -23,6 +23,8 @@
 
 /* The conversation: bubbles, the therapist's at the start, Togepy's at the end. */
 .turns {
+  /* Togepy's tail corner: no spacing token is 6px (--s1 is 4, --s2 is 8), so it is a named value of its own. */
+  --bubble-tail: 6px;
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -60,6 +62,14 @@
   outline: none;
 }
 
+/* Togepy's avatar stands on the other side of its bubble from the bubble's tail, at the bottom, like a messenger.
+   `order` puts it after the bubble in the row; in this RTL page that is the far side from the therapist's bubbles. Logical properties only. */
+.mark {
+  display: flex;
+  flex: none;
+  order: 1;
+}
+
 .markSpace {
   flex: none;
   inline-size: 32px;
@@ -81,6 +91,8 @@
   }
 }
 
+/* One small sharp corner at the bottom, at the bottom: the therapist's at the bottom inline-start,
+   Togepy's at the bottom inline-end, its mirror image. Everything else is round. */
 .user .bubble {
   background: var(--mist);
   border-end-start-radius: var(--s1);
@@ -89,7 +101,7 @@
 .assistant .bubble {
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-end-end-radius: var(--s1);
+  border-end-end-radius: var(--bubble-tail);
 }
 
 /* A reply with a brief: the brief needs the width. */
@@ -136,17 +148,23 @@
   white-space: nowrap;
 }
 
-/* One compact row per named patient: the name (one line, ellipsis), then two small actions. */
+/* One block per named patient: the name on its own line (one line, ellipsis), and both icon actions under it. */
 .patientRow {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  margin-block-start: var(--s4);
+}
+
+.patientActions {
+  display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--s2);
-  margin-block-start: var(--s2);
 }
 
 .patientName {
-  flex: 1 1 8rem;
+  max-inline-size: 100%;
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -161,13 +179,11 @@
   align-items: center;
   justify-content: center;
   min-block-size: var(--tap);
-  padding-inline: var(--s3);
+  min-inline-size: var(--tap);
   border: 1px solid currentColor;
   border-radius: var(--radius-control);
-  font-size: var(--text-sm);
-  font-weight: 700;
+  color: var(--ink);
   text-decoration: none;
-  white-space: nowrap;
 }
 
 /* The summary form, opened under the brief it was filled from. */
