@@ -5,6 +5,7 @@ import { startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../components/Alert";
 import { Button } from "../../../components/Button";
+import { BriefIcon, PatientPageIcon } from "../../../components/ChatIcons";
 import buttonStyles from "../../../components/Button.module.css";
 import { Composer } from "../../../components/Composer";
 import { EmptyState } from "../../../components/EmptyState";
@@ -132,7 +133,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                   className={`${styles.turn} ${styles[turn.role]}${groupStart ? ` ${styles.groupStart}` : ""}`}
                 >
                   {/* The round mark stands next to the first bubble of a Togepy group; later ones leave its room empty. */}
-                  {!mine && (groupStart ? <Logo size={32} /> : <span className={styles.markSpace} aria-hidden="true" />)}
+                  {!mine && <span className={styles.mark}>{groupStart ? <Logo size={32} /> : <span className={styles.markSpace} aria-hidden="true" />}</span>}
                   <div className={`${styles.bubble}${turn.answer?.brief ? ` ${styles.wide}` : ""}`}>
                     <span className="visually-hidden">{mine ? "אני" : "Togepy"}</span>
                     {/* Plain text only: a reply is never read as HTML. */}
@@ -252,20 +253,22 @@ function NextActions({ patientId, name }: { patientId: string; name: string }) {
       <span className={styles.patientName} title={name}>
         {name}
       </span>
-      <a href={href} target="_blank" rel="noopener" aria-label={`לדף של ${name}`} title={`לדף של ${name}`} className={styles.miniAction}>
-        דף
-      </a>
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener"
-        className={styles.miniAction}
-        aria-label={`הכנת תקציר ל${name}`}
-        title={`הכנת תקציר ל${name}`}
-        onClick={() => putBriefRequest(patientId, "create")}
-      >
-        תקציר
-      </a>
+      <div className={styles.patientActions}>
+        <a href={href} target="_blank" rel="noopener" aria-label={`לדף של ${name}`} title={`לדף של ${name}`} className={styles.miniAction}>
+          <PatientPageIcon />
+        </a>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener"
+          className={styles.miniAction}
+          aria-label={`הכנת תקציר ל${name}`}
+          title={`הכנת תקציר ל${name}`}
+          onClick={() => putBriefRequest(patientId, "create")}
+        >
+          <BriefIcon />
+        </a>
+      </div>
     </div>
   );
 }
