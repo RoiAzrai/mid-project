@@ -336,6 +336,9 @@ def create_patient(client: TestClient, therapist_id: str = "dev-t1", **overrides
 
 APPOINTMENT = "2026-12-01T07:00:00Z"
 OTHER_APPOINTMENT = "2026-12-08T07:00:00Z"
+# The meeting a written summary is for (required since decision 49). Not APPOINTMENT, so a written
+# note never shares a meeting with a recording unless a test says so.
+NOTE_APPOINTMENT = "2026-11-24T07:00:00Z"
 
 
 def set_consent(
@@ -358,8 +361,11 @@ def grant_both(client: TestClient, patient_id: str, appointment_id: str = APPOIN
         assert response.status_code == 200, response.text
 
 
-def written_note(client: TestClient, patient_id: str, text: str = "synthetic note") -> str:
-    response = client.post(f"/patients/{patient_id}/notes", json={"text": text}, headers=therapist())
+def written_note(
+    client: TestClient, patient_id: str, text: str = "synthetic note", appointment_id: str = NOTE_APPOINTMENT
+) -> str:
+    body = {"text": text, "appointment_id": appointment_id}
+    response = client.post(f"/patients/{patient_id}/notes", json=body, headers=therapist())
     assert response.status_code == 201, response.text
     return response.json()["note_id"]
 

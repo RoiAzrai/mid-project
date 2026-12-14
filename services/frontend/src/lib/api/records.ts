@@ -70,7 +70,7 @@ export const getNote = (token: string, patientId: string, noteId: string) =>
 export const listPublishedNotes = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/notes`, { token, schema: z.array(PatientNote) });
 
-export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null; from_brief?: true; appointment_id?: string }) =>
+export const createNote = (token: string, patientId: string, input: { text: string; homework: string | null; appointment_id: string }) =>
   callService("records", `${patient(patientId)}/notes`, { token, method: "POST", body: input, schema: Note });
 
 /** Text and homework of a written note. Both are sent every time: a missing homework is cleared. */

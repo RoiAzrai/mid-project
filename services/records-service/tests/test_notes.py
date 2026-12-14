@@ -10,6 +10,7 @@ import pytest
 from botocore.exceptions import ClientError
 from conftest import (
     AWS_ENV,
+    NOTE_APPOINTMENT,
     approve,
     audio_note,
     create_patient,
@@ -117,10 +118,35 @@ def test_written_note_with_a_malformed_appointment_id_is_422(client, aws, bad):
     assert stored_notes(aws) == []
 
 
-def test_written_note_without_an_appointment_id_stays_unlinked(client, aws):
+@pytest.mark.parametrize("body", [{"text": "synthetic note"}, {"text": "synthetic note", "appointment_id": None}])
+def test_written_summary_without_an_appointment_id_is_422(client, aws, body):
+    # Decision 49: every new written summary is linked to one meeting. 422: invalid data.
     patient_id = create_patient(client)
-    written_note(client, patient_id)
-    assert stored_notes(aws)[0]["appointment_id"] is None
+    response = client.post(f"/patients/{patient_id}/notes", json=body, headers=therapist())
+    assert response.status_code == 422
+    assert stored_notes(aws) == []
+
+
+def test_written_summary_with_an_unknown_meeting_is_accepted_format_only(client, aws):
+    # Known limit: the format is checked, not that the meeting exists (no call to appointments-service).
+    patient_id = create_patient(client)
+    written_note(client, patient_id, appointment_id="2031-01-05T09:00:00Z")
+    assert stored_notes(aws)[0]["appointment_id"] == "2031-01-05T09:00:00Z"
+
+
+def test_an_existing_note_without_an_appointment_id_stays_readable_and_editable(client, aws):
+    # A note saved before decision 49 has no link: it is still listed, read and edited, and stays unlinked.
+    patient_id = create_patient(client)
+    note_id = written_note(client, patient_id)
+    item = stored_notes(aws)[0]
+    aws.notes.put_item(Item={key: value for key, value in item.items() if key != "appointment_id"})
+
+    listed = owner_notes(client, patient_id)
+    edited = client.patch(f"/patients/{patient_id}/notes/{note_id}", json={"text": "synthetic edit"}, headers=therapist())
+
+    assert [n["appointment_id"] for n in listed] == [None]
+    assert get_note(client, patient_id, note_id).status_code == 200
+    assert (edited.status_code, edited.json()["appointment_id"]) == (200, None)
 
 
 def test_a_second_written_note_for_the_same_meeting_is_allowed(client, aws):
@@ -139,7 +165,7 @@ def test_written_note_is_created_approved(client, aws):
     patient_id = create_patient(client)
     response = client.post(
         f"/patients/{patient_id}/notes",
-        json={"text": "synthetic note", "homework": "synthetic homework"},
+        json={"text": "synthetic note", "homework": "synthetic homework", "appointment_id": NOTE_APPOINTMENT},
         headers=therapist(),
     )
     assert response.status_code == 201
@@ -155,7 +181,7 @@ def test_written_note_is_created_approved(client, aws):
         "s3_key": None,
         "published": False,
         "from_brief": False,
-        "appointment_id": None,
+        "appointment_id": NOTE_APPOINTMENT,
         "attempt": None,
         "failed_stage": None,
         "error_code": None,
@@ -173,11 +199,12 @@ def test_written_note_is_created_approved(client, aws):
     "body",
     [
         {},
-        {"text": ""},
-        {"text": "x" * 20001},
-        {"text": "ok", "published": True},
-        {"text": "ok", "status": "draft"},
-        {"text": "ok", "type": "audio"},
+        {"appointment_id": NOTE_APPOINTMENT},
+        {"text": "", "appointment_id": NOTE_APPOINTMENT},
+        {"text": "x" * 20001, "appointment_id": NOTE_APPOINTMENT},
+        {"text": "ok", "published": True, "appointment_id": NOTE_APPOINTMENT},
+        {"text": "ok", "status": "draft", "appointment_id": NOTE_APPOINTMENT},
+        {"text": "ok", "type": "audio", "appointment_id": NOTE_APPOINTMENT},
     ],
 )
 def test_invalid_written_note_returns_422(client, aws, body):
@@ -438,7 +465,7 @@ def test_patient_text_never_logged(client, aws, caplog, capsys):
         )
         response = client.post(
             f"/patients/{patient_id}/notes",
-            json={"text": "ZZTEXT", "homework": "ZZHOMEWORK"},
+            json={"text": "ZZTEXT", "homework": "ZZHOMEWORK", "appointment_id": NOTE_APPOINTMENT},
             headers=therapist(),
         )
         note_id = response.json()["note_id"]
@@ -450,7 +477,7 @@ def test_patient_text_never_logged(client, aws, caplog, capsys):
         grant_both(client, patient_id)
         upload(client, patient_id, "audio", "audio/mpeg")
         # Rejected requests must not log the input either.
-        client.post(f"/patients/{patient_id}/notes", json={"text": "ZZTEXT", "x": 1}, headers=therapist())
+        client.post(f"/patients/{patient_id}/notes", json={"text": "ZZTEXT", "appointment_id": NOTE_APPOINTMENT, "x": 1}, headers=therapist())
     output = caplog.text + "".join(capsys.readouterr())
     for secret in secrets:
         assert secret not in output

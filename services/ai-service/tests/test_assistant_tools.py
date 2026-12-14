@@ -27,8 +27,11 @@ from appointments_client import AppointmentsClient, AppointmentsError
 from assistant_model import TOOL_CONFIG
 from assistant_tools import (
     invalid_range,
+    ALL_MEETINGS_HAVE_SUMMARY,
     NO_ACCESS,
+    NO_STARTED_MEETINGS,
     NOT_FOUND,
+    WRITE_SUMMARY_REDIRECT,
     AssistantTools,
     Candidates,
     NextAppointment,
@@ -53,7 +56,7 @@ TOOLS = (
     "patient_overview",
     "list_patient_sources",
     "list_clinic_files",
-    "patient_notes_for_summary",
+    "meetings_missing_summary",
 )
 NOW = "2026-12-08T09:00:00Z"  # a Tuesday; the working week is 6 to 10 December
 NAMES = (DANA_LEVI, DANA_COHEN, YOAV, NOAM)
@@ -714,7 +717,7 @@ def test_the_assistant_has_these_ten_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
     # Not tools, and never offered to the model: the number check reads handbook_versions, and
     # patients_named fills the reply's list of patients and find_patient
-    # resolves the patient of a proposal.
+    # resolves the patient of meetings_missing_summary.
     assert public - {"handbook_versions", "patients_named", "find_patient"} == set(TOOLS)
 
 
@@ -734,7 +737,7 @@ def test_tools_take_no_therapist_id():
         "patient_overview": ["token", "patient"],
         "list_patient_sources": ["token", "patient"],
         "list_clinic_files": ["token"],
-        "patient_notes_for_summary": ["token", "patient"],
+        "meetings_missing_summary": ["token", "patient"],
     }
 
 
@@ -803,10 +806,10 @@ def test_missing_summaries_are_past_booked_meetings_that_are_not_ready_or_approv
         "P1": [recording("2026-12-07T11:00:00Z", "summarizing", 5)],
     }
     result = week(Setup(tmp_path, services))
-    assert [(m.patient_name, m.when) for m in result.missing_summaries] == [
-        (DANA_LEVI, "יום ראשון, 06.12, 09:00"),
-        (DANA_LEVI, "יום שני, 07.12, 13:00"),
-        (YOAV, "יום שלישי, 08.12, 09:00"),
+    assert [(m.patient_name, m.when, m.patient_id, m.slot_id) for m in result.missing_summaries] == [
+        (DANA_LEVI, "יום ראשון, 06.12, 09:00", "P1", "2026-12-06T07:00:00Z"),
+        (DANA_LEVI, "יום שני, 07.12, 13:00", "P1", "2026-12-07T11:00:00Z"),
+        (YOAV, "יום שלישי, 08.12, 09:00", "P3", "2026-12-08T07:00:00Z"),
     ]
     # The count is the number of buttons: the future meeting (no recording yet) is not counted.
     assert result.without_summary == len(result.missing_summaries) == 3
@@ -834,3 +837,87 @@ def test_a_future_meeting_without_a_recording_is_not_counted(tmp_path):
     result = week(Setup(tmp_path, Services(slots=[slot("2026-12-09T08:00:00Z", "P1")])))
     assert result.booked_count == 1
     assert (result.without_summary, result.missing_summaries) == (0, [])
+
+
+# meetings_missing_summary: read only, the redirect to the new-summary page
+
+
+def written(appointment_id: str | None, from_brief: bool = False) -> dict:
+    """A written note of the therapist, linked to a meeting or not."""
+    return {**recording(appointment_id or "x", "approved"), "type": "written", "appointment_id": appointment_id, "from_brief": from_brief}
+
+
+def test_meetings_missing_summary_lists_several_meetings_newest_first_with_their_ids(tmp_path):
+    # NOW is Tuesday 08.12 at 09:00 UTC.
+    services = Services(
+        slots=[
+            slot("2026-12-01T07:00:00Z", "P1"),  # no summary
+            slot("2026-12-03T07:00:00Z", "P1"),  # a written summary linked to it
+            slot("2026-12-06T07:00:00Z", "P1"),  # only a brief saved as a note: still missing
+            slot("2026-12-07T07:00:00Z", "P1"),  # a recording being processed: still missing
+            slot("2026-12-07T09:00:00Z", "P1", status="cancelled"),
+            slot("2026-12-08T07:00:00Z", "P2"),  # another patient
+            slot("2026-12-09T07:00:00Z", "P1"),  # not started yet
+        ]
+    )
+    services.patient_notes["P1"] = [
+        written("2026-12-03T07:00:00Z"),
+        written("2026-12-06T07:00:00Z", from_brief=True),
+        recording("2026-12-07T07:00:00Z", "summarizing", 2),
+    ]
+    setup = Setup(tmp_path, services)
+
+    result = setup.tools.meetings_missing_summary(TOKEN, DANA_LEVI)
+
+    assert result.message == WRITE_SUMMARY_REDIRECT
+    assert result.missing_count == 3
+    assert [(m.patient_name, m.when, m.patient_id, m.slot_id) for m in result.meetings] == [
+        (DANA_LEVI, "יום שני, 07.12, 09:00", "P1", "2026-12-07T07:00:00Z"),
+        (DANA_LEVI, "יום ראשון, 06.12, 09:00", "P1", "2026-12-06T07:00:00Z"),
+        (DANA_LEVI, "יום שלישי, 01.12, 09:00", "P1", "2026-12-01T07:00:00Z"),
+    ]
+    assert [c for c in setup.services.calls() if not c.startswith("GET ")] == []
+
+
+def test_meetings_missing_summary_with_none_missing_says_so_with_the_name(tmp_path):
+    services = Services(slots=[slot("2026-12-03T07:00:00Z", "P1"), slot("2026-12-07T07:00:00Z", "P1")])
+    services.patient_notes["P1"] = [written("2026-12-03T07:00:00Z"), recording("2026-12-07T07:00:00Z", "draft", 2)]
+
+    result = Setup(tmp_path, services).tools.meetings_missing_summary(TOKEN, DANA_LEVI)
+
+    assert result.message == ALL_MEETINGS_HAVE_SUMMARY.format(name=DANA_LEVI) == f"לכל הפגישות של {DANA_LEVI} כבר יש סיכום."
+    assert (result.missing_count, result.meetings) == (0, [])
+
+
+def test_meetings_missing_summary_without_a_meeting_that_started(tmp_path):
+    services = Services(slots=[slot("2026-12-09T07:00:00Z", "P1")])
+
+    result = Setup(tmp_path, services).tools.meetings_missing_summary(TOKEN, DANA_LEVI)
+
+    assert result.message == NO_STARTED_MEETINGS.format(name=DANA_LEVI)
+    assert (result.missing_count, result.meetings) == (0, [])
+
+
+@pytest.mark.parametrize("who", ["מישהו שלא קיים", NOAM])
+def test_meetings_missing_summary_for_an_unknown_patient_is_not_found_and_reads_nothing(tmp_path, who):
+    setup = Setup(tmp_path, Services(slots=[slot("2026-12-07T07:00:00Z", "P1")]))
+
+    assert setup.tools.meetings_missing_summary(TOKEN, who) == Refusal(NOT_FOUND)
+    assert setup.services.calls() == ["GET /patients"]
+
+
+def test_meetings_missing_summary_is_capped_and_keeps_the_true_count(tmp_path):
+    slots = [slot(f"2026-12-0{1 + i // 6}T{6 + i % 6:02d}:00:00Z", "P1") for i in range(14)]
+
+    result = Setup(tmp_path, Services(slots=slots)).tools.meetings_missing_summary(TOKEN, DANA_LEVI)
+
+    assert result.missing_count == 14
+    assert len(result.meetings) == 10
+    assert result.meetings[0].slot_id == max(s["slot_id"] for s in slots)
+
+
+def test_the_redirect_text_is_fixed():
+    assert WRITE_SUMMARY_REDIRECT == (
+        "אני יכול לכתוב רק תקציר לפני פגישה, על סמך הסיכומים הקיימים. "
+        "סיכום פגישה נכתב על ידך (או נוצר מהקלטה). כדי ליצור סיכום, היכנס/י לדף המטופל/ת:"
+    )

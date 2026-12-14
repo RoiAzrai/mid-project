@@ -2,8 +2,9 @@
 
 No tool takes a therapist id: the token the caller sent goes to the services as it is, and they
 decide whose data it reaches, and a patient is found only in the caller's own list. The only
-write is the brief the brief graph saves. Every other tool reads. Counts are computed here and
-given as numbers: the graph's number check accepts only numbers a tool result holds.
+write is the brief the brief graph saves. Every other tool reads: no tool writes, proposes or saves
+a summary. Counts are computed here and given as numbers: the graph's number check accepts only
+numbers a tool result holds.
 """
 
 import re
@@ -31,6 +32,15 @@ from schemas import MAX_MISSING_SUMMARIES, MAX_NAMED_PATIENTS, Brief
 # The two refusals the assistant prompt names.
 NOT_FOUND = "לא נמצא"
 NO_ACCESS = "אין הרשאה"
+
+# meetings_missing_summary: fixed texts, shown as the reply in place of the model's words. Togepy
+# writes only the pre-session brief; a meeting's summary is the therapist's, or a recording's.
+WRITE_SUMMARY_REDIRECT = (
+    "אני יכול לכתוב רק תקציר לפני פגישה, על סמך הסיכומים הקיימים. "
+    "סיכום פגישה נכתב על ידך (או נוצר מהקלטה). כדי ליצור סיכום, היכנס/י לדף המטופל/ת:"
+)
+ALL_MEETINGS_HAVE_SUMMARY = "לכל הפגישות של {name} כבר יש סיכום."
+NO_STARTED_MEETINGS = "ל{name} עדיין אין פגישה שהתקיימה, ולכן אין פגישה לכתוב לה סיכום."
 
 
 def invalid_range(max_days: int) -> str:
@@ -92,6 +102,8 @@ class MissingSummary:
 
     patient_name: str = field(repr=False)
     when: str  # day_label and HH:MM in APP_TIME_ZONE, as the list shows it
+    patient_id: str  # for the link to the new-summary page: never shown to the model
+    slot_id: str  # the meeting's UTC slot id, the one summary_status matches
 
 
 @dataclass(frozen=True)
@@ -124,6 +136,17 @@ def summary_status(recordings: list[RecordedNote], slot_id: str) -> str:
     ):
         return "approved"
     return "failed" if any(r.status == "failed" for r in own) else "none"
+
+
+@dataclass(frozen=True)
+class MeetingsMissingSummary:
+    """One patient's started meetings without a summary, newest first, and the fixed text to show."""
+
+    patient_name: str = field(repr=False)
+    message: str = field(repr=False)  # one of the fixed texts above
+    missing_count: int  # every such meeting, whatever the list shows
+    # Code only, never shown to the model: at most MAX_MISSING_SUMMARIES, for the links.
+    meetings: list[MissingSummary] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -199,21 +222,6 @@ class PatientSources:
     source_count: int  # all of them, whatever the list shows
     sources: list[SourceEntry]
     truncated: bool
-
-
-@dataclass(frozen=True)
-class NoteForSummary:
-    date: str
-    type: str
-    text: str = field(repr=False)
-
-
-@dataclass(frozen=True)
-class NotesForSummary:
-    patient_name: str = field(repr=False)
-    note_count: int  # the approved notes given below
-    notes: list[NoteForSummary]  # oldest first
-    omitted_count: int  # approved notes left out for room: the oldest ones
 
 
 @dataclass(frozen=True)
@@ -299,7 +307,6 @@ class AssistantTools:
         self._invalid_range = invalid_range(self._max_days)
         self._max_sources = settings.assistant_sources_max_items
         self._description_chars = settings.assistant_source_description_chars
-        self._summary_chars = settings.assistant_summary_max_chars
 
     def todays_appointments(self, token: str) -> TodaysAppointments:
         today = self._clock().astimezone(self._time_zone).date()
@@ -388,7 +395,11 @@ class AssistantTools:
             if status not in ("ready", "approved") and row.patient_name and s.start_time <= now:
                 started_without += 1
                 if len(missing) < MAX_MISSING_SUMMARIES:
-                    missing.append(MissingSummary(row.patient_name, f"{row.day}, {row.time}"))
+                    missing.append(
+                        MissingSummary(
+                            row.patient_name, f"{row.day}, {row.time}", s.patient_id, _utc_text(s.start_time)
+                        )
+                    )
         counts = Counter(row.summary_status for row in rows)
         with_summary = counts["ready"] + counts["approved"]
         period = day_label(start_day)
@@ -534,38 +545,41 @@ class AssistantTools:
             found.display_name, len(entries), entries[: self._max_sources], len(entries) > self._max_sources
         )
 
-    def patient_notes_for_summary(
+    def meetings_missing_summary(
         self, token: str, patient: str
-    ) -> NotesForSummary | Candidates | Refusal:
-        """The approved notes' text for the model to summarize in the chat. Nothing is saved.
-        Only approved notes: a draft, a failed or withdrawn recording and an AI text saved from a brief are not."""
-        found = self._resolve(token, patient)
+    ) -> MeetingsMissingSummary | Candidates | Refusal:
+        """Read only. The patient's booked meetings that already started and have no ready or
+        approved summary (the test of week_appointments), newest first. It writes nothing: the
+        therapist writes the summary on the new-summary page that each item links to."""
+        found = self.find_patient(token, patient)
         if not isinstance(found, PatientName):
             return found
         try:
-            notes = self._records.list_source_notes(token, found.patient_id)
+            notes = self._records.list_recordings(token, found.patient_id)
         except RecordsError as exc:
             if exc.status == 403:
                 return Refusal(NO_ACCESS)
             raise
-        approved = sorted(
-            (
-                n
-                for n in notes
-                if n.status == "approved" and n.text and not n.from_brief and not is_deleted(n)
-            ),
-            key=lambda n: n.created_at,
+        appointments = self._appointments.list_patient_appointments(token, found.patient_id)
+        now = self._clock()
+        started = sorted(
+            (a.start_time for a in appointments if a.status == "booked" and a.start_time <= now), reverse=True
         )
-        kept: list[NoteForSummary] = []
-        room = self._summary_chars
-        for n in reversed(approved):  # the newest first, so the oldest are the ones left out
-            if kept and len(n.text) > room:
-                break  # a note is given whole, or not at all; only the newest may be cut
-            text = n.text[:room]
-            room -= len(text)
-            kept.append(NoteForSummary(self._local_date(n.created_at), source_type(n), text))
-        kept.reverse()
-        return NotesForSummary(found.display_name, len(kept), kept, len(approved) - len(kept))
+        missing = []
+        for start in started:
+            slot_id = _utc_text(start)
+            if summary_status(notes, slot_id) in ("ready", "approved"):
+                continue
+            local = start.astimezone(self._time_zone)
+            when = f"{day_label(local.date())}, {local:%H:%M}"
+            missing.append(MissingSummary(found.display_name, when, found.patient_id, slot_id))
+        if missing:
+            message = WRITE_SUMMARY_REDIRECT
+        elif started:
+            message = ALL_MEETINGS_HAVE_SUMMARY.format(name=found.display_name)
+        else:
+            message = NO_STARTED_MEETINGS.format(name=found.display_name)
+        return MeetingsMissingSummary(found.display_name, message, len(missing), missing[:MAX_MISSING_SUMMARIES])
 
     def list_clinic_files(self, token: str) -> ClinicFiles:
         files = self._records.list_clinic_files(token)

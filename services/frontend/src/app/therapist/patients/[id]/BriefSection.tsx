@@ -1,15 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
-import buttonStyles from "../../../../components/Button.module.css";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
-import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, saveBriefHref, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
+import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
 import styles from "./patient.module.css";
@@ -18,7 +16,8 @@ type Props = { patientId: string; saved: BriefView | null; loadFailed: boolean; 
 
 /**
  * The brief of one patient. It is closed until asked for: a new one is written, or the last one is
- * shown by its date. A shown brief can be written again, saved as a summary, closed or deleted.
+ * shown by its date. A shown brief can be written again, closed or deleted. It is never saved as a summary: a
+ * summary belongs to one meeting and is written by the therapist.
  */
 export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
   const router = useRouter();
@@ -119,11 +118,6 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
         </Button>
         {brief && (
           <>
-            {brief.sentences.length > 0 && (
-              <Link href={saveBriefHref(patientId)} className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.create}`}>
-                שמור כסיכום
-              </Link>
-            )}
             <Button variant="secondary" onClick={close} disabled={deleting}>
               סגור
             </Button>

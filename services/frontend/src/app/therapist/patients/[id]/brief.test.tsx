@@ -43,14 +43,13 @@ const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא
 const CREATE = "צור תקציר";
 const AGAIN = "צור מחדש";
 const SHOW = /^הצג תקציר אחרון/;
-const SAVE = "שמור כסיכום";
+const SAVE = "שמור כסיכום"; // removed in decision 49: no screen saves a brief as a summary
 const CLOSE = "סגור";
 const DELETE = "מחק";
 const NO_NEW = "לא נוצר תקציר חדש להצגה. אפשר להציג את התקציר הקודם, לפי התאריך שלו.";
 const DELETED = "התקציר נמחק";
 const DELETE_FAILED = "מחיקת התקציר נכשלה. נסו שוב בעוד רגע.";
-const NOTHING_TO_SAVE = "לא נמצא תקציר שמור לשמירה כסיכום";
-const FROM_BRIEF = "נוצר בעזרת Togepy";
+const FROM_BRIEF = "תקציר שנשמר";
 const NONE_YET = "עדיין לא נוצר תקציר";
 const NOT_ENOUGH = "אין מספיק מידע ברשומות";
 const LOAD_FAILED = "לא הצלחנו לטעון את התקציר השמור";
@@ -290,13 +289,17 @@ describe("opening, closing and deleting", () => {
     expect(open().find(SHOW)).toBeUndefined();
   });
 
-  it("shows create again, save, close and delete with a shown brief", () => {
+  it("shows create again, close and delete with a shown brief", () => {
     const screen = shown();
     for (const name of [AGAIN, CLOSE, DELETE]) expect(screen.find(name)).toBeDefined();
     expect(screen.find(CREATE)).toBeUndefined();
     expect(screen.find(SHOW)).toBeUndefined();
-    const save = links(screen).find((a) => textOf(a) === SAVE)!;
-    expect(save.props.href).toBe("/therapist/patients/patient-1/new?from=brief"); // no brief text in the URL
+  });
+
+  it("test_brief_shows_no_save_as_summary_button", () => {
+    const screen = shown();
+    expect(screen.text()).not.toContain(SAVE);
+    expect(links(screen).some((a) => String(a.props.href).includes("from=brief") || String(a.props.href).includes("/new"))).toBe(false);
   });
 
   it("closes the brief without deleting it", () => {
@@ -365,21 +368,49 @@ describe("opening, closing and deleting", () => {
   });
 });
 
-describe("saving a brief as a summary", () => {
+describe("the new-summary page: every summary belongs to one meeting", () => {
   const PATIENT = { patient_id: "patient-1", display_name: "נועה דמו", treatment_approaches: [], focus_topics: [], index_event: null };
-  const serve = (brief: () => Response) =>
-    fetchMock.mockImplementation(async (url: string) => (url === SAVED ? brief() : jsonResponse(PATIENT)));
-  const render = async (query: { from?: string; appointment?: string } = { from: "brief" }) =>
-    renderToStaticMarkup(await NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) }));
-  const textarea = (html: string) => html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)![1];
-
-  it("fills the summary form on the server with the brief's sentences, without the suggestions", async () => {
-    serve(() => jsonResponse(BRIEF));
-    const html = (await render()).replaceAll("<!-- -->", "");
-    expect(textarea(html)).toBe("SENTENCE-ONE SENTENCE-TWO");
-    expect(html).not.toContain("SUGGESTION-ONE");
-    expect(html).toContain('הטקסט מולא מהתקציר שנוצר ב-8 בדצמבר 2026, <bdi dir="ltr">09:30</bdi>');
+  const slot = (start: string, patientId = "patient-1", status = "booked") => ({
+    slot_id: start,
+    start_time: start,
+    end_time: start,
+    status,
+    published: true,
+    patient_id: patientId,
   });
+  const linked = (appointment: string) => ({
+    note_id: NOTE_ID,
+    patient_id: "patient-1",
+    type: "written",
+    status: "approved",
+    text: "תוכן לדוגמה",
+    homework: null,
+    s3_key: null,
+    published: false,
+    from_brief: false,
+    created_at: "2026-12-01T09:00:00+00:00",
+    updated_at: "2026-12-01T09:00:00+00:00",
+    appointment_id: appointment,
+    attempt: null,
+    failed_stage: null,
+    error_code: null,
+    files_deleted_at: null,
+    edited_at: null,
+  });
+  // Two meetings that started (the older one has a summary), one cancelled, another patient's, and one not started yet.
+  const SLOTS = [
+    slot("2026-11-24T08:00:00Z"),
+    slot("2026-12-01T08:00:00Z"),
+    slot("2026-12-02T08:00:00Z", "patient-1", "cancelled"),
+    slot("2026-12-03T08:00:00Z", "patient-2"),
+    slot("2030-01-06T08:00:00Z"),
+  ];
+  const serve = ({ slots = SLOTS as unknown, notes = [linked("2026-11-24T08:00:00Z")] as unknown, slotsStatus = 200 } = {}) =>
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("/slots") ? jsonResponse(slots, slotsStatus) : url.endsWith("/notes") ? jsonResponse(notes) : jsonResponse(PATIENT),
+    );
+  const render = async (query: { appointment?: string } = {}) =>
+    renderToStaticMarkup(await NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) })).replaceAll("<!-- -->", "");
 
   // The elements the page returns, found by their props: the form is a client component.
   const findProp = (node: unknown, name: string): unknown => {
@@ -392,66 +423,129 @@ describe("saving a brief as a summary", () => {
     }
     return undefined;
   };
-  const tree = (query: { from?: string; appointment?: string }) =>
-    NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) });
+  const tree = (query: { appointment?: string }) => NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) });
+  const OPTIONS = [
+    { slotId: "2026-12-01T08:00:00Z", label: "יום שלישי, 1 בדצמבר, 10:00", missing: true },
+    { slotId: "2026-11-24T08:00:00Z", label: "יום שלישי, 24 בנובמבר, 10:00", missing: false },
+  ];
+  const type = (screen: ReturnType<typeof mount>, text: string) => {
+    const area = screen.nodes().find((n) => n.type === "textarea")!;
+    (area.props.onChange as (event: object) => void)({ target: { value: text } });
+  };
+  const submit = (screen: ReturnType<typeof mount>) => {
+    const form = screen.nodes().find((n) => n.type === "form")!;
+    (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+  };
+  const saveButton = (screen: ReturnType<typeof mount>) => screen.find("שמירת הסיכום")!;
 
   it("test_new_page_passes_a_valid_appointment_to_the_form_and_shows_the_meeting_line", async () => {
-    serve(() => jsonResponse(BRIEF));
-    expect(findProp(await tree({ appointment: "2026-12-07T08:00:00Z" }), "appointmentId")).toBe("2026-12-07T08:00:00Z");
-    const html = (await render({ appointment: "2026-12-07T08:00:00Z" })).replaceAll("<!-- -->", "");
-    expect(html).toContain("סיכום לפגישה: <bdi>יום שני, 7 בדצמבר, 10:00</bdi>");
+    serve();
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("סיכום לפגישה: <bdi>יום שלישי, 1 בדצמבר, 10:00</bdi>");
+    expect(html).not.toContain("<select"); // the meeting is known: no picker
   });
 
-  it.each(["tomorrow", "2026-12-07", "2026-13-45T08:00:00Z", "<b>x</b>"])("test_new_page_ignores_a_malformed_appointment_%s", async (appointment) => {
-    serve(() => jsonResponse(BRIEF));
+  it("test_new_page_keeps_an_appointment_whose_meeting_already_has_a_summary", async () => {
+    serve(); // a second summary for the same meeting is allowed
+    expect(findProp(await tree({ appointment: "2026-11-24T08:00:00Z" }), "appointmentId")).toBe("2026-11-24T08:00:00Z");
+  });
+
+  it.each([
+    ["another patient's meeting", "2026-12-03T08:00:00Z"],
+    ["a cancelled meeting", "2026-12-02T08:00:00Z"],
+    ["a meeting that has not started", "2030-01-06T08:00:00Z"],
+    ["an unknown meeting", "2026-12-07T08:00:00Z"],
+  ])("test_new_page_ignores_an_appointment_not_in_this_patients_meetings_and_shows_the_picker (%s)", async (_case, appointment) => {
+    serve();
     expect(findProp(await tree({ appointment }), "appointmentId")).toBeUndefined();
     const html = await render({ appointment });
     expect(html).not.toContain("סיכום לפגישה");
+    expect(html).toMatch(/<select[^>]*required/);
   });
 
-  it("test_new_page_without_an_appointment_shows_no_meeting_line", async () => {
-    serve(() => jsonResponse(BRIEF));
-    expect(await render({})).not.toContain("סיכום לפגישה");
+  it("test_new_page_with_an_appointment_shows_no_form_when_the_meetings_cannot_be_read", async () => {
+    serve({ slots: { detail: "RAW-BODY" }, slotsStatus: 500 });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    expect(html).not.toContain("סיכום לפגישה");
+    expect(html).not.toContain("<form");
+  });
+
+  it.each(["tomorrow", "2026-12-07", "2026-13-45T08:00:00Z", "<b>x</b>"])("test_new_page_treats_a_malformed_appointment_as_none_and_asks_for_a_meeting_%s", async (appointment) => {
+    serve();
+    expect(findProp(await tree({ appointment }), "appointmentId")).toBeUndefined();
+    const html = await render({ appointment });
+    expect(html).not.toContain("סיכום לפגישה");
+    expect(html).toContain("<select");
+  });
+
+  it("test_new_page_without_the_param_lists_the_started_meetings_newest_first_marking_those_without_a_summary", async () => {
+    serve();
+    expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+    const html = await render({});
+    expect(html).toContain("הפגישה שהסיכום שייך אליה");
+    expect(html).toMatch(/<select[^>]*required/);
+    expect(html).toContain("יום שלישי, 1 בדצמבר, 10:00 (אין סיכום)");
+    expect(html).not.toContain("2030");
+    expect(html.indexOf("1 בדצמבר")).toBeLessThan(html.indexOf("24 בנובמבר"));
+  });
+
+  it("test_new_page_without_a_meeting_that_started_shows_a_message_and_no_form", async () => {
+    serve({ slots: [slot("2030-01-06T08:00:00Z")] });
+    const html = await render({});
+    expect(html).toContain("עדיין אין פגישה שהתקיימה עם המטופל/ת");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("שמירת הסיכום");
+  });
+
+  it("test_new_page_says_so_and_shows_no_form_when_the_meetings_cannot_be_read", async () => {
+    serve({ slots: { detail: "RAW-BODY" }, slotsStatus: 500 });
+    const html = await render({});
+    expect(html).toContain("לא הצלחנו לטעון את הפגישות");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("RAW-BODY");
+  });
+
+  it("test_new_page_without_the_param_requires_a_choice_and_blocks_saving", async () => {
+    answer({}, 500);
+    const screen = mount(<NoteForm patientId="patient-1" meetings={OPTIONS} />);
+    type(screen, "טקסט");
+    expect(saveButton(screen).props.disabled).toBe(true);
+    submit(screen); // Enter in a field still submits: the form refuses it
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(alertText(screen)).toBe("יש לבחור את הפגישה שהסיכום שייך אליה.");
+  });
+
+  it("test_new_page_sends_the_chosen_meeting", async () => {
+    answer({}, 500); // only what is sent matters here
+    const screen = mount(<NoteForm patientId="patient-1" meetings={OPTIONS} />);
+    const select = screen.nodes().find((n) => n.type === "select")!;
+    (select.props.onChange as (event: object) => void)({ target: { value: "2026-12-01T08:00:00Z" } });
+    type(screen, "טקסט");
+    expect(saveButton(screen).props.disabled).toBe(false);
+    submit(screen);
+    await settle();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: "טקסט", homework: null, appointment_id: "2026-12-01T08:00:00Z" });
   });
 
   it("test_note_form_sends_the_appointment_id_it_was_given", async () => {
     answer({}, 500);
-    const screen = mount(<NoteForm patientId="patient-1" initialText="טקסט" appointmentId="2026-12-07T08:00:00Z" />);
-    const form = screen.nodes().find((n) => n.type === "form")!;
-    (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+    const screen = mount(<NoteForm patientId="patient-1" appointmentId="2026-12-07T08:00:00Z" />);
+    expect(screen.nodes().some((n) => n.type === "select")).toBe(false);
+    type(screen, "טקסט");
+    submit(screen);
     await settle();
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: "טקסט", homework: null, appointment_id: "2026-12-07T08:00:00Z" });
   });
 
-  it("leaves a plain new summary empty and does not read the brief", async () => {
-    serve(() => jsonResponse(BRIEF));
+  it("starts empty, does not read the brief and never marks a note as from a brief", async () => {
+    serve();
     const html = await render({});
-    expect(textarea(html)).toBe("");
+    expect(html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)![1]).toBe("");
     expect(fetchMock.mock.calls.some(([url]) => url === SAVED)).toBe(false);
-  });
-
-  it.each([
-    ["none is saved", () => jsonResponse({ detail: "No brief saved" }, 404)],
-    ["the saved one has no sentences", () => jsonResponse(EMPTY_BRIEF)],
-    ["it cannot be read", () => jsonResponse({ detail: "RAW-BODY" }, 500)],
-  ])("says so and shows an empty form when %s", async (_, brief) => {
-    serve(brief);
-    const html = await render();
-    expect(html).toContain(NOTHING_TO_SAVE);
-    expect(textarea(html)).toBe("");
-    expect(html).not.toContain("RAW-BODY");
-  });
-
-  it.each([
-    [true, { text: "טקסט", homework: null, from_brief: true }],
-    [false, { text: "טקסט", homework: null }],
-  ])("marks the saved note when the form came from a brief (%s)", async (fromBrief, body) => {
-    answer({}, 500); // only what is sent matters here
-    const screen = mount(<NoteForm patientId="patient-1" initialText="טקסט" fromBrief={fromBrief} />);
-    const form = screen.nodes().find((n) => n.type === "form")!;
-    (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
-    await settle();
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+    expect(html).not.toContain("מולא מהתקציר");
   });
 });
 

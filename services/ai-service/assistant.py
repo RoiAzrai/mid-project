@@ -14,7 +14,6 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
-from assistant_actions import ActionsError, ActionStore
 from assistant_graph import AssistantReport
 from assistant_model import PROMPT_VERSION
 from auth import Principal, require_role
@@ -44,18 +43,6 @@ def _error(service_status: int | None) -> HTTPException:
     return HTTPException(502, "Assistant failed")
 
 
-def _replace_pending(actions: ActionStore, therapist_id: str) -> None:
-    """A new message from the therapist replaces their pending proposals: an old card cannot be
-    confirmed any more. If the table cannot be reached the chat goes on, so a reading question
-    never fails because of it; a proposal made in the same message fails the same way."""
-    if not actions.configured:
-        return
-    try:
-        actions.replace_pending(therapist_id)
-    except ActionsError:
-        logger.warning("Assistant could not replace the pending proposals")
-
-
 def add_assistant_routes(app: FastAPI) -> None:
     @app.post("/assistant/messages")
     def send_message(
@@ -73,13 +60,10 @@ def add_assistant_routes(app: FastAPI) -> None:
         if len(messages) > state.settings.assistant_max_messages:
             raise HTTPException(422, "Invalid request")
 
-        _replace_pending(state.actions, principal.therapist_id)
         trace = state.tracing.start_assistant(state.assistant_model_id, PROMPT_VERSION)
         report = AssistantReport()
         try:
-            reply = state.assistant_graph.run(
-                credentials.credentials, messages, report, principal.therapist_id, chat.session_id
-            )
+            reply = state.assistant_graph.run(credentials.credentials, messages, report)
         except Exception as exc:
             # The type only: botocore and pydantic messages can quote the text.
             error_type = type(exc).__name__

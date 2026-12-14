@@ -55,15 +55,16 @@ class WrittenNoteIn(BaseModel):
 
 
 class NewNoteIn(WrittenNoteIn):
-    # True when the text was filled in from a brief. Set once, at creation: an edit cannot change it.
-    from_brief: StrictBool = False
-    # Optional link to the meeting this summary is for. Format only: an unknown slot closes nothing.
-    appointment_id: str | None = None
+    # No from_brief (decision 49): a new note is never marked as saved from a brief, so a body that
+    # sends it is 422 (extra="forbid"). Legacy notes that carry the mark are still read as stored.
+    # Required (decision 49): every new summary is linked to the meeting it is for. Format only: the
+    # server does not ask appointments-service, so an unknown slot is stored and closes nothing.
+    appointment_id: str
 
     @field_validator("appointment_id")
     @classmethod
-    def check_appointment_id(cls, value: str | None) -> str | None:
-        return value if value is None else check_slot_id(value)
+    def check_appointment_id(cls, value: str) -> str:
+        return check_slot_id(value)
 
 
 class UploadIn(BaseModel):
@@ -108,7 +109,8 @@ class Note(BaseModel):
     edited_at: str | None = None  # written notes only: when the text was last changed
     # Saved from a brief, so it is AI text: ai-service never indexes it or cites it.
     from_brief: bool = False
-    # Recordings only. The poller's own attributes are stored but never returned.
+    # The meeting: recordings and every new written note carry it; only PDFs and legacy written notes are null.
+    # The poller's own attributes are stored but never returned.
     appointment_id: str | None = None
     attempt: int | None = None
     failed_stage: FailedStage | None = None

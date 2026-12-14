@@ -11,7 +11,6 @@ from schemas import ChatMessage
 
 PATIENT = {"patient": DANA_LEVI}
 TAINTING = [
-    ("patient_notes_for_summary", PATIENT),
     ("get_patient_brief", PATIENT),
     ("search_handbook", {"query": "שינה"}),
     ("list_patient_sources", PATIENT),
@@ -23,6 +22,7 @@ OTHER = [
     ("todays_appointments", {}),
     ("next_appointment", {}),
     ("week_appointments", {"from": "", "to": ""}),
+    ("meetings_missing_summary", PATIENT),
 ]
 
 

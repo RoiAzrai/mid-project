@@ -3,7 +3,7 @@
 import copy
 
 import pytest
-from conftest import bearer, cognito_token, create_patient, patient, publish, therapist
+from conftest import NOTE_APPOINTMENT, bearer, cognito_token, create_patient, patient, publish, therapist
 
 NOTE_ID = "20261201T070000000000Z-0123456789abcdef"
 RECORD_SOURCE = {"note_id": NOTE_ID, "note_date": "2026-12-01"}
@@ -234,7 +234,7 @@ def test_delete_brief_with_unreachable_jwks_is_503(cognito_client, rsa_key, fake
 
 
 def create_note(client, patient_id: str, **fields):
-    body = {"text": "synthetic summary", **fields}
+    body = {"text": "synthetic summary", "appointment_id": NOTE_APPOINTMENT, **fields}
     return client.post(f"/patients/{patient_id}/notes", json=body, headers=therapist())
 
 
@@ -242,14 +242,30 @@ def notes_of(client, patient_id: str, headers: dict | None = None) -> list[dict]
     return client.get(f"/patients/{patient_id}/notes", headers=headers or therapist()).json()
 
 
-def test_a_note_saved_from_a_brief_is_marked_and_private(client):
+def legacy_brief_note(client, aws, patient_id: str) -> str:
+    """A note saved from a brief before decision 49: the mark can no longer be sent, so it is set in the table."""
+    note_id = create_note(client, patient_id).json()["note_id"]
+    aws.notes.update_item(
+        Key={"patient_id": patient_id, "sk": note_id.replace("-", "#")},
+        UpdateExpression="SET from_brief = :marked",
+        ExpressionAttributeValues={":marked": True},
+    )
+    return note_id
+
+
+@pytest.mark.parametrize("mark", [True, False, "yes"])
+def test_post_note_with_from_brief_is_422(client, aws, mark):
     patient_id = create_patient(client)
 
-    response = create_note(client, patient_id, from_brief=True)
+    assert create_note(client, patient_id, from_brief=mark).status_code == 422
+    assert aws.notes.scan()["Items"] == []
 
-    assert response.status_code == 201
-    assert (response.json()["from_brief"], response.json()["published"]) == (True, False)
-    assert notes_of(client, patient_id)[0]["from_brief"] is True
+
+def test_a_legacy_note_saved_from_a_brief_is_still_read_as_marked(client, aws):
+    patient_id = create_patient(client)
+    legacy_brief_note(client, aws, patient_id)
+
+    assert (notes_of(client, patient_id)[0]["from_brief"], notes_of(client, patient_id)[0]["published"]) == (True, False)
 
 
 def test_a_typed_note_is_not_marked(client):
@@ -257,9 +273,9 @@ def test_a_typed_note_is_not_marked(client):
     assert create_note(client, patient_id).json()["from_brief"] is False
 
 
-def test_the_mark_stays_after_an_edit_and_an_edit_cannot_change_it(client):
+def test_the_mark_stays_after_an_edit_and_an_edit_cannot_change_it(client, aws):
     patient_id = create_patient(client)
-    note_id = create_note(client, patient_id, from_brief=True).json()["note_id"]
+    note_id = legacy_brief_note(client, aws, patient_id)
     url = f"/patients/{patient_id}/notes/{note_id}"
 
     edited = client.patch(url, json={"text": "synthetic new text"}, headers=therapist())
@@ -270,13 +286,9 @@ def test_the_mark_stays_after_an_edit_and_an_edit_cannot_change_it(client):
     assert notes_of(client, patient_id)[0]["from_brief"] is True
 
 
-def test_the_patient_view_does_not_carry_the_mark(client):
+def test_the_patient_view_does_not_carry_the_mark(client, aws):
     patient_id = create_patient(client)
-    note_id = create_note(client, patient_id, from_brief=True).json()["note_id"]
+    note_id = legacy_brief_note(client, aws, patient_id)
     publish(client, patient_id, note_id)
 
     assert "from_brief" not in notes_of(client, patient_id, patient(patient_id))[0]
-
-
-def test_a_mark_that_is_not_a_boolean_is_422(client):
-    assert create_note(client, create_patient(client), from_brief="yes").status_code == 422

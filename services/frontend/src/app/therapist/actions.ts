@@ -27,20 +27,18 @@ function asTherapist(
   });
 }
 
-/** patientId is the page's route param. The service checks that the patient is this therapist's. */
-export async function createNoteAction(
-  patientId: string,
-  input: { text: string; homework: string; fromBrief?: boolean; appointmentId?: string },
-): Promise<NoteResult> {
+/**
+ * patientId is the page's route param. The service checks that the patient is this therapist's. Every summary belongs
+ * to one meeting (decision 49): without a meeting nothing is sent, and a value that is not a slot id is refused.
+ */
+export async function createNoteAction(patientId: string, input: { text: string; homework: string; appointmentId: string }): Promise<NoteResult> {
   if (!isPatientId(patientId)) return refused(THERAPIST_MESSAGES.patientMissing);
   const text = typeof input?.text === "string" ? input.text.trim() : "";
   if (!text) return refused(THERAPIST_MESSAGES.emptyText);
   const homework = typeof input.homework === "string" ? input.homework.trim() : "";
-  const mark = input.fromBrief === true ? ({ from_brief: true } as const) : {};
-  // Present only when the form came from one meeting: a value that is not a slot id is refused, never sent.
-  if (input.appointmentId !== undefined && !isSlotId(input.appointmentId)) return refused(THERAPIST_MESSAGES.meetingInvalid);
-  const link = input.appointmentId !== undefined ? { appointment_id: input.appointmentId } : {};
-  return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null, ...mark, ...link }));
+  if (input.appointmentId === undefined || input.appointmentId === "") return refused(THERAPIST_MESSAGES.meetingMissing);
+  if (!isSlotId(input.appointmentId)) return refused(THERAPIST_MESSAGES.meetingInvalid);
+  return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null, appointment_id: input.appointmentId }));
 }
 
 /** Text and homework of a written note. Both are sent every time: records-service clears a missing homework. */

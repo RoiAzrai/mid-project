@@ -1,7 +1,11 @@
 """The assistant's proposals: one DynamoDB row each, from "pending" until the therapist presses a button.
 
-The model never confirms anything. A proposal is written by code from validated parameters, and it
-runs only through POST /assistant/actions/{proposal_id}/confirm, which has no model in it.
+Unused since decision 49: Togepy proposes and saves nothing, the confirm and cancel routes were
+removed, and no route reads or writes this store. The class and the table definition are kept for a
+later write action; the settings keys are kept so existing .env files still load.
+
+The design, for that later action: the model never confirms anything. A proposal is written by code
+from validated parameters, and it runs only after the therapist presses a button, with no model in it.
 
 The row holds the text to be saved, which is clinical: never log it. The row holds no patient name.
 The text (`params`) is removed in the same UpdateItem that moves the row to a final status
@@ -19,7 +23,6 @@ may have been received (timeout, lost connection, 5xx server error): the note ma
 import hashlib
 import json
 import logging
-import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,19 +33,8 @@ from typing import Literal
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from config import Settings
-from records_client import PATIENT_ID
-
-ACTION_SAVE_SUMMARY = "save_summary"
-
-# The same limits as records-service's written note, so a confirmed save is never refused for length.
-MAX_SUMMARY_CHARS = 20_000
-MAX_HOMEWORK_CHARS = 20_000
-
-# What the browser sends back with a button: a random id it made for this conversation.
-SESSION_ID = re.compile(r"[0-9A-Za-z_-]{8,64}")
 
 Status = Literal["pending", "confirmed", "executed", "failed", "unknown", "replaced", "cancelled", "expired"]
 
@@ -52,16 +44,6 @@ REPLACE_PAGE_SIZE = 100
 REPLACE_MAX_PAGES = 50
 
 logger = logging.getLogger(__name__)
-
-
-class SaveSummaryParams(BaseModel):
-    """A general summary of one patient, saved as an approved written note. Nothing else is saved."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    patient_id: str = Field(pattern=f"^{PATIENT_ID.pattern}$")
-    text: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS, repr=False)
-    homework: str | None = Field(None, min_length=1, max_length=MAX_HOMEWORK_CHARS, repr=False)
 
 
 def params_hash(params: dict) -> str:
@@ -266,9 +248,3 @@ class ActionStore:
         except BotoCoreError:
             raise ActionsError from None
 
-
-def valid_save_summary(params: dict) -> SaveSummaryParams | None:
-    try:
-        return SaveSummaryParams.model_validate(params)
-    except ValidationError:
-        return None  # the error can quote the text

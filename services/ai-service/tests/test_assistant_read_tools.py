@@ -1,5 +1,5 @@
 """The read-only tools: list_patients, patient_overview, list_patient_sources, list_clinic_files and
-patient_notes_for_summary. Fictional data; every secret text is marked so a test can see it leak."""
+meetings_missing_summary. Fictional data; every secret text is marked so a test can see it leak."""
 
 import json
 import re
@@ -255,7 +255,6 @@ def test_no_tool_result_has_an_iso_date_or_a_raw_file_size(tmp_path):
         asdict(t.list_clinic_files(TOKEN)),
         asdict(t.patient_overview(TOKEN, DANA_LEVI)),
         asdict(t.list_patient_sources(TOKEN, DANA_LEVI)),
-        asdict(t.patient_notes_for_summary(TOKEN, DANA_LEVI)),
     ]
     text = json.dumps(results, ensure_ascii=False)
     assert not re.search(r"20\d\d-\d\d-\d\d", text)
@@ -301,46 +300,10 @@ def test_clinic_files_refusal_is_passed_on(tmp_path, status):
     assert raised.value.status == status
 
 
-# patient_notes_for_summary
-
-
-def test_notes_for_summary_are_the_approved_notes_only_oldest_first(tmp_path):
-    result = tools(make(tmp_path)).patient_notes_for_summary(TOKEN, DANA_LEVI)
-    assert [(n.date, n.type) for n in result.notes] == [
-        ("03.11.2026", "note"),
-        ("20.11.2026", "recording"),
-        ("02.12.2026", "note"),
-    ]
-    assert result.note_count == 3 and result.omitted_count == 0
-    everything = json.dumps(asdict(result), ensure_ascii=False)
-    for secret in (WITHDRAWN_SECRET, DELETED_SECRET, SUMMARY_SECRET, "טיוטה לא מאושרת"):
-        assert secret not in everything
-
-
-def test_notes_for_summary_leave_out_the_oldest_when_there_is_no_room(tmp_path, monkeypatch):
-    monkeypatch.setenv("ASSISTANT_SUMMARY_MAX_CHARS", "420")
-    result = tools(make(tmp_path)).patient_notes_for_summary(TOKEN, DANA_LEVI)
-    assert [n.date for n in result.notes] == ["20.11.2026", "02.12.2026"]
-    assert result.omitted_count == 1
-    assert sum(len(n.text) for n in result.notes) <= 420
-
-
-def test_a_summary_in_the_chat_saves_nothing(tmp_path):
-    setup = make(
-        tmp_path,
-        calls(("patient_notes_for_summary", {"patient": DANA_LEVI})),
-        says("טיוטה, לא נשמרה: פגישה על שינה."),
-    )
-    reply = setup.run("סכם לי את הרשומות של דנה לוידמיוני")
-    assert reply.reply.startswith("טיוטה")
-    assert setup.writes() == []
-    assert reply.brief is None
-
-
 # The same rules for every patient tool
 
 
-PATIENT_TOOLS = ["patient_overview", "list_patient_sources", "patient_notes_for_summary"]
+PATIENT_TOOLS = ["patient_overview", "list_patient_sources", "meetings_missing_summary"]
 
 
 @pytest.mark.parametrize("name", PATIENT_TOOLS)
@@ -432,6 +395,5 @@ def test_note_dates_are_local_dates_not_utc_dates(tmp_path, utc, local_day):
     notes = [stored_note("written", "approved", utc, "טקסט", 1)]
     setup = make(tmp_path, notes=notes)
     assert tools(setup).list_patient_sources(TOKEN, DANA_LEVI).sources[0].date == local_day
-    assert tools(setup).patient_notes_for_summary(TOKEN, DANA_LEVI).notes[0].date == local_day
     overview = tools(setup).patient_overview(TOKEN, DANA_LEVI)
     assert (overview.first_note_date, overview.last_note_date) == (local_day, local_day)

@@ -49,10 +49,10 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
   ["listPublishedNotes", () => records.listPublishedNotes("t", P), "GET", `${R}/patients/${P}/notes`, undefined],
   [
     "createNote",
-    () => records.createNote("t", P, { text: "a", homework: null }),
+    () => records.createNote("t", P, { text: "a", homework: null, appointment_id: "2026-12-07T08:00:00Z" }),
     "POST",
     `${R}/patients/${P}/notes`,
-    { text: "a", homework: null },
+    { text: "a", homework: null, appointment_id: "2026-12-07T08:00:00Z" },
   ],
   [
     "updateNote",

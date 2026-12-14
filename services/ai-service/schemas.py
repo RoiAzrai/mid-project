@@ -78,8 +78,8 @@ class ChatMessage(_Strict):
 class AssistantRequest(_Strict):
     # The most messages is a setting (ASSISTANT_MAX_MESSAGES), so the route checks it.
     messages: list[ChatMessage] = Field(min_length=1)
-    # A random id the browser makes for one conversation. A proposal is confirmed only with the id
-    # it was made under. Without it the assistant makes no proposal.
+    # A random id the browser makes for one conversation. Accepted and not used since decision 49
+    # (no proposals); kept so a browser that still sends it is not refused.
     session_id: str | None = Field(None, pattern=r"^[0-9A-Za-z_-]{8,64}$")
 
     @field_validator("messages")
@@ -98,22 +98,17 @@ class NamedPatient(_Strict):
     display_name: str = Field(repr=False)  # never in a log or a traceback
 
 
-class ProposalCard(_Strict):
-    """A proposed save, shown with Confirm and Cancel buttons. Code builds it, never the model."""
-
-    proposal_id: str
-    card_text: str = Field(repr=False)  # the full text to be saved: clinical
-    action: str
-
-
 MAX_MISSING_SUMMARIES = 10
 
 
 class MissingSummaryItem(_Strict):
-    """A past meeting without a summary. Code builds it from the week tool's result, never the model."""
+    """A past meeting without a summary. Code builds it from a tool's result, never the model.
+    The ids are for the link to the new-summary page; the frontend checks their format again."""
 
     patient_name: str = Field(repr=False)
     when: str
+    patient_id: str
+    slot_id: str
 
 
 class AssistantReply(_Strict):
@@ -124,7 +119,5 @@ class AssistantReply(_Strict):
     handbook_sources: list[HandbookSource]
     # The therapist's patients named in the reply or the question. Code fills it, never the model.
     patients: list[NamedPatient] = Field(default_factory=list, max_length=MAX_NAMED_PATIENTS)
-    # Set only when the assistant proposed a save. Nothing is saved until the confirm route runs.
-    proposal: ProposalCard | None = None
-    # Past meetings without a summary, from the week tool's result: a "write a summary" button each.
+    # Past meetings without a summary, from a tool's result: a "write a summary" link each.
     missing_summaries: list[MissingSummaryItem] = Field(default_factory=list, max_length=MAX_MISSING_SUMMARIES)

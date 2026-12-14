@@ -22,19 +22,21 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context  # installed with langgraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from assistant_actions import (
-    ACTION_SAVE_SUMMARY,
-    ActionsError,
-    ActionStore,
-    valid_save_summary,
-)
 from assistant_model import AssistantModel
-from assistant_tools import NOT_FOUND, AssistantTools, Candidates, PatientBrief, Refusal, WeekAppointments
+from assistant_tools import (
+    NOT_FOUND,
+    AssistantTools,
+    Candidates,
+    MissingSummary,
+    PatientBrief,
+    Refusal,
+    WeekAppointments,
+)
 from brief_graph import OLD_TRACING_VARS, BriefReport
 from config import Settings
 from embedder import EmbeddingError
 from handbook_loader import HandbookError
-from schemas import AssistantReply, ChatMessage, HandbookSource, MissingSummaryItem, NamedPatient, ProposalCard
+from schemas import AssistantReply, ChatMessage, HandbookSource, MissingSummaryItem, NamedPatient
 from summarizer import InvalidOutput
 
 logger = logging.getLogger(__name__)
@@ -57,21 +59,12 @@ FAILED_REPLIES = (ROUND_CAP_MESSAGE, NUMBERS_MESSAGE, HANDBOOK_UNAVAILABLE)
 HANDBOOK_WORD = "נוהל"
 # The id of the search the graph runs itself, before the model: it is shown to the model as a tool call.
 FIRST_SEARCH_ID = "handbook-first"
-# What the model is told when a proposal is not made. Fixed text, without digits: a number in a
+# What the model is told when a propose_* tool is refused. Fixed text, without digits: a number in a
 # tool result counts as known for the number check.
 PROPOSAL_AFTER_TAINT = (
     "הצעה לשמירה לא מותרת אחרי קריאה לכלי שמחזיר טקסט חופשי שנכתב על ידי אחרים בהודעה הזו. "
     "אמור למטפל/ת שאפשר לבקש שוב בהודעה חדשה."
 )
-PROPOSAL_UNAVAILABLE = "הצעת שמירה לא זמינה כרגע. אפשר לשמור את הסיכום במסכי האפליקציה."
-PROPOSAL_INVALID = "הטקסט של הסיכום או של המשימות לבית ריק או ארוך מדי. קצר או תקן והצע שוב."
-PROPOSAL_NUMBERS = (
-    "הסיכום כולל מספרים שלא מופיעים בתוצאות הכלים בהודעה הזו: {numbers}. הצעה לא נוצרה ושום דבר לא "
-    "נשמר. נסח את הסיכום מחדש בלי מספרים שאינם בתוצאות הכלים, והצע שוב."
-)
-ONE_PROPOSAL_ONLY = "הצעה אחת בכל הודעה. ההצעה הראשונה כבר מוצגת למטפל/ת."
-PROPOSAL_CARD_TITLE = "הצעה לשמירה: סיכום כללי עבור {name}"
-HOMEWORK_TITLE = "משימות לבית:"
 ONE_BRIEF_ONLY = (
     "get_patient_brief פועל פעם אחת בכל הודעה. ענה לפי התוצאה שכבר התקבלה. "
     "אם התבקש תקציר למטופל/ת נוסף/ת, אמור למטפל/ת שאפשר להציג תקציר של מטופל/ת אחד/ת בלבד "
@@ -100,12 +93,6 @@ class _Query(_NoArguments):
     query: str
 
 
-class _SaveSummary(_NoArguments):
-    patient: str
-    text: str
-    homework: str  # "" when there is none
-
-
 class _Range(_NoArguments):
     # "from" is a Python keyword, so the field has an alias. Both are "" for the working week.
     from_: str = Field(alias="from")
@@ -129,7 +116,7 @@ TAINTING_TOOLS = (
 TAINT_ALLOWED_PROPOSALS = frozenset({"propose_save_summary", "propose_save_brief"})
 PROPOSE_PREFIX = "propose_"
 # The read tools that take a patient's name and need no more than the tool's own call.
-READ_TOOLS = ("patient_overview", "list_patient_sources", "patient_notes_for_summary")
+READ_TOOLS = ("patient_overview", "list_patient_sources")
 
 def invalid_call_message(tool: str | None) -> str:
     """The fixed text for a call that is not run: the tool's own argument keys, or "unknown tool"."""
@@ -146,14 +133,13 @@ ARGUMENTS = {
     "list_patients": _NoArguments,
     "patient_overview": _Patient,
     "list_patient_sources": _Patient,
-    "patient_notes_for_summary": _Patient,
+    "meetings_missing_summary": _Patient,
     "list_clinic_files": _NoArguments,
     "todays_appointments": _NoArguments,
     "next_appointment": _NoArguments,
     "get_patient_brief": _Patient,
     "search_handbook": _Query,
     "week_appointments": _Range,
-    "propose_save_summary": _SaveSummary,
 }
 
 
@@ -210,12 +196,10 @@ class _Request:
     numbers: set[str] = field(default_factory=set)
     # True once a tool returned free text written by others: a propose_* tool then needs TAINT_ALLOWED_PROPOSALS.
     tainted: bool = False
-    # From the verified token and the request: never from the model.
-    therapist_id: str = ""
-    session_id: str | None = None
-    proposal: ProposalCard | None = None
-    # From the week tool's result of this message: past meetings without a summary. Never from the model.
+    # From a tool's result of this message: past meetings without a summary. Never from the model.
     missing_summaries: list[MissingSummaryItem] = field(default_factory=list)
+    # Set by meetings_missing_summary: the fixed text that is the reply, whatever the model wrote.
+    fixed_reply: str | None = None
 
 
 class _State(TypedDict, total=False):
@@ -264,13 +248,12 @@ def _week_result(week: WeekAppointments) -> dict:
     return result
 
 
-def _card_text(name: str, text: str, homework: str | None) -> str:
-    """The card the therapist reads before pressing the button: a fixed title, the patient and the
-    whole text. Built from the validated parameters, never from the model's reply."""
-    lines = [PROPOSAL_CARD_TITLE.format(name=name), "", text]
-    if homework:
-        lines += ["", HOMEWORK_TITLE, homework]
-    return "\n".join(lines)
+def _links(meetings: list[MissingSummary]) -> list[MissingSummaryItem]:
+    """The "write a summary" links: names, times and ids from a tool result, never from the model."""
+    return [
+        MissingSummaryItem(patient_name=m.patient_name, when=m.when, patient_id=m.patient_id, slot_id=m.slot_id)
+        for m in meetings
+    ]
 
 
 def _failed(content: str) -> bool:
@@ -367,9 +350,7 @@ class AssistantGraph:
         settings: Settings,
         tools: AssistantTools,
         model: AssistantModel,
-        actions: ActionStore | None = None,
     ):
-        self._actions = actions
         self._max_rounds = settings.assistant_max_tool_rounds
         self._log_content = settings.langfuse_log_content
         self._tools = tools
@@ -381,12 +362,8 @@ class AssistantGraph:
         token: str,
         messages: list[ChatMessage],
         report: AssistantReport | None = None,
-        therapist_id: str = "",
-        session_id: str | None = None,
     ) -> AssistantReply:
-        """The reply to the last message. A service or model failure raises.
-
-        `therapist_id` is the verified token's, `session_id` the browser's conversation id."""
+        """The reply to the last message. A service or model failure raises."""
         for name in OLD_TRACING_VARS:
             os.environ.pop(name, None)
         today = self._model.today()
@@ -396,8 +373,6 @@ class AssistantGraph:
             report or AssistantReport(),
             today,
             numbers=set(_numbers(today)),
-            therapist_id=therapist_id,
-            session_id=session_id,
         )
         if self._log_content:
             request.report.content = AssistantContent(messages=[m.model_dump() for m in messages])
@@ -424,6 +399,9 @@ class AssistantGraph:
             )
         # Tool results are JSON, so a quote in a handbook text arrives as \" and a model can copy it.
         reply, patient = state["reply"].replace('\\"', '"'), request.patient
+        if request.fixed_reply is not None:
+            # Togepy writes no meeting summary: the redirect is fixed text, never the model's.
+            reply = request.fixed_reply
         if patient and " ".join(patient.patient_name.split()) not in " ".join(reply.split()):
             reply = f"לגבי {patient.patient_name}: {reply}"
         if request.report.content is not None:
@@ -434,9 +412,10 @@ class AssistantGraph:
             brief=patient.brief if patient else None,
             handbook_sources=request.handbook_sources,
             patients=self._patients(token, reply, messages),
-            proposal=request.proposal,
-            # Only when the therapist asked about a summary: a week list alone shows no buttons.
-            missing_summaries=request.missing_summaries if SUMMARY_WORD in messages[-1].content else [],
+            # Only when the therapist asked about a summary, or the redirect was given: a week list alone shows no links.
+            missing_summaries=request.missing_summaries
+            if request.fixed_reply is not None or SUMMARY_WORD in messages[-1].content
+            else [],
         )
 
     def _patients(self, token: str, reply: str, messages: list[ChatMessage]) -> list[NamedPatient]:
@@ -568,8 +547,6 @@ class AssistantGraph:
             request.tainted = True
         if call.name.startswith(PROPOSE_PREFIX) and request.tainted and call.name not in TAINT_ALLOWED_PROPOSALS:
             return {"refused": PROPOSAL_AFTER_TAINT}
-        if call.name == "propose_save_summary":
-            return self._propose_save_summary(request, call.arguments)
         if call.name == "todays_appointments":
             return asdict(self._tools.todays_appointments(request.token))
         if call.name == "next_appointment":
@@ -593,10 +570,22 @@ class AssistantGraph:
             )
             if isinstance(outcome, Refusal):
                 return {"refusal": outcome.message}
-            request.missing_summaries = [
-                MissingSummaryItem(patient_name=m.patient_name, when=m.when) for m in outcome.missing_summaries
-            ]
+            request.missing_summaries = _links(outcome.missing_summaries)
             return _week_result(outcome)
+        if call.name == "meetings_missing_summary":
+            outcome = self._tools.meetings_missing_summary(request.token, call.arguments.patient)
+            if isinstance(outcome, Refusal):
+                return {"refusal": outcome.message}
+            if isinstance(outcome, Candidates):
+                return {"several_matches": [p.display_name for p in outcome.patients]}
+            request.missing_summaries = _links(outcome.meetings)
+            request.fixed_reply = outcome.message
+            # The model sees the text and the meetings, never an id.
+            return {
+                "shown_to_the_therapist": outcome.message,
+                "missing_count": outcome.missing_count,
+                "meetings": [{"patient_name": m.patient_name, "when": m.when} for m in outcome.meetings],
+            }
         # Once, whatever the outcome: the model can neither pick one of several matches nor try
         # other names, and a reply has room for one brief.
         if report.brief is not None:
@@ -626,41 +615,6 @@ class AssistantGraph:
                 for s in brief.suggestions
             ],
         }
-
-    def _propose_save_summary(self, request: _Request, arguments: _SaveSummary) -> dict:
-        """Stores a pending proposal, and only that. The model is told {"proposed": true}: the card,
-        with the full text, is built here and goes to the therapist in AssistantReply.proposal."""
-        if self._actions is None or not self._actions.configured or not request.session_id or not request.therapist_id:
-            return {"not_proposed": PROPOSAL_UNAVAILABLE}
-        if request.proposal is not None:
-            return {"not_run": ONE_PROPOSAL_ONLY}
-        found = self._tools.find_patient(request.token, arguments.patient)
-        if isinstance(found, Refusal):
-            return {"refusal": found.message}
-        if isinstance(found, Candidates):
-            return {"several_matches": [p.display_name for p in found.patients]}
-        text, homework = arguments.text.strip(), arguments.homework.strip()
-        params = valid_save_summary(
-            {"patient_id": found.patient_id, "text": text, "homework": homework or None}
-        )
-        if params is None:
-            return {"not_proposed": PROPOSAL_INVALID}
-        # The same check as a reply: clinical text with a number no tool gave is not stored.
-        unknown = self._unknown_numbers(f"{text}\n{homework}", request.numbers)
-        if unknown:
-            return {"not_proposed": PROPOSAL_NUMBERS.format(numbers=", ".join(unknown))}
-        try:
-            stored = self._actions.propose(
-                request.therapist_id, request.session_id, ACTION_SAVE_SUMMARY, params.model_dump()
-            )
-        except ActionsError:
-            return {"not_proposed": PROPOSAL_UNAVAILABLE}
-        request.proposal = ProposalCard(
-            proposal_id=stored.proposal_id,
-            card_text=_card_text(found.display_name, params.text, params.homework),
-            action=ACTION_SAVE_SUMMARY,
-        )
-        return {"proposed": True}
 
     def _unknown_numbers(self, text: str, known: set[str]) -> list[str]:
         """The numbers written in `text` that no tool result of this message gave."""

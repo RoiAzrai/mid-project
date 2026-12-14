@@ -79,6 +79,10 @@ describe("the source line", () => {
     expect(AI_RECORDING_LINE + TOGEPY_MARK).not.toContain("בינה מלאכותית");
   });
 
+  it("test_the_badge_of_a_note_saved_from_a_brief_reads_a_saved_brief", () => {
+    expect(TOGEPY_MARK).toBe("תקציר שנשמר");
+  });
+
   // Named: the patient must never meet Togepy, and a PDF may be handed to the patient.
   it("test_the_togepy_marker_is_not_in_the_patient_view_or_any_pdf", () => {
     const forbidden = [TOGEPY_MARK, "Togepy", "נוצר מתקציר", "מקור: תקציר לפני פגישה"];
