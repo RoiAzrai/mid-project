@@ -884,7 +884,8 @@ describe("the messages as bubbles", () => {
     const css = assistantCss();
     expect(css).toMatch(/\.mark \{[^}]*order: 1/);
     expect(css).toMatch(/\.user \.bubble \{[^}]*border-end-start-radius: var\(--s1\)/);
-    expect(css).toMatch(/\.assistant \.bubble \{[^}]*border-end-end-radius: var\(--s1\)/);
+    expect(css).toMatch(/\.assistant \.bubble \{[^}]*border-end-end-radius: var\(--bubble-tail\)/);
+    expect(css).toMatch(/\.turns \{[^}]*--bubble-tail: 6px/); // Togepy's tail is 6px; the therapist's stays at --s1
     expect(css).toMatch(/\.turn \{[^}]*align-items: flex-end/); // the avatar sits at the bottom
   });
 

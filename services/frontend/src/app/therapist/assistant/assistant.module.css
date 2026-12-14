@@ -23,6 +23,8 @@
 
 /* The conversation: bubbles, the therapist's at the start, Togepy's at the end. */
 .turns {
+  /* Togepy's tail corner: no spacing token is 6px (--s1 is 4, --s2 is 8), so it is a named value of its own. */
+  --bubble-tail: 6px;
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -99,7 +101,7 @@
 .assistant .bubble {
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-end-end-radius: var(--s1);
+  border-end-end-radius: var(--bubble-tail);
 }
 
 /* A reply with a brief: the brief needs the width. */
