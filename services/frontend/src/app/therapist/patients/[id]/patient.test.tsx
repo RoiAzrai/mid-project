@@ -296,11 +296,87 @@ describe("the patient page", () => {
     expect(html).not.toContain("העלאת ההקלטה");
   });
 
-  it("test_R5_a_meeting_with_no_recording_still_shows_the_consent_control_to_give_or_withdraw", async () => {
+  // Decision 51: the closed row says when, the status and (for a draft) the approval badge; the rest is in the details.
+  const rowAndDetails = (html: string) => {
+    const meetings = sectionOf(html, "פגישות וסיכומים");
+    const at = meetings.indexOf('<div id="meeting-details-');
+    return { row: at < 0 ? meetings : meetings.slice(0, at), details: at < 0 ? "" : meetings.slice(at) };
+  };
+
+  it("test_D1_a_meeting_with_no_recording_and_no_consent_has_no_chevron_and_no_details_and_no_consent_control", async () => {
     serveSlots([STARTED], [], {});
+    const { row, details } = rowAndDetails(await render());
+    expect(row).toContain("אין סיכום");
+    expect(row).toContain(">הוסף סיכום</a>");
+    expect(row).not.toContain("פרטי הפגישה");
+    expect(row).not.toContain("aria-expanded");
+    expect(details).toBe("");
+    expect(await render()).not.toContain("אני מסכים/ה להקלטה"); // consent is given where the recording is uploaded (/new)
+  });
+
+  it("test_D1_a_consent_already_given_without_a_recording_can_still_be_withdrawn_inside_the_details", async () => {
+    serveSlots([STARTED], [], { [STARTED.slot_id]: both });
+    const { row, details } = rowAndDetails(await render());
+    expect(row).toContain("פרטי הפגישה");
+    expect(row).not.toContain("ביטול ההסכמה שלי");
+    expect(details).toContain("ביטול ההסכמה שלי");
+    expect(details).toContain("הסכמת המטופל/ת");
+  });
+
+  it("test_D1_the_details_are_closed_by_default_and_the_toggle_names_its_meeting_and_controls_them", async () => {
+    serveSlots([STARTED], [recordingOf("draft", { text: "TEXT-OF-DRAFT" })]);
+    const { row, details } = rowAndDetails(await render());
+    const toggle = row.match(/<button[^>]*aria-controls="meeting-details-[^"]*"[^>]*>/)![0];
+    expect(toggle).toContain('aria-expanded="false"');
+    expect(toggle).toMatch(/aria-label="פרטי הפגישה: פגישה מתאריך 1 בדצמבר 2026, 10:00"/);
+    expect(details).toMatch(/^<div id="meeting-details-[^"]*" class="[^"]*" hidden=""/);
+  });
+
+  it("test_D1_the_row_of_a_draft_shows_the_waiting_for_approval_badge_and_the_approval_button_is_in_the_details", async () => {
+    serveSlots([STARTED], [recordingOf("draft", { text: "TEXT-OF-DRAFT" })], { [STARTED.slot_id]: both });
+    const { row, details } = rowAndDetails(await render());
+    expect(row).toContain("ממתין לאישור");
+    expect(row).toContain("יש סיכום");
+    expect(row).not.toContain("אישור הסיכום");
+    expect(row).not.toContain("TEXT-OF-DRAFT");
+    expect(details).toContain("אישור הסיכום");
+    expect(details).toContain("TEXT-OF-DRAFT");
+  });
+
+  it("test_D1_an_approved_recording_has_no_waiting_badge", async () => {
+    serveSlots([STARTED], [recordingOf("approved", { text: "T" })]);
+    expect(rowAndDetails(await render()).row).not.toContain("ממתין לאישור");
+  });
+
+  // Named: nothing of the old row is lost; every action is inside the details and none is in the row.
+  it.each([
+    ["uploaded", ["המשך לעיבוד"]],
+    ["draft", ["ביטול ההסכמה שלי", "הסכמת המטופל/ת", "מוכן לעיון", "אישור הסיכום", "הצגת התמליל", "מחיקת ההקלטה"]],
+    ["approved", ["ביטול ההסכמה שלי", "מאושר", "הצגת התמליל", "הורדת הסיכום כ-PDF", "שיתוף עם המטופל/ת", "מחיקת ההקלטה"]],
+    ["failed", ["העיבוד נכשל", "מחיקת ההקלטה"]],
+    ["withdrawn", ["בוטל"]],
+  ])("test_D1_every_action_and_status_of_a_%s_recording_is_reachable_inside_the_details_and_none_is_in_the_row", async (status, names) => {
+    serveSlots([STARTED], [recordingOf(status, { text: "T", failed_stage: "summary" })], { [STARTED.slot_id]: both });
+    const { row, details } = rowAndDetails(await render());
+    for (const name of names) {
+      expect(details).toContain(name);
+      expect(row).not.toContain(name);
+    }
+  });
+
+  it("test_D1_a_written_summary_is_inside_the_details_and_its_buttons_work_from_there", async () => {
+    serveSlots([STARTED], [linked({ status: "approved" })]);
+    const { row, details } = rowAndDetails(await render());
+    expect(row).not.toContain("תוכן לדוגמה");
+    for (const name of ["תוכן לדוגמה", ">ערוך</button>", "מחיקת הסיכום", "הורדת הסיכום כ-PDF", "שיתוף עם המטופל/ת"]) expect(details).toContain(name);
+  });
+
+  it("test_D1_the_upcoming_meetings_and_the_unlinked_group_are_not_collapsed_rows", async () => {
+    const OLD = note({ note_id: "20261101T080000000000Z-0123456789abcdef", created_at: "2026-11-01T08:00:00+00:00", text: "OLD-NOTE" });
+    serveSlots([STARTED, NEXT], [OLD]);
     const html = await render();
-    expect(html).toContain(">אני מסכים/ה להקלטה</button>");
-    expect(html).not.toContain('type="file"');
+    expect(sectionOf(html, "פגישות עתידיות").split("</section>")[0]).not.toContain("meeting-details-");
+    expect(html.slice(html.indexOf("שאינם משויכים לפגישה"))).toContain("OLD-NOTE");
   });
 
   it("test_R5_unlinked_notes_pdfs_and_notes_of_an_unlisted_meeting_stay_in_a_group_at_the_bottom", async () => {

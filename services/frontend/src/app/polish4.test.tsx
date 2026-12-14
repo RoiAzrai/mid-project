@@ -80,8 +80,8 @@ describe("the sign-out button", () => {
   it("is 36px on wide screens and the tap size on narrow ones, after the menu button", () => {
     expect(block(wide, ".logoutButton")).toContain("min-inline-size: 2.25rem");
     expect(narrow).toMatch(/\.logoutButton \{\s*min-inline-size: var\(--tap\);\s*min-block-size: var\(--tap\)/);
-    // R7: menu first (order 0), then sign-out (1), then the logo (2), then the opened panel (3).
-    expect(narrow).toMatch(/\.logoutHeader \{[^}]*order: 1/);
+    // R7: menu first (order 0), then the logo (1), then sign-out (2) at the end, then the opened panel (3).
+    expect(narrow).toMatch(/\.logoutHeader \{[^}]*order: 2/);
     expect(narrow).toMatch(/\.panel \{\s*order: 3/);
   });
 });

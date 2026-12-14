@@ -86,12 +86,15 @@ type RowProps = {
   session: SessionView;
   onSuccess: (text: string) => void;
   onFailure: (failure: Failure) => void;
-  /** The heading of the card when the date and time are already shown around it (a meeting row). */
-  heading?: string;
+  /**
+   * Inside the details of a meeting row (decision 51): only the body, without its own card or summary line,
+   * because the date, time and status are in the row around it. `open` says whether those details are open.
+   */
+  inRow?: { open: boolean };
 };
 
 /** One appointment's consent and recording, as a card that opens. The upload itself is on the new-summary page (decision 50). */
-export function SessionRow({ patientId, session, onSuccess, onFailure, heading }: RowProps) {
+export function SessionRow({ patientId, session, onSuccess, onFailure, inRow }: RowProps) {
   const router = useRouter();
   // Uncontrolled on purpose: the card keeps its open state across router.refresh(), because its key is the appointment.
   const [confirming, setConfirming] = useState(false);
@@ -106,7 +109,8 @@ export function SessionRow({ patientId, session, onSuccess, onFailure, heading }
   const { recording, appointmentId, consent } = session;
   // Only a draft that waits for approval starts open. Decided once: approving it does not close the card.
   const [startsOpen] = useState(recording?.status === "draft");
-  const opened = useRef(startsOpen);
+  // In a meeting row the audio follows the row's own `open` (see the effect below), so this stays false there.
+  const opened = useRef(inRow ? false : startsOpen);
   const ready = recording?.status === "draft" || recording?.status === "approved";
   // For an upload that is not confirmed yet. A confirmed recording does not depend on consent.
   const consented = consent.patient && consent.therapist;
@@ -139,6 +143,12 @@ export function SessionRow({ patientId, session, onSuccess, onFailure, heading }
     if (opened.current && recording?.hasAudio && audio.noteId !== recording.noteId) loadAudio(recording.noteId);
   }, [recording?.noteId, recording?.hasAudio]);
 
+  // In a meeting row: a new short-lived link each time the details open.
+  const rowOpen = inRow?.open ?? false;
+  useEffect(() => {
+    if (inRow && rowOpen && recording?.hasAudio) loadAudio(recording.noteId);
+  }, [rowOpen, recording?.noteId, recording?.hasAudio]);
+
   /** One write, then a reload: the row shows what the service holds, also after a failure. */
   function act(action: () => Promise<{ ok: true } | { ok: false; message: string }>, message: string, key: string) {
     setError(null);
@@ -151,6 +161,77 @@ export function SessionRow({ patientId, session, onSuccess, onFailure, heading }
     });
   }
 
+  const content = (
+    <div className={styles.sessionBody}>
+      {/* In a meeting row the closed line shows only the date and the summary status, so the recording's status and the consent are said here. */}
+      {inRow && (
+        <div className={styles.row}>
+          <span role="status">{badge ? <Badge tone={badge.tone} busy={recording !== null && isProcessing(recording.status)}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
+          <span className={styles.kind}>{CONSENT_LABEL[consentState(consent)]}</span>
+        </div>
+      )}
+      {appointmentId && (
+        <ConsentControl
+          mine={consent.therapist}
+          other={consent.patient}
+          otherName="הסכמת המטופל/ת"
+          locked={consent.locked}
+          when={title}
+          action={(give) => setTherapistConsentAction(patientId, appointmentId, give)}
+          secondary={ready}
+        />
+      )}
+      {recording?.status === "failed" && <p className={styles.note}>{recordingErrorText(recording.errorCode)}</p>}
+      {recording?.status === "withdrawn" && <p className={styles.note}>{RECORDING_MESSAGES.withdrawn}</p>}
+      {recording?.filesDeleted && <p className={styles.note}>{RECORDING_MESSAGES.filesDeleted}</p>}
+      {error && <Alert tone="danger">{error}</Alert>}
+      {recording?.status === "uploaded" && (
+        <div className={styles.upload}>
+          <Button
+            variant="secondary"
+            onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing, "continue")}
+            disabled={pending || !consented}
+            busy={working === "continue"}
+            aria-label={`המשך לעיבוד: ${title}`}
+          >
+            המשך לעיבוד
+          </Button>
+        </div>
+      )}
+      {hasDetails && (
+        <>
+          {recording.hasAudio && (
+            <Player
+              audio={audio.noteId === recording.noteId ? audio : {}}
+              onBroken={() => setAudio({ ...audio, broken: true })}
+              reload={() => loadAudio(recording.noteId)}
+            />
+          )}
+          {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
+          <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} working={working} act={act} />
+        </>
+      )}
+      {recording?.removable && (
+        <div className={styles.share}>
+          <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} busy={working === "delete"} aria-label={`מחיקת ההקלטה: ${title}`}>
+            מחק
+          </Button>
+        </div>
+      )}
+      {confirming && (
+        <ConfirmDialog
+          title={NOTE_DELETE_TEXT.title}
+          confirmLabel={NOTE_DELETE_TEXT.confirm}
+          onConfirm={removeRecording}
+          onBack={() => setConfirming(false)}
+        >
+          <p>{NOTE_DELETE_TEXT.body}</p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+
+  if (inRow) return <li id={recording ? `note-${recording.noteId}` : undefined}>{content}</li>;
   return (
     <li id={recording ? `note-${recording.noteId}` : undefined} className={styles.sessionCard}>
       <details
@@ -166,75 +247,12 @@ export function SessionRow({ patientId, session, onSuccess, onFailure, heading }
       >
         <summary>
           <h3 className={styles.title}>
-            {heading ?? (
-              <>
-                {session.day}, <bdi dir="ltr">{session.time}</bdi>
-              </>
-            )}
+            {session.day}, <bdi dir="ltr">{session.time}</bdi>
           </h3>
           <span role="status">{badge ? <Badge tone={badge.tone} busy={recording !== null && isProcessing(recording.status)}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
           <span className={styles.kind}>{CONSENT_LABEL[consentState(consent)]}</span>
         </summary>
-        <div className={styles.sessionBody}>
-          {appointmentId && (
-            <ConsentControl
-              mine={consent.therapist}
-              other={consent.patient}
-              otherName="הסכמת המטופל/ת"
-              locked={consent.locked}
-              when={title}
-              action={(give) => setTherapistConsentAction(patientId, appointmentId, give)}
-              secondary={ready}
-            />
-          )}
-          {recording?.status === "failed" && <p className={styles.note}>{recordingErrorText(recording.errorCode)}</p>}
-          {recording?.status === "withdrawn" && <p className={styles.note}>{RECORDING_MESSAGES.withdrawn}</p>}
-          {recording?.filesDeleted && <p className={styles.note}>{RECORDING_MESSAGES.filesDeleted}</p>}
-          {error && <Alert tone="danger">{error}</Alert>}
-          {recording?.status === "uploaded" && (
-            <div className={styles.upload}>
-              <Button
-                variant="secondary"
-                onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing, "continue")}
-                disabled={pending || !consented}
-                busy={working === "continue"}
-                aria-label={`המשך לעיבוד: ${title}`}
-              >
-                המשך לעיבוד
-              </Button>
-            </div>
-          )}
-          {hasDetails && (
-            <>
-              {recording.hasAudio && (
-                <Player
-                  audio={audio.noteId === recording.noteId ? audio : {}}
-                  onBroken={() => setAudio({ ...audio, broken: true })}
-                  reload={() => loadAudio(recording.noteId)}
-                />
-              )}
-              {recording.hasTranscript && <TranscriptView key={recording.noteId} patientId={patientId} noteId={recording.noteId} />}
-              <Summary key={recording.noteId} patientId={patientId} recording={recording} title={title} pending={pending} working={working} act={act} />
-            </>
-          )}
-          {recording?.removable && (
-            <div className={styles.share}>
-              <Button variant="danger" onClick={() => setConfirming(true)} disabled={pending} busy={working === "delete"} aria-label={`מחיקת ההקלטה: ${title}`}>
-                מחק
-              </Button>
-            </div>
-          )}
-          {confirming && (
-            <ConfirmDialog
-              title={NOTE_DELETE_TEXT.title}
-              confirmLabel={NOTE_DELETE_TEXT.confirm}
-              onConfirm={removeRecording}
-              onBack={() => setConfirming(false)}
-            >
-              <p>{NOTE_DELETE_TEXT.body}</p>
-            </ConfirmDialog>
-          )}
-        </div>
+        {content}
       </details>
     </li>
   );

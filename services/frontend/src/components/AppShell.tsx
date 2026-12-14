@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 
 import { logout } from "../app/login/actions";
 import type { NavItem } from "../lib/nav";
-import { BackButton } from "./BackButton";
 import { Button } from "./Button";
 import { Logo } from "./Illustrations";
 import { TestTag } from "./TestTag";
@@ -65,7 +64,6 @@ export function AppShell({ label, links, displayName, footer, children }: Props)
             <Logout className={styles.logoutBar} />
           </header>
           <main id="main-content" tabIndex={-1} className={styles.main}>
-            <BackButton home={links[0].href} />
             {children}
           </main>
           {footer && <footer className={styles.footer}>{footer}</footer>}

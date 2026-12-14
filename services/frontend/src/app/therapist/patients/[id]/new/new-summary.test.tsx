@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetBackStack, hasPreviousPage, recordPath } from "../../../../../lib/back-stack";
 import { signToken } from "../../../../../lib/tokens";
 import { jsonResponse, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../../../test/env";
 import { mount, textOf } from "../../../../../test/mini-react";
@@ -47,7 +46,6 @@ beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null });
   refresh.mockClear();
   replace.mockClear();
-  resetBackStack();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -83,7 +81,7 @@ describe("the two ways", () => {
     expect(screen.text()).toContain("נדרשת הסכמה להקלטה משני הצדדים.");
   });
 
-  it("test_R6_after_an_upload_the_user_goes_to_the_patient_page_and_the_back_button_does_not_return_here", async () => {
+  it("test_R6_after_an_upload_the_user_goes_to_the_patient_page_by_replace_so_the_form_is_not_left_in_history", async () => {
     const screen = open();
     screen.click("העלאת הקלטה");
     const input = screen.nodes().find((n) => n.type === "input")!;
@@ -92,13 +90,8 @@ describe("the two ways", () => {
     await vi.waitFor(() => expect(dialogOf(screen)).toBeDefined());
     expect(textOf(dialogOf(screen)!)).toBe("הועלה בהצלחהאישור");
     expect(replace).not.toHaveBeenCalled();
-    // The patient page, then this form: the replace takes the form's place in the back button's memory.
-    recordPath("/therapist/patients/patient-1", false);
-    recordPath("/therapist/patients/patient-1/new", false);
     (dialogOf(screen)!.props.onClose as () => void)();
     expect(replace).toHaveBeenCalledWith("/therapist/patients/patient-1");
-    recordPath("/therapist/patients/patient-1", false); // the replace lands
-    expect(hasPreviousPage()).toBe(false);
   });
 
   // Once the upload finishes the server would report the meeting as "processing" and the page would swap this component
