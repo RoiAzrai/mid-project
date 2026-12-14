@@ -1,6 +1,6 @@
 "use client";
 
-import { unstable_rethrow } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 
 import { Alert } from "../../../components/Alert";
@@ -14,6 +14,7 @@ import { Thinking } from "../../../components/Thinking";
 import {
   ASSISTANT_MESSAGES,
   MESSAGE_MAX_CHARS,
+  PROPOSAL_MESSAGES,
   recentMessages,
   startsGroup,
   type AssistantAnswer,
@@ -28,7 +29,7 @@ import { BriefText } from "../patients/[id]/BriefSection";
 import { NoteForm } from "../patients/[id]/new/NoteForm";
 import shared from "../patients/[id]/patient.module.css";
 import reminderStyles from "../reminder.module.css";
-import { sendMessageAction } from "./actions";
+import { cancelActionAction, confirmActionAction, sendMessageAction } from "./actions";
 import styles from "./assistant.module.css";
 
 type Turn = ChatMessage & { answer?: AssistantAnswer };
@@ -39,6 +40,8 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
   const [draft, setDraft] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One id for this conversation, made with the first message. A proposal is confirmed only with the id it was made under.
+  const session = useRef<string | null>(null);
   // Set at once, unlike the state: a second click before the next render does nothing.
   const running = useRef(false);
   // The newest answer takes the focus and starts at the top of the view, so it is read from its first line.
@@ -76,6 +79,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     if (!content || running.current) return;
     running.current = true;
     dictation.cancel();
+    const sessionId = (session.current ??= crypto.randomUUID());
     const asked: Turn[] = [...turns, { role: "user", content }];
     const takeBack = (message: string) => {
       setTurns(turns);
@@ -87,7 +91,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
     setError(null);
     setWaiting(true);
     // Not inside a transition: a long wait would hold back navigation.
-    void sendMessageAction(recentMessages(asked, maxMessages))
+    void sendMessageAction(recentMessages(asked, maxMessages), sessionId)
       .then((result) => {
         if (!result.ok) return takeBack(result.message);
         setTurns([...asked, { role: "assistant", content: result.answer.reply, answer: result.answer }]);
@@ -135,7 +139,7 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
                     <p dir="auto" className={shared.text}>
                       {turn.content}
                     </p>
-                    {turn.answer && <Attached answer={turn.answer} at={at} />}
+                    {turn.answer && <Attached answer={turn.answer} at={at} sessionId={session.current ?? ""} />}
                   </div>
                 </li>
               );
@@ -168,8 +172,8 @@ export function AssistantChat({ maxMessages }: { maxMessages: number }) {
 }
 
 /** What came with a reply: the saved brief, the handbook sources and the next actions. */
-function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
-  const { brief, patientId, handbookSources, patients } = answer;
+function Attached({ answer, at, sessionId }: { answer: AssistantAnswer; at: number; sessionId: string }) {
+  const { brief, patientId, handbookSources, patients, proposal } = answer;
   // The attached brief has its own link and actions.
   const others = patients.filter((patient) => !(brief && patient.patientId === patientId));
   const [editing, setEditing] = useState(false);
@@ -220,6 +224,7 @@ function Attached({ answer, at }: { answer: AssistantAnswer; at: number }) {
           )}
         </div>
       )}
+      {proposal && <ProposalCard proposal={proposal} sessionId={sessionId} />}
       {handbookSources.length > 0 && (
         <aside className={shared.suggestions} aria-label={SUGGESTION_LABEL}>
           <p className={shared.label}>{SUGGESTION_LABEL}</p>
@@ -261,6 +266,66 @@ function NextActions({ patientId, name }: { patientId: string; name: string }) {
       >
         תקציר
       </a>
+    </div>
+  );
+}
+
+/**
+ * What the assistant proposes to save, as plain text with the whole text to be saved. Only the
+ * Confirm button saves it; a message in the chat never does. After one click both buttons stay off:
+ * a proposal runs at most once, and a failed one is asked for again in the chat.
+ */
+function ProposalCard({ proposal, sessionId }: { proposal: NonNullable<AssistantAnswer["proposal"]>; sessionId: string }) {
+  const router = useRouter();
+  const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Set at once, unlike the state: a second click before the next render does nothing.
+  const clicked = useRef(false);
+
+  function press(run: typeof confirmActionAction, refresh: boolean) {
+    if (clicked.current) return;
+    clicked.current = true;
+    setBusy(true);
+    void run(proposal.proposalId, sessionId)
+      .then((result) => {
+        setOutcome(result);
+        // The saved summary is in the patient's list and in "Patients and summaries": the page reads it again.
+        if (result.ok && refresh) router.refresh();
+      })
+      .catch((failure) => {
+        try {
+          unstable_rethrow(failure);
+        } catch (redirect) {
+          // A redirect to /login (401) has to reach Next's boundary.
+          startTransition(() => {
+            throw redirect;
+          });
+          return;
+        }
+        setOutcome({ ok: false, message: PROPOSAL_MESSAGES.failed });
+      })
+      .finally(() => setBusy(false));
+  }
+
+  return (
+    <div className={styles.brief}>
+      {/* Plain text only, line breaks kept: what is shown here is exactly what is saved. */}
+      <p dir="auto" className={shared.text}>
+        {proposal.cardText}
+      </p>
+      <div className={styles.actionRow}>
+        <Button className={styles.action} onClick={() => press(confirmActionAction, true)} disabled={busy || outcome !== null}>
+          <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.confirm}</span>
+        </Button>
+        <Button variant="secondary" className={styles.action} onClick={() => press(cancelActionAction, false)} disabled={busy || outcome !== null}>
+          <span className={styles.actionLabel}>{PROPOSAL_MESSAGES.cancel}</span>
+        </Button>
+      </div>
+      {outcome && (
+        <p role={outcome.ok ? "status" : "alert"} className={shared.note}>
+          {outcome.message}
+        </p>
+      )}
     </div>
   );
 }

@@ -101,3 +101,19 @@ describe("response schemas", () => {
     });
   });
 });
+
+describe("AssistantReply proposal", () => {
+  const base = { reply: "טקסט", patient_id: null, brief: null, handbook_sources: [] };
+  const proposal = { proposal_id: "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f", card_text: "כרטיס", action: "save_summary" };
+
+  it("is null when the service sends none", async () => {
+    const { AssistantReply } = await import("./schemas");
+    expect(AssistantReply.parse(base).proposal).toBeNull();
+  });
+
+  it("keeps a proposal and refuses an id that is not a uuid shape", async () => {
+    const { AssistantReply } = await import("./schemas");
+    expect(AssistantReply.parse({ ...base, proposal }).proposal).toEqual(proposal);
+    expect(AssistantReply.safeParse({ ...base, proposal: { ...proposal, proposal_id: "../x" } }).success).toBe(false);
+  });
+});

@@ -72,8 +72,10 @@ const send = async (screen: Screen, text: string) => {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const answer = (body: unknown, status = 200) => fetchMock.mockImplementation(async () => jsonResponse(body, status));
-const sent = (call = fetchMock.mock.calls.length - 1) =>
-  JSON.parse(fetchMock.mock.calls[call][1].body) as { messages: { role: string; content: string }[] };
+const body = (call = fetchMock.mock.calls.length - 1) =>
+  JSON.parse(fetchMock.mock.calls[call][1].body) as { messages: { role: string; content: string }[]; session_id?: string };
+// The messages only: the conversation id has its own tests below.
+const sent = (call = fetchMock.mock.calls.length - 1) => ({ messages: body(call).messages });
 
 beforeEach(() => {
   token = therapist;
@@ -745,7 +747,8 @@ describe("saving a brief as a summary in the chat", () => {
     await submit(screen);
     const toAi = fetchMock.mock.calls.filter(([url]) => url === AI);
     expect(toAi).toHaveLength(1);
-    expect(Object.keys(JSON.parse(toAi[0][1].body))).toEqual(["messages"]);
+    // role and content of each message, and the id of the conversation: nothing else.
+    expect(Object.keys(JSON.parse(toAi[0][1].body))).toEqual(["messages", "session_id"]);
   });
 });
 
@@ -1064,5 +1067,168 @@ describe("dictation in the chat", () => {
     screen.click(MIC);
     FakeRecognition.last().fail("not-allowed");
     expect(alertText(screen)).toBe("אין הרשאה למיקרופון. אפשר לאשר אותה בהגדרות הדפדפן.");
+  });
+});
+
+// Wave 2: the assistant proposes a save, and only the button runs it.
+describe("a proposed save", () => {
+  const AI_BASE = "http://ai.test:8003";
+  const PROPOSAL_ID = "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f";
+  const CARD = "הצעה לשמירה: סיכום כללי עבור דנה דמיונית\n\nשורה ראשונה של הסיכום.\nשורה שנייה.";
+  const proposal = { proposal_id: PROPOSAL_ID, card_text: CARD, action: "save_summary" };
+  const SAVE_LABEL = "שמירה";
+  const CANCEL_LABEL = "ביטול";
+  const SUCCESS = "הסיכום נשמר בתיק של המטופל/ת.";
+  const GONE = "ההצעה כבר טופלה, הוחלפה או שפג תוקפה. אפשר לבקש הצעה חדשה.";
+  const FAILED_SAVE = "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה.";
+
+  const withCard = async () => {
+    answer(reply({ reply: "ההצעה מוצגת בכרטיס.", proposal }));
+    const screen = open();
+    await send(screen, "צור סיכום לדנה");
+    return screen;
+  };
+  const route = (confirm: Response | (() => Promise<Response>)) =>
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === `${AI_BASE}/assistant/messages`) return jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס.", proposal }));
+      return typeof confirm === "function" ? confirm() : confirm;
+    });
+  const actionCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/assistant/actions/"));
+  const outcomeText = (screen: Screen) => `${statusText(screen)}${alertText(screen)}`;
+  // Press, then wait for the fixed message under the card.
+  const pressed = async (screen: Screen, label: string) => {
+    screen.click(label);
+    await vi.waitFor(() => expect(outcomeText(screen)).not.toBe(""));
+  };
+
+  it("test_the_card_shows_the_full_text_as_plain_text_with_its_line_breaks", async () => {
+    const screen = await withCard();
+    const card = screen.nodes().find((n) => textOf(n) === CARD)!;
+    expect(card.type).toBe("p");
+    expect(card.props.dir).toBe("auto"); // the Hebrew reads right to left
+    expect(String(card.props.className)).toContain("text"); // white-space: pre-wrap keeps the line breaks
+    expect(card.props.dangerouslySetInnerHTML).toBeUndefined();
+    expect(screen.find(SAVE_LABEL)).toBeDefined();
+    expect(screen.find(CANCEL_LABEL)).toBeDefined();
+  });
+
+  it("test_the_conversation_id_goes_with_each_message_and_is_the_same", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "ראשונה");
+    await send(screen, "שנייה");
+    const [first, second] = [body(0).session_id, body(1).session_id];
+    expect(first).toMatch(/^[0-9A-Za-z_-]{8,64}$/);
+    expect(second).toBe(first);
+  });
+
+  it("test_confirm_sends_the_proposal_and_the_conversation_id_with_the_therapist_token", async () => {
+    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, SAVE_LABEL);
+    const [[url, init]] = actionCalls();
+    expect(url).toBe(`${AI_BASE}/assistant/actions/${PROPOSAL_ID}/confirm`);
+    expect(init.method).toBe("POST");
+    expect(init.headers.Authorization).toBe(`Bearer ${therapist}`);
+    expect(JSON.parse(init.body)).toEqual({ session_id: body(0).session_id });
+    expect(statusText(screen)).toBe(SUCCESS);
+    expect(body(0).session_id).toBeDefined();
+  });
+
+  it("test_confirm_success_is_a_fixed_message_and_the_page_is_read_again", async () => {
+    const refresh = vi.fn();
+    vi.spyOn(await import("next/navigation"), "useRouter").mockReturnValue({ refresh } as never);
+    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, SAVE_LABEL);
+    expect(statusText(screen)).toBe(SUCCESS);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_the_buttons_are_off_after_one_click_and_a_second_click_sends_nothing", async () => {
+    let finish!: (response: Response) => void;
+    route(() => new Promise<Response>((resolve) => (finish = resolve)));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    screen.click(SAVE_LABEL);
+    // A click that still reaches the handler (a double tap before the next render) does nothing.
+    (screen.find(SAVE_LABEL)!.props.onClick as () => void)();
+    (screen.find(CANCEL_LABEL)!.props.onClick as () => void)();
+    await vi.waitFor(() => expect(actionCalls()).toHaveLength(1));
+    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
+    expect(screen.find(CANCEL_LABEL)!.props.disabled).toBe(true);
+    finish(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
+    await vi.waitFor(() => expect(outcomeText(screen)).toBe(SUCCESS));
+    expect(actionCalls()).toHaveLength(1);
+    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
+  });
+
+  it("test_cancel_calls_the_cancel_route_and_says_nothing_was_saved", async () => {
+    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" }));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, CANCEL_LABEL);
+    expect(actionCalls()[0][0]).toBe(`${AI_BASE}/assistant/actions/${PROPOSAL_ID}/cancel`);
+    expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר.");
+  });
+
+  // The service's own text is never shown: a fixed Hebrew message for each failure.
+  it.each([
+    [404, GONE],
+    [409, GONE],
+    [403, "אין לך הרשאה לפעולה הזו."],
+    [502, FAILED_SAVE],
+    [500, FAILED_SAVE],
+  ])("test_a_%i_on_confirm_shows_a_fixed_message", async (status, message) => {
+    route(jsonResponse({ detail: "RAW-BACKEND-TEXT דנה דמיונית" }, status));
+    const screen = open();
+    await send(screen, "צור סיכום");
+    await pressed(screen, SAVE_LABEL);
+    expect(alertText(screen)).toBe(message);
+    expect(JSON.stringify(screen.nodes().map(textOf))).not.toContain("RAW-BACKEND-TEXT");
+    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true); // not sent a second time
+  });
+
+  it("test_a_confirm_without_a_login_goes_to_login", async () => {
+    token = patient;
+    const { confirmActionAction } = await import("./actions");
+    await expect(confirmActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("test_confirm_401_sends_the_user_to_login", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({}, 401));
+    const { confirmActionAction, cancelActionAction } = await import("./actions");
+    await expect(confirmActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login?error=expired" });
+    await expect(cancelActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login?error=expired" });
+  });
+
+  it("test_the_actions_refuse_ids_that_do_not_look_right_and_call_nothing", async () => {
+    const { confirmActionAction, cancelActionAction } = await import("./actions");
+    for (const run of [confirmActionAction, cancelActionAction]) {
+      expect(await run("../x", "chat-session-0001")).toEqual({ ok: false, message: "ההצעה לא תקינה. אפשר לבקש הצעה חדשה." });
+      expect(await run(PROPOSAL_ID, "x")).toMatchObject({ ok: false });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a reply without a proposal shows no card", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שלום");
+    expect(screen.find(SAVE_LABEL)).toBeUndefined();
+  });
+
+  it("test_the_message_action_sends_no_conversation_id_it_does_not_trust", async () => {
+    answer(reply());
+    await sendMessageAction([{ role: "user", content: "שאלה" }], "../bad");
+    expect(body().session_id).toBeUndefined();
+  });
+
+  it("the card styles use logical properties only", () => {
+    const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right)\s*:/m);
   });
 });
