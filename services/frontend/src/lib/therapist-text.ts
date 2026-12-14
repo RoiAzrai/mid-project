@@ -7,6 +7,7 @@ import { messageFor } from "./messages.he";
 export const THERAPIST_MESSAGES = {
   patientMissing: "המטופל/ת לא נמצא/ה",
   noteMissing: "הסיכום לא נמצא. הנתונים עודכנו.",
+  meetingInvalid: "הפגישה שנבחרה לא זוהתה. הסיכום לא נשמר.",
   cannotShare: "לא ניתן לשתף סיכום מסוג זה",
   emptyText: "יש למלא את תוכן הסיכום",
   generic: "אירעה שגיאה. נסו שוב.",
@@ -100,8 +101,13 @@ export function availabilityErrorMessage(kind: ApiErrorKind): string {
 }
 
 // Checked before an id becomes part of a service path.
-// A slot's id is its UTC start time (appointments-service slots.py).
-export const isSlotId = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) && !Number.isNaN(Date.parse(value));
+// A slot's id is its UTC start time (appointments-service slots.py). Same strings as records-service's
+// check_slot_id (notes.py): a real date and time (no rollover, so no 30 February or 24:00) and a year from 1.
+export const isSlotId = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) || value.startsWith("0000")) return false;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value.replace("Z", ".000Z");
+};
 export const isPatientId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const isNoteId = (value: unknown): value is string => typeof value === "string" && /^\d{8}T\d{12}Z-[0-9a-f]{16}$/.test(value);
 

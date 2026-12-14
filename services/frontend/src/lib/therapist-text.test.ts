@@ -106,6 +106,44 @@ describe("availability error messages", () => {
   });
 });
 
+// The same two lists, written identically, are in services/records-service/tests/test_notes.py
+// (check_slot_id): the browser check and the server check accept and reject exactly the same strings.
+// prettier-ignore
+const VALID_SLOT_IDS = [
+  "2026-12-01T07:00:00Z",
+  "2026-12-14T08:00:00Z",
+  "2028-02-29T08:00:00Z",
+  "0001-01-01T00:00:00Z",
+  "9999-12-31T23:59:59Z",
+];
+// prettier-ignore
+const INVALID_SLOT_IDS = [
+  "2026-02-29T08:00:00Z",
+  "2026-02-30T08:00:00Z",
+  "2026-04-31T08:00:00Z",
+  "2026-12-14T24:00:00Z",
+  "2026-12-14T23:60:00Z",
+  "2026-12-14T23:59:60Z",
+  "0000-01-01T00:00:00Z",
+  "2026-13-45T08:00:00Z",
+  "2026-12-14T08:00:00z",
+  "2026-12-14T08:00:00+00:00",
+  "2026-12-14T08:00Z",
+  "2026-12-14T08:00:00.000Z",
+  "2026-12-14T08:00:00Z\n",
+  "",
+];
+
+describe("the slot id check matches the server's check_slot_id", () => {
+  it.each(VALID_SLOT_IDS)("test_is_slot_id_accepts_%j", (value) => {
+    expect(isSlotId(value)).toBe(true);
+  });
+
+  it.each(INVALID_SLOT_IDS)("test_is_slot_id_rejects_%j", (value) => {
+    expect(isSlotId(value)).toBe(false);
+  });
+});
+
 describe("changing or deleting a summary", () => {
   const view = (over: Partial<Note>) => noteViews([note(over)], "patient-1", ZONE)[0];
 

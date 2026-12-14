@@ -38,7 +38,7 @@ export async function createNoteAction(
   const homework = typeof input.homework === "string" ? input.homework.trim() : "";
   const mark = input.fromBrief === true ? ({ from_brief: true } as const) : {};
   // Present only when the form came from one meeting: a value that is not a slot id is refused, never sent.
-  if (input.appointmentId !== undefined && !isSlotId(input.appointmentId)) return refused(THERAPIST_MESSAGES.noteMissing);
+  if (input.appointmentId !== undefined && !isSlotId(input.appointmentId)) return refused(THERAPIST_MESSAGES.meetingInvalid);
   const link = input.appointmentId !== undefined ? { appointment_id: input.appointmentId } : {};
   return asTherapist((token) => createNote(token, patientId, { text, homework: homework || null, ...mark, ...link }));
 }

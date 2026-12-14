@@ -25,6 +25,8 @@ from conftest import (
     written_note,
 )
 
+from notes import check_slot_id
+
 NOTE_ID = r"\d{8}T\d{12}Z-[0-9a-f]{16}"
 
 
@@ -44,6 +46,48 @@ def get_note(client, patient_id: str, note_id: str):
 
 def policy_of(form: dict) -> dict:
     return json.loads(base64.b64decode(form["fields"]["policy"]))
+
+
+# --- the slot id check -------------------------------------------------------------------
+
+# The same two lists, written identically, are in services/frontend/src/lib/therapist-text.test.ts
+# (isSlotId): the browser check and the server check accept and reject exactly the same strings.
+# fmt: off
+VALID_SLOT_IDS = [
+  "2026-12-01T07:00:00Z",
+  "2026-12-14T08:00:00Z",
+  "2028-02-29T08:00:00Z",
+  "0001-01-01T00:00:00Z",
+  "9999-12-31T23:59:59Z",
+]
+INVALID_SLOT_IDS = [
+  "2026-02-29T08:00:00Z",
+  "2026-02-30T08:00:00Z",
+  "2026-04-31T08:00:00Z",
+  "2026-12-14T24:00:00Z",
+  "2026-12-14T23:60:00Z",
+  "2026-12-14T23:59:60Z",
+  "0000-01-01T00:00:00Z",
+  "2026-13-45T08:00:00Z",
+  "2026-12-14T08:00:00z",
+  "2026-12-14T08:00:00+00:00",
+  "2026-12-14T08:00Z",
+  "2026-12-14T08:00:00.000Z",
+  "2026-12-14T08:00:00Z\n",
+  "",
+]
+# fmt: on
+
+
+@pytest.mark.parametrize("value", VALID_SLOT_IDS)
+def test_check_slot_id_accepts(value):
+    assert check_slot_id(value) == value
+
+
+@pytest.mark.parametrize("value", INVALID_SLOT_IDS)
+def test_check_slot_id_rejects(value):
+    with pytest.raises(ValueError):
+        check_slot_id(value)
 
 
 # --- written notes ----------------------------------------------------------------------

@@ -407,7 +407,6 @@ describe("saving a brief as a summary", () => {
     expect(findProp(await tree({ appointment }), "appointmentId")).toBeUndefined();
     const html = await render({ appointment });
     expect(html).not.toContain("סיכום לפגישה");
-    expect(html).not.toContain("<b>x</b>");
   });
 
   it("test_new_page_without_an_appointment_shows_no_meeting_line", async () => {

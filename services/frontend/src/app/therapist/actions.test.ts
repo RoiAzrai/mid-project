@@ -78,6 +78,12 @@ describe("writing a note", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("test_create_note_action_says_the_meeting_was_not_recognized_for_a_bad_appointment_id", async () => {
+    const result = await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: "2026-02-30T08:00:00Z" });
+    expect(result).toEqual({ ok: false, message: "הפגישה שנבחרה לא זוהתה. הסיכום לא נשמר." });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each(["", "   \n "])("sends null for empty homework (%j)", async (homework) => {
     await createNoteAction("patient-1", { text: "x", homework });
     expect(sent().homework).toBeNull();
