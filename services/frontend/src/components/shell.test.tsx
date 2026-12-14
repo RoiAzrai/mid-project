@@ -5,7 +5,7 @@ import { NAV } from "../lib/nav";
 import { TEST_ENV } from "../test/env";
 
 let path = "/patient/booking";
-vi.mock("next/navigation", () => ({ usePathname: () => path }));
+vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ back: () => {}, push: () => {} }) }));
 // The shell's logout button needs only a function here.
 vi.mock("../app/login/actions", () => ({ logout: async () => {} }));
 

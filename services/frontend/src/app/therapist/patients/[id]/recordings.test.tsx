@@ -72,11 +72,10 @@ const session = (over: Partial<SessionView> = {}): SessionView => ({
   day: "פגישה א",
   time: "10:00",
   recording: null,
-  canUpload: true,
   consent: BOTH,
   ...over,
 });
-const ready = (over: Partial<RecordingView> = {}) => session({ recording: recording(over), canUpload: false });
+const ready = (over: Partial<RecordingView> = {}) => session({ recording: recording(over) });
 
 type Screen = ReturnType<typeof mount>;
 const open = (sessions = [session()]) => mount(<Recordings patientId="patient-1" sessions={sessions} refreshMs={5000} />);
@@ -145,77 +144,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("uploading a recording", () => {
-  it("asks for a form, posts the file straight to S3 with the file last, then reports it", async () => {
-    const screen = open();
-    choose(screen, "a.m4a");
-    await upload(screen);
-    expect(calls()).toEqual([["POST", `${RECORDS}/upload`], ["POST", S3], ["POST", `${RECORDS}/${NOTE_ID}/uploaded`]]);
-    expect(bodyOf(0)).toEqual({ type: "audio", content_type: "audio/mp4", appointment_id: SLOT_ID });
-    const posted = fetchMock.mock.calls[1][1];
-    expect([...(posted.body as FormData).keys()]).toEqual(["key", "Content-Type", "policy", "file"]);
-    expect(posted.headers).toBeUndefined(); // the user's token never goes to S3
-    expect(textOf(dialogOf(screen)!)).toBe("הועלה בהצלחהאישור");
-    expect(refresh).toHaveBeenCalled();
-  });
-
-  it("keeps the button and the file field disabled while uploading", async () => {
-    let finish!: (response: Response) => void;
-    s3 = () => new Promise((resolve) => (finish = resolve));
-    const screen = open();
-    choose(screen, "a.mp3");
-    screen.click(UPLOAD);
-    await vi.waitFor(() => expect(finish).toBeDefined());
-    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
-    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(true);
-    expect(dialogOf(screen)).toBeUndefined();
-    finish(new Response(null, { status: 204 }));
-    await vi.waitFor(() => expect(dialogOf(screen)).toBeDefined());
-  });
-
-  it.each([
-    [null, "x", "יש לבחור קובץ הקלטה."],
-    ["a.txt", "x", "אפשר להעלות רק קובצי mp3, m4a, wav, webm, ogg או amr."],
-    ["a.mp3", "", "הקובץ ריק."],
-  ])("sends nothing for the file %j (%j)", async (name, content, message) => {
-    const screen = open();
-    if (name) choose(screen, name, content);
-    screen.click(UPLOAD);
-    await settle();
-    expect(alertText(screen)).toBe(message);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["S3 refuses the size", async () => new Response("<Error><Code>EntityTooLarge</Code></Error>", { status: 400 }), "הקובץ גדול מדי."],
-    ["S3 refuses", async () => new Response("<Error>RAW-BODY</Error>", { status: 403 }), "ההעלאה נכשלה. אפשר לנסות שוב בעוד כמה דקות."],
-    ["the connection drops", async () => Promise.reject(new TypeError("RAW-BODY")), "ההעלאה נכשלה. אפשר לנסות שוב בעוד כמה דקות."],
-  ])("shows a fixed message when %s, and does not report the upload", async (_, answer, message) => {
-    s3 = answer;
-    const screen = open();
-    choose(screen, "a.mp3");
-    await upload(screen);
-    expect(alertText(screen)).toBe(message);
-    expect(screen.text()).not.toContain("RAW-BODY");
-    expect(calls()).toHaveLength(2); // never retried
-    expect(dialogOf(screen)).toBeUndefined();
-  });
-
-  it("stops at a refused form (409) with a fixed message", async () => {
-    services(() => jsonResponse({ detail: "RAW-BODY" }, 409));
-    const screen = open();
-    choose(screen, "a.mp3");
-    await upload(screen);
-    expect(alertText(screen)).toBe("לא ניתן להעלות: חסרה הסכמה של אחד הצדדים לפגישה זו, או שלפגישה כבר יש הקלטה.");
-    expect(calls()).toHaveLength(1);
-  });
-
-  it.each(["patient", "therapist"])("is disabled while the %s has not consented to this appointment", (side) => {
-    const screen = open([session({ consent: { ...BOTH, [side]: false } })]);
-    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
-    expect(screen.text()).toContain("נדרשת הסכמה להקלטה משני הצדדים.");
-  });
-
+describe("continuing an upload", () => {
   it("can continue an upload that was not reported, without sending the file again", async () => {
     const screen = open([session({ recording: recording({ status: "uploaded", text: null, hasAudio: false, hasTranscript: false }) })]);
     await click(screen, `המשך לעיבוד: ${TITLE}`);
@@ -249,11 +178,11 @@ describe("the status refresh", () => {
 });
 
 describe("a failed or withdrawn recording", () => {
-  it("shows the fixed reason and no retry button, and allows a new upload", () => {
+  it("shows the fixed reason and no retry button; a new upload is on the new-summary page", () => {
     const screen = open([session({ recording: recording({ status: "failed", errorCode: "no_speech", text: null }) })]);
     expect(screen.text()).toContain("לא זוהה דיבור בהקלטה.");
     expect(screen.find(/ניסיון|לנסות/)).toBeUndefined();
-    expect(screen.find(UPLOAD)).toBeDefined();
+    expect(screen.find(UPLOAD)).toBeUndefined();
   });
 
   it("offers no playback or transcript once withdrawn", async () => {
@@ -275,7 +204,7 @@ describe("a failed or withdrawn recording", () => {
 
   // Named: consent never hides a confirmed recording.
   it("keeps playback and transcript of a confirmed recording whatever the consent says", async () => {
-    const screen = open([session({ recording: recording({ status: "approved" }), canUpload: false, consent: NONE })]);
+    const screen = open([session({ recording: recording({ status: "approved" }), consent: NONE })]);
     await openRow(screen);
     expect(audioOf(screen)).toBeDefined();
     expect(screen.find("הצגת התמליל")).toBeDefined();
@@ -284,23 +213,15 @@ describe("a failed or withdrawn recording", () => {
 });
 
 describe("the consent of each appointment", () => {
-  const upcoming = (consent = NONE) => session({ canUpload: true, consent });
+  const upcoming = (consent = NONE) => session({ consent });
 
-  it("shows the notice and the control with no consent, and an upload that is disabled", () => {
+  // R5: the upload moved to the new-summary page; the row keeps the notice and the consent control.
+  it("test_R5_shows_the_notice_and_the_control_with_no_consent_and_no_upload_button_or_file_field", () => {
     const screen = open([upcoming()]);
     expect(screen.text()).toContain(CONSENT_NOTICE);
-    expect(screen.text()).toContain(RECORDING_MESSAGES.needsConsent);
     expect(screen.find(GRANT)).toBeDefined();
-    expect(screen.find(UPLOAD)!.props.disabled).toBe(true);
-    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(true);
-  });
-
-  // Named: the appointment's time plays no part, only the booking and both consents.
-  it("enables the upload of a booked appointment once both sides consented", () => {
-    const screen = open([upcoming(BOTH)]);
-    expect(screen.find(UPLOAD)!.props.disabled).toBe(false);
-    expect(screen.nodes().find((n) => n.type === "input")!.props.disabled).toBe(false);
-    expect(screen.text()).not.toContain(RECORDING_MESSAGES.needsConsent);
+    expect(screen.find(UPLOAD)).toBeUndefined();
+    expect(screen.nodes().find((n) => n.type === "input")).toBeUndefined();
   });
 
   // Named: the therapist changes only their own consent, of that appointment.
@@ -487,58 +408,7 @@ describe("the result view", () => {
   });
 });
 
-describe("the file messages", () => {
-  const REMOVE = "הסרת הקובץ";
-
-  it("test_no_file_message_is_cleared_when_a_file_is_chosen", () => {
-    const screen = open();
-    screen.click(UPLOAD);
-    expect(alertText(screen)).toBe("יש לבחור קובץ הקלטה.");
-    choose(screen, "a.mp3");
-    expect(alertText(screen)).toBe("");
-  });
-
-  it("test_wrong_type_message_is_cleared_when_the_file_is_removed", () => {
-    const screen = open();
-    choose(screen, "a.exe");
-    screen.click(UPLOAD);
-    expect(alertText(screen)).toBe(RECORDING_MESSAGES.badType);
-    screen.click(REMOVE);
-    expect(alertText(screen)).toBe("");
-    expect(screen.find(REMOVE)).toBeUndefined();
-  });
-
-  it("shows the empty-file message under the card and clears it with the next file", () => {
-    const screen = open();
-    choose(screen, "a.mp3", "");
-    screen.click(UPLOAD);
-    expect(alertText(screen)).toBe(RECORDING_MESSAGES.emptyFile);
-    choose(screen, "b.mp3");
-    expect(alertText(screen)).toBe("");
-  });
-
-  it("keeps the chosen file when the upload fails, so it can be sent again", async () => {
-    services();
-    s3 = async () => new Response("", { status: 500 });
-    const screen = open();
-    choose(screen, "a.mp3");
-    await upload(screen);
-    expect(alertText(screen)).toBe(RECORDING_MESSAGES.uploadFailed);
-    expect(screen.find(REMOVE)).toBeDefined();
-  });
-});
-
 describe("a new recording on the same appointment", () => {
-  it("does not keep the file of the upload that succeeded", async () => {
-    const screen = open();
-    choose(screen, "a.mp3");
-    await upload(screen);
-    fetchMock.mockClear();
-    screen.click(UPLOAD);
-    expect(alertText(screen)).toBe("יש לבחור קובץ הקלטה.");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
   it("does not play the recording it replaced, and plays the new one once it has audio", async () => {
     const sessions = [ready({ status: "failed" })];
     const screen = open(sessions);

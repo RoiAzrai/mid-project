@@ -40,6 +40,7 @@ const RECORD = {
 };
 const view = (over: Partial<NoteView> = {}): NoteView => ({
   noteId: NOTE_ID,
+  appointmentId: null,
   fromBrief: false,
   title: "סיכום א",
   day: "סיכום מ",

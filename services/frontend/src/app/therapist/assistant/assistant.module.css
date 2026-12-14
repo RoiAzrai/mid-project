@@ -151,20 +151,20 @@
 /* One block per named patient: the name on its own line (one line, ellipsis), and both icon actions under it. */
 .patientRow {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s1);
+  flex-wrap: nowrap; /* one row: the name at the start, then the two icon buttons */
+  align-items: center;
+  gap: var(--s2);
   margin-block-start: var(--s4);
 }
 
 .patientActions {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
   gap: var(--s2);
 }
 
 .patientName {
-  max-inline-size: 100%;
+  flex: 0 1 auto;
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -174,12 +174,13 @@
 }
 
 .miniAction {
+  --icon-button: 2.2rem; /* 35.2px = 44px - 20% */
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: var(--tap);
-  min-inline-size: var(--tap);
+  min-block-size: var(--icon-button); /* 20% under the 44px tap size (decision 50) */
+  min-inline-size: var(--icon-button);
   border: 1px solid currentColor;
   border-radius: var(--radius-control);
   color: var(--ink);

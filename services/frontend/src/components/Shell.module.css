@@ -276,8 +276,15 @@
     border-block-end: 1px solid var(--rule);
   }
 
+  /* The row, from the start: the menu button, then the free space, then sign-out and the logo at the end (in RTL the
+     button is at the start side and the logo at the end side). Sign-out is a whole row away from the menu button. */
+  .menuButton {
+    order: 0;
+    margin-inline-end: auto;
+  }
+
   .sidebar .brand {
-    flex: 1;
+    order: 2;
   }
 
   .logoutBar {
@@ -286,7 +293,7 @@
 
   .logoutHeader {
     display: block;
-    order: 2; /* after the menu button, before the opened panel: the end of the row */
+    order: 1;
   }
 
   .logoutButton {

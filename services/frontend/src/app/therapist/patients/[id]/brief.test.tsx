@@ -285,6 +285,18 @@ describe("opening, closing and deleting", () => {
     for (const name of [AGAIN, CLOSE, DELETE]) expect(screen.find(name)).toBeUndefined();
   });
 
+  // R8: it was a plain underlined link (the quiet variant).
+  it("test_R8_create_brief_is_an_outlined_secondary_button_next_to_the_dark_show_button", () => {
+    const screen = open({ saved: view() });
+    const create = screen.find(CREATE)!;
+    expect(create.type).toBe("button");
+    expect(String(create.props.className)).toMatch(/secondary/);
+    expect(String(create.props.className)).not.toMatch(/quiet/);
+    expect(String(screen.find(SHOW)!.props.className)).toMatch(/primary/);
+    // Same height: both use the shared button class (min-block-size: var(--tap)).
+    expect(String(create.props.className).split(" ")[0]).toBe(String(screen.find(SHOW)!.props.className).split(" ")[0]);
+  });
+
   it("offers no last brief when none was created", () => {
     expect(open().find(SHOW)).toBeUndefined();
   });
@@ -407,7 +419,7 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
   ];
   const serve = ({ slots = SLOTS as unknown, notes = [linked("2026-11-24T08:00:00Z")] as unknown, slotsStatus = 200 } = {}) =>
     fetchMock.mockImplementation(async (url: string) =>
-      url.includes("/slots") ? jsonResponse(slots, slotsStatus) : url.endsWith("/notes") ? jsonResponse(notes) : jsonResponse(PATIENT),
+      url.includes("/slots") ? jsonResponse(slots, slotsStatus) : url.endsWith("/notes") ? jsonResponse(notes) : url.endsWith("/consents") ? jsonResponse({}) : jsonResponse(PATIENT),
     );
   const render = async (query: { appointment?: string } = {}) =>
     renderToStaticMarkup(await NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) })).replaceAll("<!-- -->", "");
@@ -424,10 +436,9 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
     return undefined;
   };
   const tree = (query: { appointment?: string }) => NewNotePage({ params: Promise.resolve({ id: "patient-1" }), searchParams: Promise.resolve(query) });
-  const OPTIONS = [
-    { slotId: "2026-12-01T08:00:00Z", label: "יום שלישי, 1 בדצמבר, 10:00", missing: true },
-    { slotId: "2026-11-24T08:00:00Z", label: "יום שלישי, 24 בנובמבר, 10:00", missing: false },
-  ];
+  // Only meetings without a summary are offered (R3): the 24 November one has a summary.
+  const OPTIONS = [{ slotId: "2026-12-01T08:00:00Z", label: "יום שלישי, 1 בדצמבר, 10:00" }];
+  const recordingOf = (appointment: string, status: string) => ({ ...linked(appointment), type: "audio", status, text: null, attempt: 1 });
   const type = (screen: ReturnType<typeof mount>, text: string) => {
     const area = screen.nodes().find((n) => n.type === "textarea")!;
     (area.props.onChange as (event: object) => void)({ target: { value: text } });
@@ -446,9 +457,76 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
     expect(html).not.toContain("<select"); // the meeting is known: no picker
   });
 
-  it("test_new_page_keeps_an_appointment_whose_meeting_already_has_a_summary", async () => {
-    serve(); // a second summary for the same meeting is allowed
-    expect(findProp(await tree({ appointment: "2026-11-24T08:00:00Z" }), "appointmentId")).toBe("2026-11-24T08:00:00Z");
+  // R3: one summary per meeting, enforced here only. The server still accepts a second written summary.
+  it("test_R3_a_valid_appointment_whose_meeting_has_a_summary_shows_a_message_and_a_link_and_no_form", async () => {
+    serve();
+    const html = await render({ appointment: "2026-11-24T08:00:00Z" });
+    expect(html).toContain("לפגישה הזו כבר יש סיכום");
+    expect(html).toMatch(/<a[^>]*href="\/therapist\/patients\/patient-1"[^>]*>לדף המטופל\/ת<\/a>/);
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("העלאת הקלטה");
+    expect(findProp(await tree({ appointment: "2026-11-24T08:00:00Z" }), "appointmentId")).toBeUndefined();
+  });
+
+  it.each(["transcribing", "summarizing"])("test_R3_a_valid_appointment_whose_recording_is_%s_says_it_is_processed_and_shows_no_form", async (status) => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", status)] });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("ההקלטה של הפגישה הזו בעיבוד");
+    expect(html).toContain('href="/therapist/patients/patient-1"');
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("העלאת הקלטה");
+  });
+
+  it.each(["failed", "withdrawn"])("test_R3_a_meeting_whose_only_recording_is_%s_can_still_be_given_a_summary", async (status) => {
+    serve({ notes: [linked("2026-11-24T08:00:00Z"), recordingOf("2026-12-01T08:00:00Z", status)] });
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
+    expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_shows_the_form_with_the_upload_option", async () => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", "uploaded")] });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).not.toContain("בעיבוד");
+    expect(html).toContain(">העלאת הקלטה</button>");
+    expect(html).toContain("<textarea");
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_is_in_the_picker", async () => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", "uploaded"), linked("2026-11-24T08:00:00Z")] });
+    expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+  });
+
+  it.each(["draft", "approved"])("test_a_%s_recording_still_counts_as_a_summary_on_the_new_page", async (status) => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", status), linked("2026-11-24T08:00:00Z")] });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("לפגישה הזו כבר יש סיכום");
+    expect(html).not.toContain("<form");
+  });
+
+  it("test_R3_the_picker_leaves_out_meetings_with_a_summary_or_a_recording_in_progress", async () => {
+    serve({ notes: [linked("2026-11-24T08:00:00Z"), recordingOf("2026-12-01T08:00:00Z", "transcribing")] });
+    const html = await render({});
+    expect(html).toContain("לכל הפגישות שהתקיימו כבר יש סיכום, או שההקלטה שלהן בעיבוד");
+    expect(html).not.toContain("<select");
+    expect(html).not.toContain("<form");
+  });
+
+  it("test_R6_a_meeting_without_a_summary_offers_two_ways_to_make_one", async () => {
+    serve();
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain(">כתיבת סיכום</button>");
+    expect(html).toContain(">העלאת הקלטה</button>");
+    expect(html).toContain("<textarea"); // writing is the first way
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "consent")).toEqual({ patient: false, therapist: false, locked: false });
+  });
+
+  it("test_R6_the_upload_gets_the_consent_of_that_meeting", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("/slots") ? jsonResponse(SLOTS) : url.endsWith("/notes") ? jsonResponse([]) : url.endsWith("/consents") ? jsonResponse({ "2026-12-01T08:00:00Z": { patient: true, therapist: false, locked: false } }) : jsonResponse(PATIENT),
+    );
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "consent")).toEqual({ patient: true, therapist: false, locked: false });
   });
 
   it.each([
@@ -480,15 +558,16 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
     expect(html).toContain("<select");
   });
 
-  it("test_new_page_without_the_param_lists_the_started_meetings_newest_first_marking_those_without_a_summary", async () => {
-    serve();
-    expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+  it("test_new_page_without_the_param_lists_only_the_started_meetings_without_a_summary_newest_first", async () => {
+    serve({ notes: [linked("2026-11-24T08:00:00Z")], slots: [...SLOTS, slot("2026-11-10T08:00:00Z")] });
+    expect(findProp(await tree({}), "meetings")).toEqual([...OPTIONS, { slotId: "2026-11-10T08:00:00Z", label: "יום שלישי, 10 בנובמבר, 10:00" }]);
     const html = await render({});
     expect(html).toContain("הפגישה שהסיכום שייך אליה");
     expect(html).toMatch(/<select[^>]*required/);
-    expect(html).toContain("יום שלישי, 1 בדצמבר, 10:00 (אין סיכום)");
+    expect(html).not.toContain("(אין סיכום)");
     expect(html).not.toContain("2030");
-    expect(html.indexOf("1 בדצמבר")).toBeLessThan(html.indexOf("24 בנובמבר"));
+    expect(html).not.toContain("24 בנובמבר"); // it has a summary
+    expect(html.indexOf("1 בדצמבר")).toBeLessThan(html.indexOf("10 בנובמבר"));
   });
 
   it("test_new_page_without_a_meeting_that_started_shows_a_message_and_no_form", async () => {
@@ -542,7 +621,7 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
 
   it("starts empty, does not read the brief and never marks a note as from a brief", async () => {
     serve();
-    const html = await render({});
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
     expect(html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)![1]).toBe("");
     expect(fetchMock.mock.calls.some(([url]) => url === SAVED)).toBe(false);
     expect(html).not.toContain("מולא מהתקציר");
@@ -612,7 +691,7 @@ describe("the saved brief on the patient page", () => {
   it("offers it first without showing it, has a row for each source, and does not call ai-service", async () => {
     serve(() => jsonResponse(BRIEF));
     const html = await render();
-    expect(html.indexOf("תקציר לפני פגישה")).toBeLessThan(html.indexOf("פגישות והקלטות"));
+    expect(html.indexOf("תקציר לפני פגישה")).toBeLessThan(html.indexOf("פגישות וסיכומים"));
     expect(html).toContain("הצג תקציר אחרון");
     expect(html).not.toContain('class="visually-hidden">מקור');
     expect(html).not.toContain(LABEL);

@@ -144,7 +144,6 @@ export type SessionView = {
   day: string;
   time: string;
   recording: RecordingView | null;
-  canUpload: boolean;
   consent: AppointmentConsent;
 };
 
@@ -206,7 +205,6 @@ export function sessionViews({ slots, notes, consents, patientId, timeZone }: In
         day: `פגישה מתאריך ${date.format(start)}`,
         time: clock.format(start),
         recording: note ? recordingView(note) : null,
-        canUpload: booked.has(key) && (!note || REPLACEABLE.includes(note.status)),
         consent: (appointmentId && consents[appointmentId]) || NO_CONSENT,
         start: start.getTime(),
       };

@@ -52,7 +52,7 @@ export function PatientNotes({ patientId, notes }: { patientId: string; notes: N
   );
 }
 
-type Failure = { noteId: string; message: string };
+export type Failure = { noteId: string; message: string };
 
 type NoteRowProps = {
   patientId: string;
@@ -62,7 +62,7 @@ type NoteRowProps = {
 };
 
 /** Collapsed until asked for. Sharing asks first; unsharing does not. A PDF has neither (FR9). */
-function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
+export function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);

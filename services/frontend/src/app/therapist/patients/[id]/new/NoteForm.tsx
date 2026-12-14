@@ -6,24 +6,23 @@ import { useState, useTransition, type FormEvent } from "react";
 
 import { Alert } from "../../../../../components/Alert";
 import { Button } from "../../../../../components/Button";
+import { markReplace } from "../../../../../lib/back-stack";
 import { MAX_NOTE_LENGTH, THERAPIST_MESSAGES, THERAPIST_SUCCESS } from "../../../../../lib/therapist-text";
 import { createNoteAction } from "../../../actions";
 import styles from "../patient.module.css";
 import { focusTitleOnArrival } from "../PatientTitle";
 import { SuccessDialog } from "../SuccessDialog";
 
-/** A meeting the therapist can pick, as the page built it: the slot id, its text and whether it has no summary yet. */
-export type MeetingOption = { slotId: string; label: string; missing: boolean };
+/** A meeting the therapist can pick, as the page built it: the slot id and its text. Only meetings without a summary are offered. */
+export type MeetingOption = { slotId: string; label: string };
 
 type Props = {
   patientId: string;
   /** The meeting this summary is for (a slot id the page has checked). Without it the form asks for one. */
   appointmentId?: string;
-  /** The patient's meetings that already started, newest first: the choices when there is no `appointmentId`. */
+  /** The patient's meetings that already started and have no summary, newest first: the choices when there is no `appointmentId`. */
   meetings?: MeetingOption[];
 };
-
-const NO_SUMMARY = "אין סיכום";
 
 /**
  * Text and optional homework, for one meeting. Every summary belongs to one meeting: without the page's meeting a choice
@@ -65,7 +64,8 @@ export function NoteForm({ patientId, appointmentId, meetings = [] }: Props) {
 
   function done() {
     focusTitleOnArrival();
-    router.replace(patientPage); // the new note is at the top of the list
+    markReplace(); // the back button must not return to this form
+    router.replace(patientPage); // the meeting's row shows the new summary
   }
 
   return (
@@ -92,7 +92,7 @@ export function NoteForm({ patientId, appointmentId, meetings = [] }: Props) {
               </option>
               {meetings.map((option) => (
                 <option key={option.slotId} value={option.slotId}>
-                  {option.missing ? `${option.label} (${NO_SUMMARY})` : option.label}
+                  {option.label}
                 </option>
               ))}
             </select>

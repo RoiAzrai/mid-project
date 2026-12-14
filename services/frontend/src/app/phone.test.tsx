@@ -111,3 +111,46 @@ describe("item 7: the sources as cards on a phone", () => {
     expect(css.slice(0, css.indexOf("@media"))).not.toContain("display: block");
   });
 });
+
+// R7 (decision 50). The reported bug: on a phone, tapping an item of the "תפריט" menu signed the user out. A real
+// phone-size browser pass (touch taps, 390px) did not reproduce it with this code, and nothing in the menu can call
+// sign-out. These tests keep it that way, and pin the new layout.
+describe("R7: the phone menu", () => {
+  const nav = read("../components/NavLinks.tsx");
+
+  it("test_R7_rendering_the_mobile_menu_makes_no_logout_request", () => {
+    const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+    expect(html).not.toMatch(/<form|logout|signout|sign-out|יציאה|formaction|action=/i);
+    expect(nav).not.toMatch(/logout|login\/actions|endSession|"use server"|<form|action=|fetch\(|router\./i);
+    // The only buttons are the menu button and a section toggle: both type="button", so none can submit anything.
+    for (const tag of html.match(/<button[^>]*>/g) ?? []) expect(tag).toContain('type="button"');
+  });
+
+  it("test_R7_tapping_an_item_navigates_to_its_href_without_logout", () => {
+    const html = renderToStaticMarkup(<NavLinks label="ניווט מטפל/ת" links={NAV.therapist} />);
+    // A real link to a real page: no sign-out route among them.
+    const hrefs = [...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map((match) => match[1]);
+    expect(hrefs).toContain("/therapist/patients");
+    for (const href of hrefs) expect(href).toMatch(/^\/therapist(\/|$)/);
+    // The click handler only closes the menu: it does not stop the navigation.
+    expect(nav).toMatch(/onClick=\{\(\) => setMenuOpen\(false\)\}/);
+    expect(nav).not.toMatch(/preventDefault|stopPropagation/);
+  });
+
+  it("test_R7_a_tap_outside_closes_the_list_on_click_and_never_on_touch_start", () => {
+    expect(nav).toContain('document.addEventListener("click", onClick)');
+    expect(nav).not.toMatch(/pointerdown|touchstart|mousedown/);
+    expect(nav).toMatch(/menuButton\.current\?\.contains\(target\) \|\| panel\.current\?\.contains\(target\)/);
+  });
+
+  it("test_R7_the_menu_button_is_first_at_the_start_and_the_logo_last_at_the_end_with_logical_css", () => {
+    const css = read("../components/Shell.module.css");
+    const narrow = inMedia(css, "max-width: 52rem");
+    expect(narrow).toMatch(/\.menuButton \{\s*order: 0;\s*margin-inline-end: auto;/);
+    expect(narrow).toMatch(/\.sidebar \.brand \{\s*order: 2;/);
+    expect(narrow).not.toMatch(/\.sidebar \.brand \{\s*flex: 1/);
+    expect(narrow).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right)\s*:/m);
+    // Wide screens keep their layout: no rule outside the media query orders the row.
+    expect(css.slice(0, css.indexOf("@media (max-width: 52rem)"))).not.toMatch(/\border:/);
+  });
+});

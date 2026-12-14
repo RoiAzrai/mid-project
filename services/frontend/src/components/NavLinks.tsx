@@ -11,7 +11,7 @@ import styles from "./Shell.module.css";
  * The open screen is marked for screen readers (aria-current) and with a bar. Items with a section are listed
  * under its heading, a button that opens and closes them. A section opens by itself when the open screen is in it.
  * On a phone (below 52rem) the whole list is a panel behind a "תפריט" button: closed at first, closed again by
- * a chosen link or Escape. On wide screens the button is not shown and the list is always there.
+ * a chosen link, a tap outside it or Escape. A link only navigates: nothing here signs the user out. On wide screens the button is not shown and the list is always there.
  */
 export function NavLinks({ label, links }: { label: string; links: NavItem[] }) {
   const current = currentHref(usePathname() ?? "", links);
@@ -28,6 +28,19 @@ export function NavLinks({ label, links }: { label: string; links: NavItem[] }) 
   const panelId = `${baseId}-menu`;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // A tap outside the button and the list closes the list. On "click", not on touch start: the page must not move
+  // before the tap lands, or it would land on whatever slid under the finger. The tap itself is not stopped.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (menuButton.current?.contains(target) || panel.current?.contains(target))) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [menuOpen]);
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -53,7 +66,7 @@ export function NavLinks({ label, links }: { label: string; links: NavItem[] }) 
         </svg>
         תפריט
       </button>
-      <div id={panelId} className={styles.panel} data-open={menuOpen}>
+      <div ref={panel} id={panelId} className={styles.panel} data-open={menuOpen}>
         <nav aria-label={label}>
           {groups.map((group, index) => {
             const id = `${baseId}-${index}`;

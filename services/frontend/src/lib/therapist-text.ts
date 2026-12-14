@@ -12,6 +12,12 @@ export const THERAPIST_MESSAGES = {
   meetingMissing: "יש לבחור את הפגישה שהסיכום שייך אליה.",
   /** The new-summary page of a patient with no meeting that already started: nothing can be saved. */
   noMeetings: "עדיין אין פגישה שהתקיימה עם המטופל/ת. סיכום נכתב לפגישה אחת שכבר התקיימה, ולכן אי אפשר לשמור סיכום כרגע.",
+  /** Every meeting that started already has a summary or a recording being processed: nothing is left to pick. */
+  noMeetingsLeft: "לכל הפגישות שהתקיימו כבר יש סיכום, או שההקלטה שלהן בעיבוד. אפשר לערוך סיכום קיים בדף המטופל/ת.",
+  /** ?appointment names a meeting that already has a summary. One summary per meeting (decision 50); checked on this page only. */
+  meetingHasSummary: "לפגישה הזו כבר יש סיכום, ולכן לא ניתן להוסיף לה סיכום נוסף.",
+  /** ?appointment names a meeting whose recording is being processed. */
+  meetingProcessing: "ההקלטה של הפגישה הזו בעיבוד, ולכן אי אפשר להוסיף לה סיכום עכשיו. כשהעיבוד יסתיים הסיכום יופיע בדף המטופל/ת.",
   /** The meetings could not be read, so none can be picked. */
   meetingsFailed: "לא הצלחנו לטעון את הפגישות, ולכן אי אפשר לבחור פגישה לסיכום. נסו שוב בעוד רגע.",
   cannotShare: "לא ניתן לשתף סיכום מסוג זה",
@@ -130,6 +136,8 @@ export const IN_FLIGHT: Note["status"][] = ["uploaded", "transcribing", "summari
 /** What the browser gets of a note: no file key. */
 export type NoteView = {
   noteId: string;
+  /** The meeting (slot id) the note is linked to; null for a note or a PDF saved before summaries were linked. */
+  appointmentId: string | null;
   title: string;
   /** The title without its time, and the time, so the screen can show the time left to right. */
   day: string;
@@ -163,6 +171,7 @@ export function noteViews(notes: Note[], patientId: string, timeZone: string): N
       const clock = time.format(created);
       return {
         noteId: note.note_id,
+        appointmentId: note.appointment_id,
         title: `${day}, ${clock}`,
         day,
         time: clock,

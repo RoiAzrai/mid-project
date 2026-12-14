@@ -106,23 +106,23 @@ describe("error messages", () => {
 });
 
 describe("sessions and their recordings", () => {
-  it("lists this patient's booked appointments, newest first, with an upload for each booked one", () => {
+  it("lists this patient's booked appointments, newest first, with a row for each booked one", () => {
     const later = "2026-12-08T09:00:00Z";
     const list = views(
       [
         slot(),
         slot({ slot_id: later, start_time: later }),
-        slot({ slot_id: "2026-12-08T13:00:00Z", start_time: "2026-12-08T13:00:00Z" }), // later: still takes an upload
+        slot({ slot_id: "2026-12-08T13:00:00Z", start_time: "2026-12-08T13:00:00Z" }), // later: still has a row
         slot({ slot_id: "2026-12-06T08:00:00Z", start_time: "2026-12-06T08:00:00Z", status: "cancelled" }),
         slot({ slot_id: "2026-12-05T08:00:00Z", start_time: "2026-12-05T08:00:00Z", status: "free", patient_id: null }),
         slot({ slot_id: "2026-12-04T08:00:00Z", start_time: "2026-12-04T08:00:00Z", patient_id: "patient-2" }),
       ],
       [],
     );
-    expect(list.map((s) => [s.appointmentId, s.recording, s.canUpload])).toEqual([
-      ["2026-12-08T13:00:00Z", null, true],
-      [later, null, true],
-      [SLOT_ID, null, true],
+    expect(list.map((s) => [s.appointmentId, s.recording])).toEqual([
+      ["2026-12-08T13:00:00Z", null],
+      [later, null],
+      [SLOT_ID, null],
     ]);
     expect([list[2].day, list[2].time]).toEqual(["פגישה מתאריך 7 בדצמבר 2026", "10:00"]);
   });
@@ -141,18 +141,18 @@ describe("sessions and their recordings", () => {
   });
 
   it.each([
-    // status, failed stage, audio, transcript, upload again
-    ["uploaded", null, false, false, true],
-    ["transcribing", null, true, false, false],
-    ["summarizing", null, true, true, false],
-    ["draft", null, true, true, false],
-    ["approved", null, true, true, false],
-    ["failed", "transcription", true, false, true],
-    ["failed", "summary", true, true, true],
-    ["withdrawn", null, false, false, true],
-  ] as const)("%s (%s) offers audio %s, transcript %s, upload %s", (status, stage, audio, transcript, upload) => {
+    // status, failed stage, audio, transcript
+    ["uploaded", null, false, false],
+    ["transcribing", null, true, false],
+    ["summarizing", null, true, true],
+    ["draft", null, true, true],
+    ["approved", null, true, true],
+    ["failed", "transcription", true, false],
+    ["failed", "summary", true, true],
+    ["withdrawn", null, false, false],
+  ] as const)("%s (%s) offers audio %s, transcript %s", (status, stage, audio, transcript) => {
     const [session] = views([slot()], [note({ status, failed_stage: stage })]);
-    expect([session.recording!.hasAudio, session.recording!.hasTranscript, session.canUpload]).toEqual([audio, transcript, upload]);
+    expect([session.recording!.hasAudio, session.recording!.hasTranscript]).toEqual([audio, transcript]);
   });
 
   it("offers neither file once they are deleted", () => {
@@ -170,9 +170,9 @@ describe("sessions and their recordings", () => {
     expect(views([slot()], [note({ status: "failed" }), newer])[0].recording!.status).toBe("uploaded");
   });
 
-  it("keeps a recording whose appointment is not in the list, with no upload", () => {
+  it("keeps a recording whose appointment is not in the list", () => {
     const [session] = views([], [note({ status: "failed" })]);
-    expect([session.recording!.status, session.canUpload]).toEqual(["failed", false]);
+    expect(session.recording!.status).toBe("failed");
     expect(session.day).toBe("פגישה מתאריך 7 בדצמבר 2026");
   });
 

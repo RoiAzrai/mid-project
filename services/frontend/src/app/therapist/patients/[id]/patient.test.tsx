@@ -95,15 +95,18 @@ describe("the patient page", () => {
     expect(Object.keys(pageModule).sort()).toEqual(["default", "dynamic"]); // no note text in metadata
   });
 
-  it("shows the name, a way back, and the brief, recordings and notes cards with no form", async () => {
+  it("shows the name and the brief, meetings and unlinked-notes sections with no form", async () => {
     serve([note()]);
     const html = await render();
     expect(html).toMatch(/<h1[^>]*><bdi>נועה דמו<\/bdi><\/h1>/);
-    expect(html).toMatch(/<a[^>]*href="\/therapist\/patients"[^>]*>חזרה לרשימת המטופלים<\/a>/);
-    expect(html.match(/<section/g)).toHaveLength(3); // brief, recordings, notes
-    // The recordings section is a heading with the number of appointments (none here), then a card each.
-    expect(html).toMatch(/<h2[^>]*><span>פגישות והקלטות<\/span><span[^>]*>0 פגישות<\/span><\/h2>/);
-    expect(html).toMatch(/<h2[^>]*>סיכומים<\/h2><a[^>]*href="\/therapist\/patients\/patient-1\/new"[^>]*>צור סיכום<\/a>/);
+    expect(html).not.toContain("חזרה לרשימת המטופלים"); // the back button in the shell replaces it
+    expect(html.match(/<section/g)).toHaveLength(4); // brief, meetings to come, meetings and summaries, the unlinked note's group
+    // The meetings section is a heading with the number of meetings that started (none here).
+    expect(html).toMatch(/<h2[^>]*><span>פגישות וסיכומים<\/span><span[^>]*>0 פגישות<\/span><\/h2>/);
+    // The old separate sections are gone.
+    expect(html).not.toContain("פגישות והקלטות");
+    expect(html).not.toMatch(/<h2[^>]*>סיכומים<\/h2>/);
+    expect(html).not.toContain(">צור סיכום</a>");
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain("<input");
@@ -129,11 +132,13 @@ describe("the patient page", () => {
     expect(html.match(/<li/g)).toHaveLength(2);
   });
 
-  it("says so when there are no notes, and still offers to create one", async () => {
+  it("says so when there are no meetings, and shows no group for unlinked notes", async () => {
     serve([]);
     const html = await render();
-    expect(html).toContain(EMPTY);
-    expect(html).toContain(">צור סיכום</a>");
+    expect(html).toContain("אין פגישות עתידיות");
+    expect(html).toContain("עדיין אין פגישה שהתקיימה עם המטופל/ת");
+    expect(html).not.toContain("שאינם משויכים לפגישה");
+    expect(html).not.toContain(EMPTY);
   });
 
   // Named: a PDF or an unapproved recording never shows a share button.
@@ -157,13 +162,6 @@ describe("the patient page", () => {
     expect(shared).not.toContain(">שיתוף עם המטופל/ת</button>");
   });
 
-  it("offers no file upload when no appointment is booked", async () => {
-    serve([note()]);
-    const html = await render();
-    expect(html).not.toContain('type="file"');
-    expect(html).toContain("אין פגישות להצגה");
-  });
-
   const STARTED = {
     slot_id: "2026-12-01T08:00:00Z",
     start_time: "2026-12-01T08:00:00Z",
@@ -172,6 +170,8 @@ describe("the patient page", () => {
     published: true,
     patient_id: "patient-1",
   };
+  const EARLIER = { ...STARTED, slot_id: "2026-11-24T08:00:00Z", start_time: "2026-11-24T08:00:00Z", end_time: "2026-11-24T08:50:00Z" };
+  const NEXT = { ...STARTED, slot_id: "2099-01-05T08:00:00Z", start_time: "2099-01-05T08:00:00Z", end_time: "2099-01-05T08:50:00Z" };
   const both = { patient: true, therapist: true, locked: false };
   const serveSlots = (slots: unknown, notes: unknown, consents: unknown = { [STARTED.slot_id]: both }) =>
     fetchMock.mockImplementation(async (url: string) =>
@@ -179,30 +179,154 @@ describe("the patient page", () => {
         ? noBrief()
         : jsonResponse(url.includes("/slots") ? slots : url.endsWith("/consents") ? consents : url.endsWith("/notes") ? notes : PATIENT),
     );
+  const linked = (over: object = {}) => note({ appointment_id: STARTED.slot_id, ...over });
+  const recordingOf = (status: string, over: object = {}) => ({
+    ...file("audio"),
+    note_id: "20261201T090000000000Z-0123456789abcdef",
+    status,
+    appointment_id: STARTED.slot_id,
+    attempt: 1,
+    ...over,
+  });
+  /** The part of the page for one section, by its heading. */
+  const sectionOf = (html: string, heading: string) => html.slice(html.indexOf(heading)).split("</section>")[0];
+  const addLink = (slotId: string) => `href="/therapist/patients/patient-1/new?appointment=${slotId}"`;
 
-  it("offers an upload for a booked appointment, only for the audio types", async () => {
+  it("test_R5_the_sections_come_in_order_upcoming_meetings_then_the_unlinked_group", async () => {
+    serveSlots([STARTED, NEXT], [note()]);
+    const html = await render();
+    const order = ["תקציר לפני פגישה", "פגישות עתידיות", "פגישות וסיכומים", "שאינם משויכים לפגישה"].map((heading) => html.indexOf(heading));
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("test_R5_upcoming_meetings_list_this_patients_booked_ones_with_date_and_time_read_only", async () => {
+    const OTHER = { ...NEXT, slot_id: "2099-02-05T08:00:00Z", start_time: "2099-02-05T08:00:00Z", patient_id: "patient-2" };
+    const CANCELLED = { ...NEXT, slot_id: "2099-03-05T08:00:00Z", start_time: "2099-03-05T08:00:00Z", status: "cancelled" };
+    serveSlots([STARTED, NEXT, OTHER, CANCELLED], []);
+    const upcoming = sectionOf(await render(), "פגישות עתידיות");
+    expect(upcoming.match(/<li/g)).toHaveLength(1);
+    expect(upcoming).toMatch(/5 בינואר/);
+    expect(upcoming).toContain("10:00"); // 08:00 UTC in Asia/Jerusalem (winter time)
+    expect(upcoming).not.toMatch(/<(a|button|input)/); // read only
+  });
+
+  it("test_R5_upcoming_meetings_say_so_when_there_are_none", async () => {
     serveSlots([STARTED], []);
-    const html = await render();
-    expect(html).toContain('type="file"');
-    expect(html).toContain('accept=".mp3,.m4a,.wav,.webm,.ogg,.amr"');
-    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+    expect(sectionOf(await render(), "פגישות עתידיות")).toContain("אין פגישות עתידיות");
   });
 
-  it.each(["patient", "therapist"])("blocks the upload while the %s has not consented", async (side) => {
-    serveSlots([STARTED], [], { [STARTED.slot_id]: { ...both, [side]: false } });
-    const html = await render();
-    expect(html).toContain("נדרשת הסכמה להקלטה משני הצדדים");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+  it("test_R5_every_started_meeting_is_a_row_newest_first_and_future_ones_are_not", async () => {
+    serveSlots([EARLIER, STARTED, NEXT], []);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("2 פגישות");
+    expect(meetings.indexOf("1 בדצמבר 2026")).toBeGreaterThan(-1);
+    expect(meetings.indexOf("1 בדצמבר 2026")).toBeLessThan(meetings.indexOf("24 בנובמבר 2026"));
+    expect(meetings).not.toContain("2099");
   });
 
-  it("gives an upcoming appointment a consent control and a disabled upload", async () => {
-    const start = "2099-01-05T08:00:00Z";
-    serveSlots([{ ...STARTED, slot_id: start, start_time: start, end_time: "2099-01-05T08:50:00Z" }], [], {});
+  it("test_R5_a_meeting_without_a_summary_has_an_add_summary_button_to_new_with_its_slot_id", async () => {
+    serveSlots([STARTED], []);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("אין סיכום");
+    const button = meetings.match(/<a[^>]*>הוסף סיכום<\/a>/)![0];
+    expect(button).toContain(addLink(STARTED.slot_id));
+    expect(button).toMatch(/secondary/);
+  });
+
+  it.each([
+    ["a linked written summary", [linked()]],
+    ["a draft recording", [recordingOf("draft", { text: "T" })]],
+    ["an approved recording", [recordingOf("approved", { text: "T" })]],
+  ])("test_R5_a_meeting_with_%s_shows_it_has_a_summary_and_no_add_button", async (_, notes) => {
+    serveSlots([STARTED], notes);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("יש סיכום");
+    expect(meetings).not.toContain("הוסף סיכום");
+    expect(meetings).not.toContain("אין סיכום");
+  });
+
+  it("test_R5_a_linked_written_summary_is_in_its_meeting_with_a_way_to_open_and_edit_it", async () => {
+    serveSlots([STARTED], [linked({ status: "approved" })]);
+    const html = await render();
+    const meetings = sectionOf(html, "פגישות וסיכומים");
+    expect(meetings).toContain("כתוב · מאושר");
+    expect(meetings).toContain("תוכן לדוגמה");
+    expect(meetings).toContain('aria-label="תוכן הסיכום:');
+    expect(meetings).toContain(">ערוך</button>");
+    expect(html).not.toContain("שאינם משויכים לפגישה"); // it is not a leftover
+  });
+
+  it.each(["transcribing", "summarizing"])("test_R5_a_meeting_whose_recording_is_%s_is_processing_and_has_no_add_button", async (status) => {
+    serveSlots([STARTED], [recordingOf(status)]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("בעיבוד");
+    expect(meetings).not.toContain("הוסף סיכום");
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_shows_add_summary_and_not_processing", async () => {
+    serveSlots([STARTED], [recordingOf("uploaded")]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain(">הוסף סיכום</a>");
+    expect(meetings).toContain("אין סיכום");
+    expect(meetings).not.toContain("בעיבוד");
+  });
+
+  it.each(["draft", "approved"])("test_a_meeting_whose_recording_is_%s_has_a_summary_and_no_add_button", async (status) => {
+    serveSlots([STARTED], [recordingOf(status)]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("יש סיכום");
+    expect(meetings).not.toContain("הוסף סיכום");
+  });
+
+  it.each(["failed", "withdrawn"])("test_R5_a_meeting_whose_only_recording_is_%s_has_no_summary_and_an_add_button", async (status) => {
+    serveSlots([STARTED], [recordingOf(status)]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain(">הוסף סיכום</a>");
+  });
+
+  it("test_R5_the_row_keeps_the_consent_and_approval_and_has_no_upload_button_or_file_field", async () => {
+    serveSlots([STARTED], [recordingOf("draft", { text: "TEXT-OF-DRAFT" })], { [STARTED.slot_id]: both });
+    const html = await render();
+    expect(html).toContain("הסכמה משני הצדדים");
+    expect(html).toContain("ביטול ההסכמה שלי");
+    expect(html).toContain("TEXT-OF-DRAFT");
+    expect(html).toContain("אישור הסיכום");
+    expect(html).not.toContain('type="file"');
+    expect(html).not.toContain("העלאת ההקלטה");
+  });
+
+  it("test_R5_a_meeting_with_no_recording_still_shows_the_consent_control_to_give_or_withdraw", async () => {
+    serveSlots([STARTED], [], {});
     const html = await render();
     expect(html).toContain(">אני מסכים/ה להקלטה</button>");
-    expect(html).toContain("נדרשת הסכמה להקלטה משני הצדדים");
-    expect(html).toMatch(/<input type="file"[^>]*disabled=""/);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>העלאת ההקלטה/);
+    expect(html).not.toContain('type="file"');
+  });
+
+  it("test_R5_unlinked_notes_pdfs_and_notes_of_an_unlisted_meeting_stay_in_a_group_at_the_bottom", async () => {
+    const OLD = note({ note_id: "20261101T080000000000Z-0123456789abcdef", created_at: "2026-11-01T08:00:00+00:00", text: "OLD-NOTE" });
+    const PDF = { ...file("pdf"), note_id: "20261102T080000000000Z-0123456789abcdef", created_at: "2026-11-02T08:00:00+00:00" };
+    const ELSEWHERE = note({ note_id: "20261103T080000000000Z-0123456789abcdef", created_at: "2026-11-03T08:00:00+00:00", appointment_id: "2026-10-01T08:00:00Z", text: "ELSEWHERE-NOTE" });
+    serveSlots([STARTED], [OLD, PDF, ELSEWHERE, linked({ text: "LINKED-NOTE" })]);
+    const html = await render();
+    const group = html.slice(html.indexOf("שאינם משויכים לפגישה"));
+    for (const text of ["OLD-NOTE", "ELSEWHERE-NOTE"]) expect(group).toContain(text);
+    expect(group).toContain("PDF");
+    expect(group).not.toContain("LINKED-NOTE");
+    expect(html.indexOf("LINKED-NOTE")).toBeLessThan(html.indexOf("שאינם משויכים לפגישה"));
+  });
+
+  it("test_R5_a_recording_of_a_meeting_this_page_does_not_list_stays_reachable_in_the_group", async () => {
+    serveSlots([], [recordingOf("draft", { text: "LOST-DRAFT", appointment_id: "2026-10-01T08:00:00Z" })]);
+    const html = await render();
+    expect(html.slice(html.indexOf("שאינם משויכים לפגישה"))).toContain("LOST-DRAFT");
+  });
+
+  it("test_R5_an_upcoming_meeting_has_no_consent_control_or_upload", async () => {
+    serveSlots([NEXT], [], {});
+    const html = await render();
+    expect(html).not.toContain("אני מסכים/ה להקלטה");
+    expect(html).not.toContain('type="file"');
   });
 
   // Named: no status of a recording breaks the page, and a written note stays readable beside it.
@@ -284,7 +408,7 @@ describe("the patient page", () => {
   it("keeps line breaks and wraps long text, and never injects HTML or logs", () => {
     const css = readFileSync(new URL("./patient.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.text \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/);
-    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx", "./Recordings.tsx", "./recording-actions.ts", "./BriefSection.tsx", "./brief-actions.ts"]) {
+    for (const name of ["./page.tsx", "./load-patient.ts", "./PatientTitle.tsx", "./SuccessDialog.tsx", "./TherapistNoteList.tsx", "./new/page.tsx", "./new/NoteForm.tsx", "./Recordings.tsx", "./Meetings.tsx", "./RecordingUpload.tsx", "./new/NewSummary.tsx", "./recording-actions.ts", "./BriefSection.tsx", "./brief-actions.ts"]) {
       const source = readFileSync(new URL(name, import.meta.url), "utf8");
       expect(source).not.toContain("dangerouslySetInnerHTML");
       expect(source).not.toContain("console.");
@@ -297,15 +421,17 @@ describe("the new note page", () => {
   const MEETING = "2026-12-07T08:00:00Z";
   const SLOT = { slot_id: MEETING, start_time: MEETING, end_time: MEETING, status: "booked", published: true, patient_id: "patient-1" };
   const serveNew = () =>
-    fetchMock.mockImplementation(async (url: string) => (url.includes("/slots") ? jsonResponse([SLOT]) : url.endsWith("/notes") ? jsonResponse([]) : jsonResponse(PATIENT)));
+    fetchMock.mockImplementation(async (url: string) => (url.includes("/slots") ? jsonResponse([SLOT]) : url.endsWith("/notes") ? jsonResponse([]) : url.endsWith("/consents") ? jsonResponse({}) : jsonResponse(PATIENT)));
   const renderNew = async (id = "patient-1") =>
     renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ appointment: MEETING }) }));
 
-  it("shows the title, the patient name, both fields, save and cancel", async () => {
+  it("shows the title, the patient name, both ways, both fields, save and cancel", async () => {
     serveNew();
     const html = await renderNew();
     expect(html).toMatch(/<h1[^>]*>סיכום חדש<\/h1>/);
     expect(html).toContain("<bdi>נועה דמו</bdi>");
+    expect(html).toContain(">כתיבת סיכום</button>");
+    expect(html).toContain(">העלאת הקלטה</button>");
     expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).toContain(">שמירת הסיכום</button>");
     expect(html).toMatch(/<a[^>]*href="\/therapist\/patients\/patient-1"[^>]*>ביטול<\/a>/);

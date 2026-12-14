@@ -35,7 +35,6 @@ const session = (over: Partial<SessionView> = {}): SessionView => ({
   day: "פגישה א",
   time: "10:00",
   recording: null,
-  canUpload: true,
   consent: NONE,
   ...over,
 });
@@ -84,26 +83,27 @@ describe("the session cards", () => {
 
   it.each([
     ["no consent yet", session({ consent: NONE })],
-    ["both consented", session({ consent: BOTH })],
-    ["a draft", session({ consent: BOTH, canUpload: false, recording: recording({ status: "draft" }) })],
-    ["a draft with no consent recorded", session({ consent: NONE, canUpload: false, recording: recording({ status: "draft" }) })],
-    ["approved", session({ consent: BOTH, canUpload: false, recording: recording({ status: "approved" }) })],
-    ["shared", session({ consent: BOTH, canUpload: false, recording: recording({ status: "approved", published: true }) })],
+    ["a draft", session({ consent: BOTH, recording: recording({ status: "draft" }) })],
+    ["a draft with no consent recorded", session({ consent: NONE, recording: recording({ status: "draft" }) })],
+    ["approved", session({ consent: BOTH, recording: recording({ status: "approved" }) })],
+    ["shared", session({ consent: BOTH, recording: recording({ status: "approved", published: true }) })],
   ])("have exactly one primary action: %s", (_, view) => {
     expect(render([view]).match(/<button[^>]*class="[^"]*primary[^"]*"/g)).toHaveLength(1);
   });
 });
 
+describe("a row with no recording (R5)", () => {
+  it("has no primary action once both sides consented: the upload is on the new-summary page", () => {
+    expect(render([session({ consent: BOTH })]).match(/<button[^>]*class="[^"]*primary[^"]*"/g)).toBeNull();
+  });
+});
+
 describe("an opened appointment row", () => {
-  it("still holds the consent control and the upload form", () => {
+  it("holds the consent control and no upload form (the upload is on the new-summary page)", () => {
     const [body] = bodies(render([session({ consent: NONE })]));
     expect(body).toContain("אני מסכים/ה להקלטה: פגישה א, 10:00");
-    expect(body).toContain('type="file"');
-    // The browser's own button is in English: ours is shown, and the input stays focusable.
-    expect(body).toMatch(/<input type="file"[^>]*class="visually-hidden"/);
-    expect(body).toContain("בחירת קובץ");
-    expect(body).toContain("לא נבחר קובץ");
-    expect(body).toContain("העלאת ההקלטה: פגישה א, 10:00");
+    expect(body).not.toContain('type="file"');
+    expect(body).not.toContain("העלאת ההקלטה");
   });
 
   it("still holds the withdrawal, not the give, once the side has consented", () => {
@@ -113,13 +113,13 @@ describe("an opened appointment row", () => {
   });
 
   it("still holds the approval of a draft summary", () => {
-    const [body] = bodies(render([session({ consent: BOTH, canUpload: false, recording: recording({ status: "draft" }) })]));
+    const [body] = bodies(render([session({ consent: BOTH, recording: recording({ status: "draft" }) })]));
     expect(body).toContain("SUMMARY-TEXT");
     expect(body).toContain("אישור הסיכום: פגישה א, 10:00");
   });
 
   it("has no body of a withdrawn recording but still the consent", () => {
-    const [body] = bodies(render([session({ consent: BOTH, canUpload: false, recording: recording({ status: "withdrawn", hasAudio: false, hasTranscript: false, text: null }) })]));
+    const [body] = bodies(render([session({ consent: BOTH, recording: recording({ status: "withdrawn", hasAudio: false, hasTranscript: false, text: null }) })]));
     expect(body).toContain("ביטול ההסכמה שלי");
     expect(body).not.toContain("אישור הסיכום");
   });
