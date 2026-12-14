@@ -97,7 +97,8 @@ describe("uploading a recording (R6)", () => {
     expect([...(posted.body as FormData).keys()]).toEqual(["key", "Content-Type", "policy", "file"]);
     expect(posted.headers).toBeUndefined(); // the user's token never goes to S3
     expect(onUploaded).toHaveBeenCalledTimes(1);
-    expect(refresh).toHaveBeenCalled();
+    // The page is not refreshed: on /new that would flip the meeting to "processing" and unmount the success dialog.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("keeps the button and the file field disabled while uploading", async () => {

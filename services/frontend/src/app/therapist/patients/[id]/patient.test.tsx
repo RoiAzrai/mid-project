@@ -257,10 +257,25 @@ describe("the patient page", () => {
     expect(html).not.toContain("שאינם משויכים לפגישה"); // it is not a leftover
   });
 
-  it.each(["uploaded", "transcribing", "summarizing"])("test_R5_a_meeting_whose_recording_is_%s_is_processing_and_has_no_add_button", async (status) => {
+  it.each(["transcribing", "summarizing"])("test_R5_a_meeting_whose_recording_is_%s_is_processing_and_has_no_add_button", async (status) => {
     serveSlots([STARTED], [recordingOf(status)]);
     const meetings = sectionOf(await render(), "פגישות וסיכומים");
     expect(meetings).toContain("בעיבוד");
+    expect(meetings).not.toContain("הוסף סיכום");
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_shows_add_summary_and_not_processing", async () => {
+    serveSlots([STARTED], [recordingOf("uploaded")]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain(">הוסף סיכום</a>");
+    expect(meetings).toContain("אין סיכום");
+    expect(meetings).not.toContain("בעיבוד");
+  });
+
+  it.each(["draft", "approved"])("test_a_meeting_whose_recording_is_%s_has_a_summary_and_no_add_button", async (status) => {
+    serveSlots([STARTED], [recordingOf(status)]);
+    const meetings = sectionOf(await render(), "פגישות וסיכומים");
+    expect(meetings).toContain("יש סיכום");
     expect(meetings).not.toContain("הוסף סיכום");
   });
 

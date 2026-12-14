@@ -41,7 +41,8 @@ describe("meetingState", () => {
     ["a linked summary saved from a brief", [note({ appointment_id: A, from_brief: true })], "none"],
     ["a draft", [recording(A, "draft")], "summary"],
     ["an approved recording", [recording(A, "approved")], "summary"],
-    ["an uploaded recording", [recording(A, "uploaded")], "processing"],
+    ["an uploaded recording that never finished (stale): not a summary, so it can be uploaded again", [recording(A, "uploaded")], "none"],
+    ["a stale uploaded recording beside a written summary: still not a summary, as in ai-service", [recording(A, "uploaded"), note({ appointment_id: A })], "none"],
     ["a transcribing one", [recording(A, "transcribing")], "processing"],
     ["a summarizing one", [recording(A, "summarizing")], "processing"],
     ["a failed one", [recording(A, "failed")], "none"],
@@ -51,6 +52,34 @@ describe("meetingState", () => {
     ["another meeting's summary", [note({ appointment_id: B })], "none"],
   ] as const)("%s is %s", (_name, notes, expected) => {
     expect(meetingState([...notes], A)).toBe(expected);
+  });
+});
+
+describe("meetingState with a stale uploaded recording (decision 50)", () => {
+  it("test_uploaded_only_is_none_but_transcribing_or_summarizing_still_blocks", () => {
+    expect(meetingState([recording(A, "uploaded")], A)).toBe("none");
+    expect(meetingState([recording(A, "uploaded"), recording(A, "uploaded")], A)).toBe("none");
+    expect(meetingState([recording(A, "transcribing")], A)).toBe("processing");
+    expect(meetingState([recording(A, "summarizing")], A)).toBe("processing");
+  });
+
+  it("test_draft_or_approved_still_counts_as_a_summary_beside_a_failed_or_withdrawn_one", () => {
+    expect(meetingState([recording(A, "failed"), recording(A, "draft")], A)).toBe("summary");
+    expect(meetingState([recording(A, "withdrawn"), recording(A, "approved")], A)).toBe("summary");
+  });
+
+  // The API lists a patient's notes oldest first, and ai-service's summary_status takes the first live one. Parity wins:
+  // here the stale uploaded one comes first, so the meeting is "processing" (not a summary) as ai-service says, while the
+  // row shows the newer draft (sessionViews shows the newest one that is not replaceable). Nothing is hidden: the row
+  // keeps the draft, so it can be approved. This pins the disagreement so a change is deliberate.
+  it("test_a_stale_uploaded_note_before_a_newer_draft_follows_ai_service_and_the_row_still_shows_the_draft", () => {
+    const stale = { ...recording(A, "uploaded"), note_id: "20261207T080000000000Z-0123456789abcdef" };
+    const draft = { ...recording(A, "draft"), note_id: "20261207T090000000000Z-0123456789abcdef" };
+    expect(meetingState([stale, draft], A)).toBe("processing");
+    const { meetings } = group([slot(A)], [stale, draft]);
+    expect(meetings[0].state).toBe("processing");
+    expect(meetings[0].session.recording?.noteId).toBe(draft.note_id);
+    expect(meetings[0].session.recording?.status).toBe("draft");
   });
 });
 

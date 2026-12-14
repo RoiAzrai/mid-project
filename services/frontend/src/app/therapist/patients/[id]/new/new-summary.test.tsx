@@ -101,6 +101,23 @@ describe("the two ways", () => {
     expect(hasPreviousPage()).toBe(false);
   });
 
+  // Once the upload finishes the server would report the meeting as "processing" and the page would swap this component
+  // for a message. So nothing may refresh the page between the upload and the redirect.
+  it("test_the_upload_never_refreshes_the_page_so_the_dialog_and_the_redirect_still_happen", async () => {
+    const screen = open();
+    screen.click("העלאת הקלטה");
+    const input = screen.nodes().find((n) => n.type === "input")!;
+    (input.props.onChange as (event: object) => void)({ target: { files: [new File(["x"], "a.m4a")] } });
+    screen.click(UPLOAD);
+    await vi.waitFor(() => expect(dialogOf(screen)).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the upload's finally block has run
+    expect(refresh).not.toHaveBeenCalled();
+    expect(dialogOf(screen)).toBeDefined();
+    (dialogOf(screen)!.props.onClose as () => void)();
+    expect(replace).toHaveBeenCalledWith("/therapist/patients/patient-1");
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("test_R6_the_ways_are_disabled_once_the_file_is_up", async () => {
     const screen = open();
     screen.click("העלאת הקלטה");

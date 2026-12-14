@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { startTransition, useState } from "react";
 
 import { Alert } from "../../../../components/Alert";
@@ -21,7 +20,7 @@ type Props = {
   /** Names the meeting in the buttons' accessible names, for example "פגישה מתאריך 1 בדצמבר 2026, 10:00". */
   title: string;
   consent: AppointmentConsent;
-  /** Called once the file is uploaded and sent to processing. */
+  /** Called once the file is uploaded and sent to processing. The caller owns what happens next: this component never refreshes the page, which would flip the meeting to "processing" under it. */
   onUploaded: () => void;
 };
 
@@ -31,7 +30,6 @@ type Props = {
  * known type, not empty; the upload needs the consent of both sides; the file goes from the browser straight to S3.
  */
 export function RecordingUpload({ patientId, appointmentId, title, consent, onUploaded }: Props) {
-  const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +82,6 @@ export function RecordingUpload({ patientId, appointmentId, title, consent, onUp
       .finally(() => {
         letGo();
         setUploading(false);
-        router.refresh();
       });
   }
 

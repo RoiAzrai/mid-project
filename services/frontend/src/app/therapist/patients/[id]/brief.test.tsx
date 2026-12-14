@@ -469,7 +469,7 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
     expect(findProp(await tree({ appointment: "2026-11-24T08:00:00Z" }), "appointmentId")).toBeUndefined();
   });
 
-  it.each(["uploaded", "transcribing", "summarizing"])("test_R3_a_valid_appointment_whose_recording_is_%s_says_it_is_processed_and_shows_no_form", async (status) => {
+  it.each(["transcribing", "summarizing"])("test_R3_a_valid_appointment_whose_recording_is_%s_says_it_is_processed_and_shows_no_form", async (status) => {
     serve({ notes: [recordingOf("2026-12-01T08:00:00Z", status)] });
     const html = await render({ appointment: "2026-12-01T08:00:00Z" });
     expect(html).toContain("ההקלטה של הפגישה הזו בעיבוד");
@@ -482,6 +482,27 @@ describe("the new-summary page: every summary belongs to one meeting", () => {
     serve({ notes: [linked("2026-11-24T08:00:00Z"), recordingOf("2026-12-01T08:00:00Z", status)] });
     expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
     expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_shows_the_form_with_the_upload_option", async () => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", "uploaded")] });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).not.toContain("בעיבוד");
+    expect(html).toContain(">העלאת הקלטה</button>");
+    expect(html).toContain("<textarea");
+    expect(findProp(await tree({ appointment: "2026-12-01T08:00:00Z" }), "appointmentId")).toBe("2026-12-01T08:00:00Z");
+  });
+
+  it("test_a_meeting_whose_only_recording_is_a_stale_uploaded_one_is_in_the_picker", async () => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", "uploaded"), linked("2026-11-24T08:00:00Z")] });
+    expect(findProp(await tree({}), "meetings")).toEqual(OPTIONS);
+  });
+
+  it.each(["draft", "approved"])("test_a_%s_recording_still_counts_as_a_summary_on_the_new_page", async (status) => {
+    serve({ notes: [recordingOf("2026-12-01T08:00:00Z", status), linked("2026-11-24T08:00:00Z")] });
+    const html = await render({ appointment: "2026-12-01T08:00:00Z" });
+    expect(html).toContain("לפגישה הזו כבר יש סיכום");
+    expect(html).not.toContain("<form");
   });
 
   it("test_R3_the_picker_leaves_out_meetings_with_a_summary_or_a_recording_in_progress", async () => {
