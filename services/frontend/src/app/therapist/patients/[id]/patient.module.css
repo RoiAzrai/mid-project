@@ -14,15 +14,6 @@
   margin-block-start: var(--s4);
 }
 
-.back {
-  text-decoration: none;
-}
-
-.back::before {
-  content: "›";
-  font-size: var(--text-lg);
-}
-
 .nameRow {
   display: flex;
   align-items: center;
@@ -487,4 +478,57 @@ a.marker:hover {
   .summaries .list {
     padding-inline: var(--s4);
   }
+}
+
+/* One card per meeting that started: its title and status, a button when it has no summary, then what belongs to it. */
+.meetings {
+  display: grid;
+  gap: var(--s4);
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meeting {
+  padding: var(--s4) var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.meetingHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.addSummary {
+  margin-inline-start: auto;
+  text-decoration: none;
+}
+
+.meeting > .list {
+  margin-block-start: var(--s3);
+}
+
+.meeting > .sessions {
+  margin-block-start: var(--s3);
+}
+
+/* The meetings to come: read only, one line each. */
+.upcoming {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding: var(--s4) var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  list-style: none;
+}
+
+/* A group of its own at the bottom: what is not linked to a meeting. */
+.legacy {
+  margin-block-start: var(--s7);
 }

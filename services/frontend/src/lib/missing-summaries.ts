@@ -9,24 +9,36 @@ import type { Note, Patient, Slot } from "./api/schemas";
 export const MISSING_SUMMARIES_DAYS = 14;
 export type MissingSummary = { patientId: string; slotId: string; name: string; start: Date };
 
-/** True when the appointment has a ready or approved summary: the test of ai-service's without_summary. */
-export function hasSummary(notes: Note[], slotId: string): boolean {
-  const live = notes.filter((n) => n.type === "audio" && n.appointment_id === slotId && n.status !== "failed" && n.status !== "withdrawn");
-  if (live.length > 0) return live[0].status === "draft" || live[0].status === "approved";
-  return notes.some((n) => n.type !== "audio" && n.appointment_id === slotId && !n.from_brief);
-}
-
-/** A meeting the new-summary page lets the therapist pick: booked, already started, with or without a summary. */
-export type MeetingChoice = { slotId: string; start: Date; missing: boolean };
+/** What a meeting's summary is: there is one, a recording is being made into one, or there is none. */
+export type MeetingState = "summary" | "processing" | "none";
 
 /**
- * One patient's booked meetings that already started, newest first, each marked when it has no summary yet (the rule
- * of hasSummary). A meeting that has not started is never offered: a summary is written after it.
+ * The state of one meeting. A live recording decides first: a draft or an approved one is a summary; one that is
+ * uploaded, transcribing or summarizing is processing; a failed or withdrawn one is ignored. With no live recording, a
+ * written note linked to the meeting (and not saved from a brief) closes it. The same test as ai-service's summary_status.
+ */
+export function meetingState(notes: Note[], slotId: string): MeetingState {
+  const live = notes.filter((n) => n.type === "audio" && n.appointment_id === slotId && n.status !== "failed" && n.status !== "withdrawn");
+  if (live.length > 0) return live[0].status === "draft" || live[0].status === "approved" ? "summary" : "processing";
+  return notes.some((n) => n.type !== "audio" && n.appointment_id === slotId && !n.from_brief) ? "summary" : "none";
+}
+
+/** True when the appointment has a ready or approved summary: the test of ai-service's without_summary. */
+export function hasSummary(notes: Note[], slotId: string): boolean {
+  return meetingState(notes, slotId) === "summary";
+}
+
+/** A meeting of the patient that already started, with the state of its summary. */
+export type MeetingChoice = { slotId: string; start: Date; state: MeetingState };
+
+/**
+ * One patient's booked meetings that already started, newest first, each with its state (the rule of meetingState).
+ * A meeting that has not started is never listed: a summary is written after it.
  */
 export function meetingChoices({ slots, notes, patientId, now }: { slots: Slot[]; notes: Note[]; patientId: string; now: Date }): MeetingChoice[] {
   return slots
     .filter((slot) => slot.status === "booked" && slot.patient_id === patientId && Date.parse(slot.start_time) <= now.getTime())
-    .map((slot) => ({ slotId: slot.slot_id, start: new Date(slot.start_time), missing: !hasSummary(notes, slot.slot_id) }))
+    .map((slot) => ({ slotId: slot.slot_id, start: new Date(slot.start_time), state: meetingState(notes, slot.slot_id) }))
     .sort((a, b) => b.start.getTime() - a.start.getTime());
 }
 

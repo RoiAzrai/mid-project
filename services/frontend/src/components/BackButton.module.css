@@ -1,0 +1,24 @@
+/* An icon-only button at the start (the right side in RTL) of the page, above its content. */
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--tap);
+  min-block-size: var(--tap);
+  margin-block-end: var(--s3);
+  padding: 0;
+  border: 1px solid var(--button-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--harbor);
+  cursor: pointer;
+}
+
+.back:hover {
+  background: var(--mist);
+}
+
+.back:focus-visible {
+  outline: var(--focus);
+  outline-offset: var(--focus-offset);
+}

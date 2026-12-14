@@ -115,7 +115,7 @@ describe("wiring", () => {
     vi.unstubAllEnvs();
   });
   it("test_the_recording_upload_holds_the_reload", () => {
-    const source = read("../app/therapist/patients/[id]/Recordings.tsx");
+    const source = read("../app/therapist/patients/[id]/RecordingUpload.tsx");
     expect(source).toMatch(/const letGo = holdReload\(\);[\s\S]*\.finally\(\(\) => \{\s*letGo\(\);/);
   });
   it("test_the_root_layout_mounts_the_version_watch", () => {

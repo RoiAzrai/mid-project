@@ -171,7 +171,8 @@ describe("the page loading screens", () => {
 
 describe("the busy prop on the buttons that wait", () => {
   const rows: [string, string[]][] = [
-    ["./therapist/patients/[id]/Recordings.tsx", ["busy={uploading}", 'working === "continue"', 'working === "approve"', 'working === "delete"', 'working === "share"']],
+    ["./therapist/patients/[id]/Recordings.tsx", ['working === "continue"', 'working === "approve"', 'working === "delete"', 'working === "share"']],
+    ["./therapist/patients/[id]/RecordingUpload.tsx", ["busy={uploading}"]],
     ["./therapist/patients/[id]/TherapistNoteList.tsx", ["busy={pending}"]],
     ["./therapist/patients/[id]/BriefSection.tsx", ["busy={creating}", "busy={deleting}"]],
     ["./therapist/medical-sources/UploadForm.tsx", ["busy={pending}"]],
@@ -223,7 +224,7 @@ describe("the file card", () => {
     expect(html).toMatch(/<input type="file"[^>]*tabindex="-1"/);
     // The remove button is a Button: 44px tall.
     expect(read("../components/Button.module.css")).toContain("min-block-size: var(--tap)");
-    for (const file of ["./therapist/patients/[id]/Recordings.tsx", "./therapist/medical-sources/UploadForm.tsx"]) {
+    for (const file of ["./therapist/patients/[id]/RecordingUpload.tsx", "./therapist/medical-sources/UploadForm.tsx"]) {
       expect(read(file)).toMatch(/<FileField\s[^>]*id=/);
     }
   });
@@ -250,8 +251,8 @@ describe("the file card", () => {
   });
 
   it("keeps the file after a failed upload so it can be tried again, and clears it only on success", () => {
-    const source = read("./therapist/patients/[id]/Recordings.tsx");
+    const source = read("./therapist/patients/[id]/RecordingUpload.tsx");
     expect(source.match(/setFile\(null\)/g)).toHaveLength(1);
-    expect(source).toMatch(/setFile\(null\);\s*onSuccess\(RECORDING_SUCCESS\.uploaded\)/);
+    expect(source).toMatch(/setFile\(null\);\s*onUploaded\(\)/);
   });
 });

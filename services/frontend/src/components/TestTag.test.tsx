@@ -6,7 +6,7 @@ import { TEST_ENV } from "../test/env";
 
 let appEnv = "dev";
 vi.mock("../lib/config", () => ({ getConfig: () => ({ APP_ENV: appEnv }) }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/therapist" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/therapist", useRouter: () => ({ back: () => {}, push: () => {} }) }));
 vi.mock("../app/login/actions", () => ({ logout: async () => {}, login: async () => ({}) }));
 
 const { TestTag, TEST_TAG_NOTE } = await import("./TestTag");

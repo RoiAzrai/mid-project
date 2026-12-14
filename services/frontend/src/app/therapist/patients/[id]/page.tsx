@@ -1,18 +1,17 @@
-// One patient: the pre-session brief, session recordings (with each appointment's consent) and notes. Clinical text: never logged, never cached, never in the URL or metadata.
-import Link from "next/link";
-
+// One patient: the pre-session brief, the meetings to come, every meeting that started with its summary, and what is not linked to a meeting. Clinical text: never logged, never cached, never in the URL or metadata.
 import { Alert } from "../../../../components/Alert";
-import buttonStyles from "../../../../components/Button.module.css";
+import { EmptyState } from "../../../../components/EmptyState";
 import { Sprout } from "../../../../components/Illustrations";
 import { listSlots } from "../../../../lib/api/appointments";
 import { ApiError } from "../../../../lib/api/client";
 import { getBrief, getConsents, getPatient, listNotes } from "../../../../lib/api/records";
 import { briefView } from "../../../../lib/brief";
 import { getConfig } from "../../../../lib/config";
-import { appointmentsLabel, sessionViews } from "../../../../lib/recordings";
-import { noteViews } from "../../../../lib/therapist-text";
+import { patientMeetings } from "../../../../lib/meetings";
+import { appointmentsLabel } from "../../../../lib/recordings";
 import { BriefSection } from "./BriefSection";
 import { loadPatient } from "./load-patient";
+import { Meetings } from "./Meetings";
 import styles from "./patient.module.css";
 import { PatientTitle } from "./PatientTitle";
 import { Recordings } from "./Recordings";
@@ -40,30 +39,27 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         return error.kind === "not-found" ? null : ("failed" as const);
       }),
     ]);
+    const grouped = patientMeetings({ slots: slots ?? [], notes, consents, patientId: id, timeZone, now: new Date() });
     return {
       brief: brief === null || brief === "failed" ? null : briefView(brief, timeZone),
       briefFailed: brief === "failed",
       gender: patient.gender ?? null,
       name: patient.display_name,
-      notes: noteViews(notes, id, timeZone),
-      sessions: sessionViews({ slots: slots ?? [], notes, consents, patientId: id, timeZone }),
+      ...grouped,
+      // The notes that have a row on this page, which a source of the brief can link to.
+      noteIds: [
+        ...grouped.legacyNotes.map((note) => note.noteId),
+        ...grouped.meetings.flatMap((meeting) => meeting.notes.map((note) => note.noteId)),
+        ...[...grouped.meetings.map((meeting) => meeting.session), ...grouped.legacySessions].flatMap((session) => (session.recording ? [session.recording.noteId] : [])),
+      ],
       slotsFailed: slots === null,
     };
   });
 
   if ("error" in loaded) return <Alert tone="danger">{loaded.error}</Alert>;
 
-  // The notes that have a row on this page, which a source of the brief can link to.
-  const noteIds = [
-    ...loaded.notes.map((note) => note.noteId),
-    ...loaded.sessions.flatMap((session) => (session.recording ? [session.recording.noteId] : [])),
-  ];
-
   return (
     <div className={styles.page}>
-      <Link href="/therapist/patients" className={`tap-link ${styles.back}`}>
-        חזרה לרשימת המטופלים
-      </Link>
       <PatientTitle name={loaded.name} gender={loaded.gender} />
       {/* What to do now. The rest of the page follows. */}
       <section className={styles.briefPanel} aria-labelledby="brief-title">
@@ -77,30 +73,43 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             patientId={id}
             saved={loaded.brief}
             loadFailed={loaded.briefFailed}
-            noteIds={noteIds}
+            noteIds={loaded.noteIds}
           />
         </div>
         <Sprout className={styles.sprout} />
       </section>
-      <section className={styles.summaries} aria-labelledby="notes-title">
-        <div className={styles.head}>
-          <h2 id="notes-title">סיכומים</h2>
-          <Link href={`/therapist/patients/${id}/new`} className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.create}`}>
-            צור סיכום
-          </Link>
-        </div>
-        {/* Keyed by patient: another patient's list starts collapsed, with no dialog. */}
-        <PatientNotes key={id} patientId={id} notes={loaded.notes} />
-      </section>
-      <section aria-labelledby="recordings-title">
-        <h2 id="recordings-title" className={styles.head}>
-          <span>פגישות והקלטות</span>
-          <span className={styles.kind}>{appointmentsLabel(loaded.sessions.length)}</span>
+      <section aria-labelledby="upcoming-title">
+        <h2 id="upcoming-title" className={styles.head}>
+          פגישות עתידיות
         </h2>
         {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
-        {/* A card per appointment, closed until opened, except a draft that waits for approval. */}
-        <Recordings key={id} patientId={id} sessions={loaded.sessions} refreshMs={refreshSeconds * 1000} />
+        {loaded.upcoming.length === 0 ? (
+          <EmptyState>אין פגישות עתידיות</EmptyState>
+        ) : (
+          <ul className={styles.upcoming} aria-labelledby="upcoming-title">
+            {loaded.upcoming.map((meeting) => (
+              <li key={meeting.slotId}>{meeting.when}</li>
+            ))}
+          </ul>
+        )}
       </section>
+      <section aria-labelledby="meetings-title">
+        <h2 id="meetings-title" className={styles.head}>
+          <span>פגישות וסיכומים</span>
+          <span className={styles.kind}>{appointmentsLabel(loaded.meetings.length)}</span>
+        </h2>
+        {/* Keyed by patient: another patient's rows start closed. */}
+        <Meetings key={id} patientId={id} meetings={loaded.meetings} refreshMs={refreshSeconds * 1000} />
+      </section>
+      {(loaded.legacyNotes.length > 0 || loaded.legacySessions.length > 0) && (
+        <section className={styles.legacy} aria-labelledby="legacy-title">
+          <h2 id="legacy-title" className={styles.head}>
+            סיכומים וקבצים שאינם משויכים לפגישה
+          </h2>
+          {loaded.legacyNotes.length > 0 && <PatientNotes key={id} patientId={id} notes={loaded.legacyNotes} />}
+          {loaded.legacySessions.length > 0 && <Recordings key={id} patientId={id} sessions={loaded.legacySessions} refreshMs={refreshSeconds * 1000} />}
+        </section>
+      )}
     </div>
   );
 }

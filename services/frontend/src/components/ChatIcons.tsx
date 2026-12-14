@@ -1,6 +1,6 @@
 /** Small outline icons for the assistant chat (24x24, stroke 2, Tabler style). Decorative: the link around one carries the name. */
-/** 22px was the size; 15% smaller is 18.7px. The button around it keeps its 44px tap area (assistant.module.css .miniAction). */
-export const ICON_SIZE = 18.7;
+/** 22px was the size; 15% smaller was 18.7px; another 20% smaller is 14.96px. The button around it is 20% smaller too (assistant.module.css .miniAction). */
+export const ICON_SIZE = 18.7 * 0.8;
 const props = {
   viewBox: "0 0 24 24",
   width: ICON_SIZE,

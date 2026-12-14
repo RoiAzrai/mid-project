@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { startTransition, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { Alert } from "../../../../components/Alert";
 import { Badge } from "../../../../components/Badge";
@@ -9,13 +9,10 @@ import { Button } from "../../../../components/Button";
 import { ConsentControl } from "../../../../components/ConsentControl";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
-import { FileField } from "../../../../components/FileField";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
 import { AI_RECORDING_LINE } from "../../../../lib/ai-text";
 import type { Transcript } from "../../../../lib/api/schemas";
 import {
-  AUDIO_ACCEPT,
-  audioContentType,
   CONSENT_LABEL,
   CONSENT_NOTICE,
   consentState,
@@ -28,13 +25,11 @@ import {
   type SessionView,
 } from "../../../../lib/recordings";
 import { NOTE_DELETE_TEXT, THERAPIST_SUCCESS } from "../../../../lib/therapist-text";
-import { holdReload } from "../../../../lib/version-reload";
 import { deleteNoteAction, publishNoteAction, setTherapistConsentAction } from "../../actions";
 import styles from "./patient.module.css";
 import { PATIENT_TITLE_ID } from "./PatientTitle";
 import {
   approveRecordingAction,
-  createRecordingUploadAction,
   finishRecordingUploadAction,
   loadAudioUrlAction,
   loadTranscriptAction,
@@ -68,7 +63,7 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
       {/* A deleted recording of an appointment that is not booked takes its row with it, so the card says why. */}
       {failure && !sessions.some((session) => session.key === failure.key) && <Alert tone="danger">{failure.message}</Alert>}
       {sessions.length === 0 ? (
-        <EmptyState>אין פגישות להצגה. אפשר להעלות הקלטה לפגישה שנקבעה, לאחר שהמטופל/ת והמטפל/ת הסכימו להקלטה.</EmptyState>
+        <EmptyState>אין פגישות להצגה.</EmptyState>
       ) : (
         <>
           <p className={styles.note}>{CONSENT_NOTICE}</p>
@@ -84,24 +79,23 @@ export function Recordings({ patientId, sessions, refreshMs }: Props) {
   );
 }
 
-type Failure = { key: string; message: string };
+export type Failure = { key: string; message: string };
 
 type RowProps = {
   patientId: string;
   session: SessionView;
   onSuccess: (text: string) => void;
   onFailure: (failure: Failure) => void;
+  /** The heading of the card when the date and time are already shown around it (a meeting row). */
+  heading?: string;
 };
 
-function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
+/** One appointment's consent and recording, as a card that opens. The upload itself is on the new-summary page (decision 50). */
+export function SessionRow({ patientId, session, onSuccess, onFailure, heading }: RowProps) {
   const router = useRouter();
   // Uncontrolled on purpose: the card keeps its open state across router.refresh(), because its key is the appointment.
-  const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // About the chosen file itself, shown under its card: gone as soon as another file is chosen or this one is removed.
-  const [fileError, setFileError] = useState<string | null>(null);
   const [pending, startAction] = useTransition();
   // Which write is running: the spinner turns on its own button; the card's other buttons are only disabled.
   const [acting, setActing] = useState<string | null>(null);
@@ -119,53 +113,6 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
   const title = `${session.day}, ${session.time}`;
   const hasDetails = recording !== null && recording.status !== "uploaded" && recording.status !== "withdrawn";
   const badge = recording && statusBadge(recording.status);
-
-  /** The file goes from the browser straight to S3; the services only issue the form and are told. */
-  async function send(slotId: string, chosen: File, contentType: string) {
-    const created = await createRecordingUploadAction(patientId, slotId, contentType);
-    if (!created.ok) return setError(created.message);
-
-    const body = new FormData();
-    for (const [name, value] of Object.entries(created.fields)) body.append(name, value);
-    body.append("file", chosen); // S3 ignores any field after the file
-    let response: Response;
-    try {
-      response = await fetch(created.url, { method: "POST", body });
-    } catch {
-      return setError(RECORDING_MESSAGES.uploadFailed);
-    }
-    if (!response.ok) {
-      const tooLarge = (await response.text().catch(() => "")).includes("<Code>EntityTooLarge</Code>");
-      return setError(tooLarge ? RECORDING_MESSAGES.tooLarge : RECORDING_MESSAGES.uploadFailed);
-    }
-
-    const finished = await finishRecordingUploadAction(patientId, created.noteId);
-    if (!finished.ok) return setError(finished.message);
-    setFile(null);
-    onSuccess(RECORDING_SUCCESS.uploaded);
-  }
-
-  function upload(slotId: string) {
-    if (!file) return setFileError(RECORDING_MESSAGES.noFile);
-    const contentType = audioContentType(file.name);
-    if (!contentType) return setFileError(RECORDING_MESSAGES.badType);
-    if (file.size === 0) return setFileError(RECORDING_MESSAGES.emptyFile);
-    setError(null);
-    setFileError(null);
-    setUploading(true);
-    const letGo = holdReload(); // a new version waits until the upload ends
-    // Not inside a transition: a long upload would hold back the status refresh and navigation.
-    void send(slotId, file, contentType)
-      // A redirect to /login (401) has to reach Next's boundary.
-      .catch((failure) => startTransition(() => {
-        throw failure;
-      }))
-      .finally(() => {
-        letGo();
-        setUploading(false);
-        router.refresh();
-      });
-  }
 
   /** The recording, its transcript and its summary. The service removes the files, then the row. */
   function removeRecording() {
@@ -219,7 +166,11 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
       >
         <summary>
           <h3 className={styles.title}>
-            {session.day}, <bdi dir="ltr">{session.time}</bdi>
+            {heading ?? (
+              <>
+                {session.day}, <bdi dir="ltr">{session.time}</bdi>
+              </>
+            )}
           </h3>
           <span role="status">{badge ? <Badge tone={badge.tone} busy={recording !== null && isProcessing(recording.status)}>{badge.text}</Badge> : <span className={styles.kind}>אין הקלטה</span>}</span>
           <span className={styles.kind}>{CONSENT_LABEL[consentState(consent)]}</span>
@@ -245,40 +196,12 @@ function SessionRow({ patientId, session, onSuccess, onFailure }: RowProps) {
               <Button
                 variant="secondary"
                 onClick={() => act(() => finishRecordingUploadAction(patientId, recording.noteId), RECORDING_SUCCESS.processing, "continue")}
-                disabled={uploading || pending || !consented}
+                disabled={pending || !consented}
                 busy={working === "continue"}
                 aria-label={`המשך לעיבוד: ${title}`}
               >
                 המשך לעיבוד
               </Button>
-            </div>
-          )}
-          {session.canUpload && appointmentId && (
-            <div className={styles.upload}>
-              <FileField
-                id={`recording-file-${appointmentId}`}
-                label="קובץ ההקלטה"
-                accept={AUDIO_ACCEPT}
-                disabled={uploading || !consented}
-                file={file}
-                error={fileError}
-                onSelect={(chosen) => {
-                  setFile(chosen);
-                  setFileError(null);
-                }}
-              />
-              {/* While the therapist's own consent is still to be given, that is the one primary action. */}
-              <Button
-                variant={consent.therapist || consent.locked ? "primary" : "secondary"}
-                onClick={() => upload(appointmentId)}
-                disabled={!consented}
-                busy={uploading}
-                aria-label={`העלאת ההקלטה: ${title}`}
-              >
-                העלאת ההקלטה
-              </Button>
-              {uploading && <p role="status">מעלה את הקובץ…</p>}
-              {!consented && <p className={styles.note}>{RECORDING_MESSAGES.needsConsent}</p>}
             </div>
           )}
           {hasDetails && (

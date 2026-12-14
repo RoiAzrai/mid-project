@@ -606,7 +606,7 @@ describe("next actions for the patients a reply is about", () => {
     expect(shown(screen)).toEqual(five.flatMap((p) => actions(p.patient_id, p.display_name)));
     const rows = screen.nodes().filter((n) => hasClass(n, "patientRow"));
     expect(rows.length).toBe(5);
-    // The name, then the two icon buttons under it: the buttons have no visible text.
+    // One row: the name, then the two icon buttons right after it: the buttons have no visible text.
     expect(rows.map((row) => textOf(row))).toEqual(five.map((p) => p.display_name));
     for (const row of rows) {
       const [name, buttons] = row.children as ReturnType<Screen["nodes"]>;
@@ -625,7 +625,6 @@ describe("next actions for the patients a reply is about", () => {
   it("styles the rows with logical properties only", () => {
     const css = assistantCss();
     const block = css.slice(css.indexOf(".patientRow"), css.indexOf("/* The summary form"));
-    expect(block).toContain("flex-wrap: wrap");
     expect(block).not.toMatch(/\b(left|right)\b/);
   });
 
@@ -808,11 +807,22 @@ describe("the messages as bubbles", () => {
     expect(css).toMatch(/\.turn \{[^}]*align-items: flex-end/); // the avatar sits at the bottom
   });
 
-  it("makes the patient icon buttons at least 44px square", () => {
+  it("test_R1_patient_icon_buttons_are_twenty_percent_smaller_than_the_44px_tap_size", () => {
     const css = assistantCss();
     const block = css.slice(css.indexOf(".miniAction"), css.indexOf("/* The summary form"));
-    expect(block).toContain("min-block-size: var(--tap)");
-    expect(block).toContain("min-inline-size: var(--tap)");
+    expect(block).toContain("--icon-button: 2.2rem");
+    expect(block).toContain("min-block-size: var(--icon-button)");
+    expect(block).toContain("min-inline-size: var(--icon-button)");
+    expect(2.2 * 16).toBeCloseTo(44 * 0.8, 1);
+  });
+
+  it("test_R1_patient_name_and_icons_share_one_row", () => {
+    const css = assistantCss();
+    const row = css.match(/\.patientRow\s*\{[^}]*\}/)![0];
+    expect(row).toContain("display: flex");
+    expect(row).toContain("flex-wrap: nowrap");
+    expect(row).not.toContain("flex-direction: column");
+    expect(css.match(/\.patientActions\s*\{[^}]*\}/)![0]).not.toContain("flex-wrap: wrap");
   });
 
   it("has less room inside a group than between groups", () => {
@@ -1142,13 +1152,13 @@ describe("links for meetings without a summary", () => {
 });
 
 describe("the chat styles", () => {
-  it("test_the_chat_icons_are_fifteen_percent_smaller_and_the_buttons_keep_their_tap_area", async () => {
+  it("test_the_chat_icons_and_buttons_are_smaller", async () => {
     const { ICON_SIZE } = await import("../../../components/ChatIcons");
-    expect(ICON_SIZE).toBeCloseTo(22 * 0.85, 1);
+    expect(ICON_SIZE).toBeCloseTo(22 * 0.85 * 0.8, 1);
     const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
     const mini = css.match(/\.miniAction\s*\{[^}]*\}/)![0];
-    expect(mini).toContain("min-block-size: var(--tap)");
-    expect(mini).toContain("min-inline-size: var(--tap)");
+    expect(mini).toContain("min-block-size: var(--icon-button)");
+    expect(mini).toContain("min-inline-size: var(--icon-button)");
     expect(readFileSync(new URL("../../../app/globals.css", import.meta.url), "utf8")).toMatch(/--tap:\s*2\.75rem/); // 44px, over the 40px floor
   });
 
