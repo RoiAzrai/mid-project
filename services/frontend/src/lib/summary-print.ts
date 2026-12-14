@@ -1,6 +1,6 @@
 // A summary as the printed PDF shows it. Only what the note holds: nothing is added.
 // Patient text: never logged, never put in a URL or the document title.
-import { AI_FROM_BRIEF_LINE, AI_RECORDING_LINE } from "./ai-text";
+import { AI_RECORDING_LINE } from "./ai-text";
 import type { Note, PatientNote } from "./api/schemas";
 
 /** What the shared print view draws. A row or line with no data is left out, never filled in. */
@@ -52,7 +52,8 @@ export function summaryPrint(
     paragraphs: lines(note.text),
     tasks: lines(note.homework),
     signature: therapistName,
-    ...(note.type === "audio" ? { aiLine: AI_RECORDING_LINE } : note.from_brief ? { aiLine: AI_FROM_BRIEF_LINE } : {}),
+    // A note made with Togepy (from_brief) gets no line: the PDF may be handed to the patient.
+    ...(note.type === "audio" ? { aiLine: AI_RECORDING_LINE } : {}),
   };
 }
 

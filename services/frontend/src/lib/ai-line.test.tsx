@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BriefText } from "../app/therapist/patients/[id]/BriefSection";
 import { NoteItem } from "../app/patient/notes/NoteItem";
 import { SummaryDocument } from "../components/summary/SummaryDocument";
-import { AI_FROM_BRIEF_LINE, AI_RECORDING_LINE } from "./ai-text";
+import { AI_RECORDING_LINE, TOGEPY_MARK } from "./ai-text";
 import type { Note, PatientNote } from "./api/schemas";
 import { briefView } from "./brief";
 import { patientSummaries } from "./notes";
@@ -72,12 +72,27 @@ describe("the source line", () => {
     expect(html).not.toContain("בינה מלאכותית");
   });
 
-  it("is in the downloaded PDF of a recording summary, and of a summary saved from a brief", () => {
+  it("is in the downloaded PDF of a recording summary", () => {
     expect(therapistPdf({ type: "audio" }).aiLine).toBe(AI_RECORDING_LINE);
-    expect(therapistPdf({ from_brief: true }).aiLine).toBe(AI_FROM_BRIEF_LINE);
     expect(renderToStaticMarkup(<SummaryDocument doc={therapistPdf({ type: "audio" })} />)).toContain(AI_RECORDING_LINE);
     expect(patientSummaryPrint(patientNote("audio"), { therapistName: null, timeZone: TZ }).aiLine).toBe(AI_RECORDING_LINE);
-    expect(AI_RECORDING_LINE + AI_FROM_BRIEF_LINE).not.toContain("בינה מלאכותית");
+    expect(AI_RECORDING_LINE + TOGEPY_MARK).not.toContain("בינה מלאכותית");
+  });
+
+  // Named: the patient must never meet Togepy, and a PDF may be handed to the patient.
+  it("test_the_togepy_marker_is_not_in_the_patient_view_or_any_pdf", () => {
+    const forbidden = [TOGEPY_MARK, "Togepy", "נוצר מתקציר", "מקור: תקציר לפני פגישה"];
+    const fromBrief = { ...patientNote("written"), from_brief: true } as PatientNote;
+    const [summary] = patientSummaries([fromBrief], "patient-1", TZ);
+    const patientHtml = renderToStaticMarkup(<NoteItem summary={summary} open onToggle={() => {}} />);
+    const therapist = therapistPdf({ from_brief: true });
+    const patientDoc = patientSummaryPrint(fromBrief, { therapistName: "דנה דמו", timeZone: TZ });
+    const pdfs = [therapist, patientDoc].map((doc) => renderToStaticMarkup(<SummaryDocument doc={doc} />));
+    for (const word of forbidden) {
+      expect(patientHtml).not.toContain(word);
+      for (const html of pdfs) expect(html).not.toContain(word);
+      expect(JSON.stringify([therapist, patientDoc])).not.toContain(word);
+    }
   });
 
   it("is not on a summary the therapist wrote", () => {

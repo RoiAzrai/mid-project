@@ -9,7 +9,7 @@ import { Button } from "../../../../components/Button";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
 import { DownloadSummaryButton } from "../../../../components/summary/DownloadSummaryButton";
-import { AI_FROM_BRIEF_LINE } from "../../../../lib/ai-text";
+import { TOGEPY_MARK } from "../../../../lib/ai-text";
 import {
   MAX_NOTE_LENGTH,
   NOTE_DELETE_TEXT,
@@ -108,7 +108,7 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
           {note.day}, <bdi dir="ltr">{note.time}</bdi>
         </h3>
         <span className={styles.kind}>{note.kind}</span>
-        {note.fromBrief && <Badge>נוצר מתקציר</Badge>}
+        {note.fromBrief && <Badge>{TOGEPY_MARK}</Badge>}
         {note.published ? <Badge tone="success">שותף</Badge> : <Badge>פרטי</Badge>}
         <Button
           variant="secondary"
@@ -151,7 +151,6 @@ function NoteRow({ patientId, note, onSuccess, onFailure }: NoteRowProps) {
                 </p>
               </div>
             )}
-            {note.fromBrief && <p className="ai-line">{AI_FROM_BRIEF_LINE}</p>}
             {error && <Alert tone="danger">{error}</Alert>}
             {/* One row for every action of an open summary, in the order: file, share, edit, delete. */}
             {(note.printable || note.written || note.editable || note.removable) && (
