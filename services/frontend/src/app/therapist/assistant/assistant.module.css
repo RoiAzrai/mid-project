@@ -140,11 +140,6 @@
   white-space: nowrap;
 }
 
-/* While pending, the spinner sits in the start padding: room for it, so it never covers the label. */
-.actionRow > .action[aria-busy="true"] {
-  padding-inline-start: calc(var(--s5) + var(--s3));
-}
-
 /* A long name is cut with an ellipsis; the full text stays in title and aria-label. */
 .actionLabel {
   min-inline-size: 0;
@@ -191,15 +186,6 @@
   text-decoration: none;
 }
 
-/* The summary form, opened under the brief it was filled from. */
-.saveForm {
-  margin-block-start: var(--s3);
-  padding: var(--s3) var(--s4);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-}
-
 .chat > * + * {
   margin-block-start: var(--s3);
 }
@@ -207,23 +193,4 @@
 /* The composer box itself is the shared Composer; this is its room in the chat. */
 .compose {
   margin-block-start: var(--s4);
-}
-
-/* The final message of a proposal card: bolder than a note, in existing colors only. */
-.chat .outcome {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.outcome:focus {
-  outline: none;
-}
-
-/* A small check mark before the "saved" message: decoration in CSS, so the text itself stays the fixed message. */
-.chat .saved {
-  color: var(--olive);
-}
-
-.saved::before {
-  content: "✓ ";
 }

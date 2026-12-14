@@ -41,8 +41,7 @@ const AI = "http://ai.test:8003/assistant/messages";
 const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
 const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא המלצה טיפולית";
 const SEND = "שליחת ההודעה";
-const SAVE = "שמור כסיכום";
-const SAVED = "הסיכום נשמר בדף המטופל/ת, מסומן \"נוצר בעזרת Togepy\". הוא פרטי עד שתשתפו אותו.";
+const SAVE = "שמור כסיכום"; // removed in decision 49: Togepy saves no summary
 const FAILED =
   'לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר: בדף המטופל/ת לחצו על "הצג תקציר אחרון" ובדקו את התאריך.';
 
@@ -536,15 +535,15 @@ describe("a brief and handbook sources in a reply", () => {
   });
 
   it.each([
-    ["a brief", BRIEF, true],
-    ["a brief with nothing in it", { ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] }, false],
-  ])("offers under %s a link to the patient page, and saving only when it has sentences", async (_, brief, savable) => {
+    ["a brief", BRIEF],
+    ["a brief with nothing in it", { ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] }],
+  ])("offers under %s a link to the patient page and never a save", async (_, brief) => {
     answer(reply({ patient_id: "patient-1", brief }));
     const screen = open();
     await send(screen, "תקציר לנועה");
     const links = screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
     expect(links.map((a) => [textOf(a), a.props.href, a.props.target])).toEqual([["לדף המטופל/ת", "/therapist/patients/patient-1", "_blank"]]);
-    expect(Boolean(screen.find(SAVE))).toBe(savable);
+    expect(screen.find(SAVE)).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -663,104 +662,24 @@ describe("next actions for the patients a reply is about", () => {
 
 // The therapist saves the brief as a summary in the chat, with the summary form of the patient page.
 // The assistant itself writes nothing: the form calls records-service with the therapist's token.
-describe("saving a brief as a summary in the chat", () => {
-  const NOTES = "http://records.test:8002/patients/patient-1/notes";
-  const NOTE = {
-    note_id: NOTE_ID,
-    patient_id: "patient-1",
-    type: "written",
-    status: "approved",
-    text: "x",
-    homework: null,
-    s3_key: null,
-    published: false,
-    created_at: "2026-12-10T09:00:00+00:00",
-    updated_at: "2026-12-10T09:00:00+00:00",
-    appointment_id: null,
-    attempt: null,
-    failed_stage: null,
-    error_code: null,
-    files_deleted_at: null,
-    edited_at: null,
-    from_brief: true,
-  };
-  type Screen = ReturnType<typeof open>;
-  const area = (screen: Screen, at = 0) => screen.nodes().filter((n) => n.type === "textarea")[at];
-  const form = (screen: Screen) => screen.nodes().find((n) => n.type === "form");
-  const submit = async (screen: Screen) => {
-    (form(screen)!.props.onSubmit as (e: object) => void)({ preventDefault() {} });
-    await settle();
-  };
-  const opened = async () => {
+describe("a brief in the chat is only shown", () => {
+  it("test_brief_shows_no_save_as_summary_button_and_no_form", async () => {
     answer(reply({ patient_id: "patient-1", brief: BRIEF }));
     const screen = open();
     await send(screen, "תקציר לנועה");
-    screen.click(SAVE);
-    return screen;
-  };
-  const saveAnswers = (status = 201, body: object = NOTE) =>
-    fetchMock.mockImplementation(async (url: string) => (url === NOTES ? jsonResponse(body, status) : jsonResponse(reply())));
-
-  it("opens the summary form in the chat, filled with the brief's sentences only", async () => {
-    const screen = await opened();
-    // The chat's own box is the last textarea; the form's text is the first.
-    expect(area(screen).props.value).toBe("SENTENCE-ONE");
-    expect(screen.text()).not.toContain(SAVE); // the button gives way to the form
-    expect(messages(screen)).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalledTimes(1); // nothing is sent until the therapist saves
-  });
-
-  it("saves what the therapist edited, marked as from a brief, and keeps the chat", async () => {
-    const screen = await opened();
-    (area(screen).props.onChange as (e: object) => void)({ target: { value: "טקסט ערוך" } });
-    saveAnswers();
-    await submit(screen);
-    const [url, init] = fetchMock.mock.calls.at(-1)!;
-    expect([init.method, url]).toEqual(["POST", NOTES]);
-    expect(init.headers.Authorization).toBe(`Bearer ${therapist}`);
-    expect(JSON.parse(init.body)).toEqual({ text: "טקסט ערוך", homework: null, from_brief: true });
-    expect(form(screen)).toBeUndefined();
-    expect(statusText(screen)).toContain(SAVED);
-    expect(messages(screen)).toHaveLength(2);
-    expect(screen.text()).toContain("REPLY-ONE");
-    expect(screen.find(SAVE)).toBeUndefined(); // saved once: no second copy by mistake
-  });
-
-  it("closes the form with ביטול and sends nothing", async () => {
-    const screen = await opened();
-    screen.click("ביטול");
-    expect(form(screen)).toBeUndefined();
-    expect(screen.find(SAVE)).toBeDefined();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the form and the edited text with a fixed message when saving fails", async () => {
-    const screen = await opened();
-    (area(screen).props.onChange as (e: object) => void)({ target: { value: "טקסט ערוך" } });
-    saveAnswers(500, { detail: "RAW-BODY" });
-    await submit(screen);
-    expect(alertText(screen)).toBe("אירעה שגיאה. נסו שוב.");
-    expect(area(screen).props.value).toBe("טקסט ערוך");
-    expect(screen.text()).not.toContain("RAW-BODY");
-    expect(statusText(screen)).not.toContain(SAVED);
-  });
-
-  it("does not save an empty text", async () => {
-    const screen = await opened();
-    (area(screen).props.onChange as (e: object) => void)({ target: { value: "  " } });
-    await submit(screen);
-    expect(alertText(screen)).toBe("יש למלא את תוכן הסיכום");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.text()).toContain("SENTENCE-ONE");
+    expect(screen.text()).not.toContain(SAVE);
+    expect(screen.nodes().some((n) => n.type === "form")).toBe(false);
+    expect(screen.nodes().some((n) => String(n.props.href ?? "").includes("/new"))).toBe(false);
   });
 
   it("test_assistant_has_no_write_tools: the chat sends only role and content to ai-service", async () => {
-    const screen = await opened();
-    saveAnswers();
-    await submit(screen);
-    const toAi = fetchMock.mock.calls.filter(([url]) => url === AI);
-    expect(toAi).toHaveLength(1);
+    answer(reply({ patient_id: "patient-1", brief: BRIEF }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([AI]);
     // role and content of each message, and the id of the conversation: nothing else.
-    expect(Object.keys(JSON.parse(toAi[0][1].body))).toEqual(["messages", "session_id"]);
+    expect(Object.keys(body())).toEqual(["messages", "session_id"]);
   });
 });
 
@@ -938,7 +857,7 @@ describe("the messages as bubbles", () => {
     expect(text).toContain("תקציר לפני פגישה");
     expect(text).toContain("SENTENCE-ONE");
     expect(text).toContain(LABEL); // the caution box
-    expect(inside.some((n) => n.type === "button" && textOf(n) === SAVE)).toBe(true);
+    expect(text).not.toContain(SAVE); // the brief is only shown: nothing saves it as a summary
     for (const name of ["לדף המטופל/ת", "לדף של יוסי", "הכנת תקציר ליוסי"]) {
       expect(inside.some((n) => n.type === "a" && (textOf(n) === name || n.props["aria-label"]?.toString().startsWith(name)))).toBe(true);
     }
@@ -1099,49 +1018,7 @@ describe("dictation in the chat", () => {
 });
 
 // Wave 2: the assistant proposes a save, and only the button runs it.
-describe("a proposed save", () => {
-  const AI_BASE = "http://ai.test:8003";
-  const PROPOSAL_ID = "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f";
-  const CARD = "הצעה לשמירה: סיכום כללי עבור דנה דמיונית\n\nשורה ראשונה של הסיכום.\nשורה שנייה.";
-  const proposal = { proposal_id: PROPOSAL_ID, card_text: CARD, action: "save_summary" };
-  const SAVE_LABEL = "שמירה";
-  const CANCEL_LABEL = "ביטול";
-  const PENDING_SAVE = "שומר...";
-  const PENDING_CANCEL = "מבטל...";
-  const SUCCESS = "הסיכום נשמר בתיק של המטופל/ת.";
-  const GONE = "ההצעה כבר טופלה, הוחלפה או שפג תוקפה. אפשר לבקש הצעה חדשה.";
-  const FAILED_SAVE = "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה.";
-
-  const withCard = async () => {
-    answer(reply({ reply: "ההצעה מוצגת בכרטיס.", proposal }));
-    const screen = open();
-    await send(screen, "צור סיכום לדנה");
-    return screen;
-  };
-  const route = (confirm: Response | (() => Promise<Response>)) =>
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === `${AI_BASE}/assistant/messages`) return jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס.", proposal }));
-      return typeof confirm === "function" ? confirm() : confirm;
-    });
-  const actionCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/assistant/actions/"));
-  const outcomeText = (screen: Screen) => `${statusText(screen)}${alertText(screen)}`;
-  // Press, then wait for the fixed message under the card.
-  const pressed = async (screen: Screen, label: string) => {
-    screen.click(label);
-    await vi.waitFor(() => expect(outcomeText(screen)).not.toBe(""));
-  };
-
-  it("test_the_card_shows_the_full_text_as_plain_text_with_its_line_breaks", async () => {
-    const screen = await withCard();
-    const card = screen.nodes().find((n) => textOf(n) === CARD)!;
-    expect(card.type).toBe("p");
-    expect(card.props.dir).toBe("auto"); // the Hebrew reads right to left
-    expect(String(card.props.className)).toContain("text"); // white-space: pre-wrap keeps the line breaks
-    expect(card.props.dangerouslySetInnerHTML).toBeUndefined();
-    expect(screen.find(SAVE_LABEL)).toBeDefined();
-    expect(screen.find(CANCEL_LABEL)).toBeDefined();
-  });
-
+describe("the conversation id", () => {
   it("test_the_conversation_id_goes_with_each_message_and_is_the_same", async () => {
     answer(reply());
     const screen = open();
@@ -1150,179 +1027,6 @@ describe("a proposed save", () => {
     const [first, second] = [body(0).session_id, body(1).session_id];
     expect(first).toMatch(/^[0-9A-Za-z_-]{8,64}$/);
     expect(second).toBe(first);
-  });
-
-  it("test_confirm_sends_the_proposal_and_the_conversation_id_with_the_therapist_token", async () => {
-    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, SAVE_LABEL);
-    const [[url, init]] = actionCalls();
-    expect(url).toBe(`${AI_BASE}/assistant/actions/${PROPOSAL_ID}/confirm`);
-    expect(init.method).toBe("POST");
-    expect(init.headers.Authorization).toBe(`Bearer ${therapist}`);
-    expect(JSON.parse(init.body)).toEqual({ session_id: body(0).session_id });
-    expect(statusText(screen)).toBe(SUCCESS);
-    expect(body(0).session_id).toBeDefined();
-  });
-
-  it("test_confirm_success_is_a_fixed_message_and_the_page_is_read_again", async () => {
-    const refresh = vi.fn();
-    vi.spyOn(await import("next/navigation"), "useRouter").mockReturnValue({ refresh } as never);
-    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, SAVE_LABEL);
-    expect(statusText(screen)).toBe(SUCCESS);
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("test_the_buttons_are_off_after_one_click_and_a_second_click_sends_nothing", async () => {
-    let finish!: (response: Response) => void;
-    route(() => new Promise<Response>((resolve) => (finish = resolve)));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    const confirmClick = screen.find(SAVE_LABEL)!.props.onClick as () => void;
-    const cancelClick = screen.find(CANCEL_LABEL)!.props.onClick as () => void;
-    screen.click(SAVE_LABEL);
-    // A click that still reaches the handler (a double tap before the next render) does nothing.
-    confirmClick();
-    cancelClick();
-    await vi.waitFor(() => expect(actionCalls()).toHaveLength(1));
-    // Pending: the clicked button says so and shows a spinner, and both stay off.
-    const pending = screen.find(PENDING_SAVE)!;
-    expect(pending.props.disabled).toBe(true);
-    expect(pending.props["aria-busy"]).toBe(true);
-    expect(screen.find(CANCEL_LABEL)!.props.disabled).toBe(true);
-    expect(screen.find(CANCEL_LABEL)!.props["aria-busy"]).toBe(false);
-    finish(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
-    await vi.waitFor(() => expect(outcomeText(screen)).toBe(SUCCESS));
-    expect(actionCalls()).toHaveLength(1);
-    // A final state removes the buttons: nothing is left to press a second time.
-    expect(screen.find(SAVE_LABEL)).toBeUndefined();
-    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
-  });
-
-  it("test_cancel_calls_the_cancel_route_and_says_nothing_was_saved", async () => {
-    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" }));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, CANCEL_LABEL);
-    expect(actionCalls()[0][0]).toBe(`${AI_BASE}/assistant/actions/${PROPOSAL_ID}/cancel`);
-    expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר.");
-  });
-
-  it("test_cancel_shows_its_own_pending_label_and_both_buttons_are_removed_after_it", async () => {
-    let finish!: (response: Response) => void;
-    route(() => new Promise<Response>((resolve) => (finish = resolve)));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    screen.click(CANCEL_LABEL);
-    await vi.waitFor(() => expect(actionCalls()).toHaveLength(1));
-    expect(screen.find(PENDING_CANCEL)!.props.disabled).toBe(true);
-    expect(screen.find(PENDING_CANCEL)!.props["aria-busy"]).toBe(true);
-    expect(screen.find(SAVE_LABEL)!.props.disabled).toBe(true);
-    finish(jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" }));
-    await vi.waitFor(() => expect(statusText(screen)).toBe("ההצעה בוטלה ושום דבר לא נשמר."));
-    expect(screen.find(SAVE_LABEL)).toBeUndefined();
-    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
-    expect(screen.find(PENDING_CANCEL)).toBeUndefined();
-  });
-
-  // Named: after every final state no button of the card is left in the DOM, only the message.
-  it.each([
-    ["saved", SAVE_LABEL, jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" })],
-    ["cancelled", CANCEL_LABEL, jsonResponse({ proposal_id: PROPOSAL_ID, status: "cancelled" })],
-    ["gone", SAVE_LABEL, jsonResponse({ detail: "x" }, 409)],
-    ["failed with nothing saved", SAVE_LABEL, jsonResponse({ detail: "x", outcome: "not_saved" }, 502)],
-    ["unknown outcome", SAVE_LABEL, jsonResponse({ detail: "x" }, 504)],
-  ])("test_no_button_is_left_after_a_final_state_%s", async (_name, label, response) => {
-    route(response);
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, label);
-    const labels = [SAVE_LABEL, CANCEL_LABEL, PENDING_SAVE, PENDING_CANCEL];
-    for (const name of labels) expect(screen.find(name)).toBeUndefined();
-    // The only buttons left on the screen are the chat's own (send and the ready questions), none of the card's.
-    expect(screen.nodes().filter((n) => n.type === "button" && labels.includes(textOf(n)))).toEqual([]);
-  });
-
-  it("test_the_final_message_is_in_a_polite_live_region_and_takes_the_focus", async () => {
-    route(jsonResponse({ proposal_id: PROPOSAL_ID, status: "executed" }));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    const region = () => screen.nodes().find((n) => n.props["aria-live"] === "polite" && textOf(n).includes(SUCCESS));
-    expect(screen.nodes().some((n) => n.props["aria-live"] === "polite" && textOf(n) === "")).toBe(true); // there before the message
-    await pressed(screen, SAVE_LABEL);
-    expect(region()).toBeDefined();
-    const message = screen.nodes().find((n) => n.props.role === "status" && textOf(n) === SUCCESS)!;
-    expect(message.props.tabIndex).toBe(-1); // focusable by code: the focus goes here when the buttons go
-    expect(String(message.props.className)).toContain("saved"); // the check mark and the bolder style
-  });
-
-  it("test_the_card_styles_have_no_loading_cursor_on_a_plain_disabled_button_and_a_bold_message", () => {
-    const button = readFileSync(new URL("../../../components/Button.module.css", import.meta.url), "utf8");
-    expect(button).toMatch(/\.button:disabled\s*\{[^}]*cursor:\s*default/);
-    expect(button).toMatch(/\.button\[aria-busy="true"\]:disabled\s*\{[^}]*cursor:\s*progress/);
-    expect(button).not.toMatch(/\.button:disabled\s*\{[^}]*cursor:\s*progress/);
-    const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.outcome\s*\{[^}]*font-weight:\s*700/);
-  });
-
-  const UNKNOWN = "לא התקבל אישור שהסיכום נשמר. בדקו ברשימת הסיכומים של המטופל/ת לפני שמבקשים הצעה חדשה.";
-  // The service's own text is never shown: a fixed Hebrew message for each failure. "Nothing was saved"
-  // is said only when it is certain (4xx, or a 502 of the route marked "not_saved").
-  it.each([
-    [404, undefined, GONE],
-    [409, undefined, GONE],
-    [403, undefined, "אין לך הרשאה לפעולה הזו."],
-    [502, "not_saved", FAILED_SAVE],
-    [502, "unknown", UNKNOWN],
-    [502, undefined, UNKNOWN], // a proxy's 502: the request may have reached the service
-    [500, undefined, UNKNOWN],
-    [503, undefined, UNKNOWN],
-    [504, undefined, UNKNOWN],
-  ])("test_a_%i_with_outcome_%s_on_confirm_shows_a_fixed_message", async (status, outcome, message) => {
-    route(jsonResponse({ detail: "RAW-BACKEND-TEXT דנה דמיונית", ...(outcome ? { outcome } : {}) }, status));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, SAVE_LABEL);
-    expect(alertText(screen)).toBe(message);
-    expect(JSON.stringify(screen.nodes().map(textOf))).not.toContain("RAW-BACKEND-TEXT");
-    expect(screen.find(SAVE_LABEL)).toBeUndefined(); // not sent a second time, whatever the outcome: no button is left
-    expect(screen.find(CANCEL_LABEL)).toBeUndefined();
-  });
-
-  it("test_a_lost_connection_on_confirm_may_have_saved_so_it_does_not_say_nothing_was_saved", async () => {
-    route(() => Promise.reject(new TypeError("fetch failed")));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, SAVE_LABEL);
-    expect(alertText(screen)).toBe(UNKNOWN);
-    expect(alertText(screen)).not.toContain("לא נשמר דבר");
-  });
-
-  it("test_a_response_that_is_not_json_on_confirm_is_unknown", async () => {
-    route(new Response("<html>", { status: 200 }));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, SAVE_LABEL);
-    expect(alertText(screen)).toBe(UNKNOWN);
-  });
-
-  it("test_a_failed_cancel_never_says_a_save_is_in_doubt", async () => {
-    route(jsonResponse({ detail: "x" }, 500));
-    const screen = open();
-    await send(screen, "צור סיכום");
-    await pressed(screen, CANCEL_LABEL);
-    expect(alertText(screen)).toBe(FAILED_SAVE);
-  });
-
-  it("test_the_unknown_message_is_the_one_text_for_every_doubtful_case", async () => {
-    const { confirmErrorMessage } = await import("../../../lib/assistant");
-    for (const kind of ["failed", "timeout", "unavailable", "bad-response"] as const) expect(confirmErrorMessage(kind)).toBe(UNKNOWN);
-    expect(confirmErrorMessage("failed", "not_saved")).toBe(FAILED_SAVE);
-    expect(confirmErrorMessage("forbidden")).not.toContain("נשמר");
   });
 
   it("test_a_session_id_is_made_without_randomUUID_and_without_getRandomValues", async () => {
@@ -1347,215 +1051,97 @@ describe("a proposed save", () => {
     expect(body().session_id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("test_a_confirm_without_a_login_goes_to_login", async () => {
-    token = patient;
-    const { confirmActionAction } = await import("./actions");
-    await expect(confirmActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login" });
-    expect(fetchMock).not.toHaveBeenCalled();
+  it("test_the_message_action_sends_no_conversation_id_it_does_not_trust", async () => {
+    answer(reply());
+    await sendMessageAction([{ role: "user", content: "שאלה" }], "../bad");
+    expect(body().session_id).toBeUndefined();
+  });
+});
+
+describe("Togepy saves no summary", () => {
+  it("test_a_reply_never_shows_a_proposal_card_or_a_save_button_even_if_an_old_service_sends_one", async () => {
+    const proposal = { proposal_id: "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f", card_text: "CARD-TEXT", action: "save_summary" };
+    answer(reply({ reply: "ההצעה מוצגת בכרטיס.", proposal }));
+    const screen = open();
+    await send(screen, "צור סיכום לדנה");
+    expect(screen.text()).not.toContain("CARD-TEXT");
+    for (const label of ["שמירה", "ביטול", SAVE]) expect(screen.find(label)).toBeUndefined();
   });
 
-  it("test_confirm_401_sends_the_user_to_login", async () => {
-    fetchMock.mockImplementation(async () => jsonResponse({}, 401));
-    const { confirmActionAction, cancelActionAction } = await import("./actions");
-    await expect(confirmActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login?error=expired" });
-    await expect(cancelActionAction(PROPOSAL_ID, "chat-session-0001")).rejects.toMatchObject({ url: "/login?error=expired" });
-  });
-
-  it("test_the_actions_refuse_ids_that_do_not_look_right_and_call_nothing", async () => {
-    const { confirmActionAction, cancelActionAction } = await import("./actions");
-    for (const run of [confirmActionAction, cancelActionAction]) {
-      expect(await run("../x", "chat-session-0001")).toEqual({ ok: false, message: "ההצעה לא תקינה. אפשר לבקש הצעה חדשה." });
-      expect(await run(PROPOSAL_ID, "x")).toMatchObject({ ok: false });
+  it("test_no_browser_code_calls_a_confirm_or_cancel_route", () => {
+    for (const name of ["./actions.ts", "./AssistantChat.tsx", "../../../lib/api/ai.ts", "../../../lib/assistant.ts"]) {
+      const source = readFileSync(new URL(name, import.meta.url), "utf8");
+      expect(source).not.toMatch(/assistant\/actions|confirmAssistantAction|cancelAssistantAction|ProposalCard|PROPOSAL_MESSAGES/);
     }
-    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("links for meetings without a summary", () => {
+  const ITEMS = [
+    { patient_name: "דנה דמיונית", when: "יום שני, 07.12, 09:00", patient_id: "patient-1", slot_id: "2026-12-07T07:00:00Z" },
+    { patient_name: "יואב דמיוני", when: "יום שלישי, 08.12, 10:00", patient_id: "patient-2", slot_id: "2026-12-08T08:00:00Z" },
+  ];
+  const writeLinks = (screen: Screen) => screen.nodes().filter((n) => n.type === "a" && textOf(n) === "כתוב סיכום");
+
+  it("test_links_open_the_new_summary_page_of_each_meeting_in_a_new_tab", async () => {
+    answer(reply({ missing_summaries: ITEMS }));
+    const screen = open();
+    await send(screen, "כמה פגישות בלי סיכום?");
+    expect(writeLinks(screen).map((a) => [a.props.href, a.props.target, a.props.rel, a.props["aria-label"]])).toEqual([
+      ["/therapist/patients/patient-1/new?appointment=2026-12-07T07%3A00%3A00Z", "_blank", "noopener", "כתוב סיכום לדנה דמיונית, יום שני, 07.12, 09:00 (בלשונית חדשה)"],
+      ["/therapist/patients/patient-2/new?appointment=2026-12-08T08%3A00%3A00Z", "_blank", "noopener", "כתוב סיכום ליואב דמיוני, יום שלישי, 08.12, 10:00 (בלשונית חדשה)"],
+    ]);
+    // A link, not a chat message: nothing more is sent, and there is no "write a summary" button.
+    expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  describe("buttons for meetings without a summary", () => {
-    const ITEMS = [
-      { patient_name: "דנה דמיונית", when: "יום שני, 07.12, 09:00" },
-      { patient_name: "יואב דמיוני", when: "יום שלישי, 08.12, 10:00" },
-    ];
-    const WRITE = (name: string, when: string) => `כתוב סיכום ל${name}, ${when}`;
-    const sentBodies = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/assistant/messages")).map((_, call) => body(call));
-
-    it("test_one_button_per_meeting_is_built_from_the_service_field", async () => {
-      answer(reply({ missing_summaries: ITEMS }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      for (const item of ITEMS) expect(screen.find(WRITE(item.patient_name, item.when))).toBeDefined();
-      expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toHaveLength(2);
-    });
-
-    it("test_a_reply_without_the_field_or_with_the_model_text_alone_shows_no_summary_button", async () => {
-      answer(reply({ reply: "יש פגישה ללא סיכום עם דנה דמיונית." }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toEqual([]);
-    });
-
-    it("test_the_button_sends_the_fixed_message_through_the_normal_path_with_no_ids_and_only_once", async () => {
-      answer(reply({ missing_summaries: ITEMS }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
-      const click = screen.find(name)!.props.onClick as () => void;
-      answer(reply({ reply: "ההצעה מוצגת בכרטיס." }));
-      screen.click(name);
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      await done(screen);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      const second = sentBodies()[1];
-      expect(second.messages.at(-1)).toEqual({ role: "user", content: "צור סיכום לדנה דמיונית" });
-      // The same body as a typed message: the messages and the conversation id, no patient or therapist id.
-      expect(Object.keys(second).sort()).toEqual(["messages", "session_id"]);
-      expect(JSON.stringify(second)).not.toMatch(/patient_id|therapist_id|patient-/);
-      expect(second.session_id).toBe(sentBodies()[0].session_id);
-      // Used up: disabled, and a click that still reaches the handler sends nothing more.
-      click();
-      await done(screen);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(screen.find(name)!.props.disabled).toBe(true);
-    });
-
-    it("test_a_click_while_a_message_is_waiting_sends_nothing_and_does_not_use_the_button_up", async () => {
-      let respond!: (response: Response) => void;
-      answer(reply({ missing_summaries: ITEMS }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
-      type(screen, "שאלה אחרת");
-      screen.click(SEND);
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      expect(screen.find(WRITE(ITEMS[1].patient_name, ITEMS[1].when))!.props.disabled).toBe(true);
-      (screen.find(WRITE(ITEMS[1].patient_name, ITEMS[1].when))!.props.onClick as () => void)();
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      respond(jsonResponse(reply()));
-      await done(screen);
-    });
-
-    const PENDING = (name: string, when: string) => `יוצר סיכום ל${name}, ${when}`;
-    /** The chat section, with a fake element in its ref so a scroll request can be seen. */
-    const watchScroll = (screen: Screen) => {
-      const scrollIntoView = vi.fn();
-      const chat = screen.nodes().find((n) => n.type === "section")!;
-      (chat.props.ref as { current: unknown }).current = { scrollIntoView };
-      return scrollIntoView;
-    };
-    const motion = (reduce: boolean) => {
-      vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 0));
-      vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduce && query === "(prefers-reduced-motion: reduce)" }));
-    };
-    // A click asks for a scroll on the next frame. Node has no frame and no media queries.
-    beforeEach(() => motion(false));
-
-    /** Opens the chat with the two buttons, then holds the next answer until `respond` is called. */
-    const holdNext = async () => {
-      let respond!: (response: Response) => void;
-      answer(reply({ missing_summaries: ITEMS }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
-      return { screen, respond: (response: Response) => respond(response) };
-    };
-
-    it("test_a_summary_button_shows_a_spinner_and_is_disabled_and_busy_while_its_request_waits", async () => {
-      const { screen, respond } = await holdNext();
-      const [first, second] = ITEMS;
-      screen.click(WRITE(first.patient_name, first.when));
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      const pending = screen.find(PENDING(first.patient_name, first.when))!;
-      expect(pending.props["aria-busy"]).toBe(true);
-      expect(pending.props.disabled).toBe(true);
-      expect(textOf(pending)).toBe("יוצר סיכום…");
-      expect(typeof pending.children[0]).not.toBe("string"); // the spinner comes before the label
-      // The chat runs one request at a time: the other meeting's button waits too, without a spinner.
-      const other = screen.find(WRITE(second.patient_name, second.when))!;
-      expect(other.props.disabled).toBe(true);
-      expect(other.props["aria-busy"]).toBeFalsy();
-      respond(jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס." })));
-      await done(screen);
-    });
-
-    it("test_a_summary_button_scrolls_the_chat_to_its_end_smoothly", async () => {
-      const { screen, respond } = await holdNext();
-      const scroll = watchScroll(screen);
-      screen.click(WRITE(ITEMS[0].patient_name, ITEMS[0].when));
-      expect(scroll).toHaveBeenCalledWith({ block: "end", behavior: "smooth" });
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      respond(jsonResponse(reply()));
-      await done(screen);
-    });
-
-    it("test_a_summary_button_scrolls_at_once_with_reduced_motion", async () => {
-      motion(true);
-      const { screen, respond } = await holdNext();
-      const scroll = watchScroll(screen);
-      screen.click(WRITE(ITEMS[0].patient_name, ITEMS[0].when));
-      expect(scroll).toHaveBeenCalledWith({ block: "end", behavior: "instant" });
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      respond(jsonResponse(reply()));
-      await done(screen);
-    });
-
-    it("test_the_spinner_ends_with_the_reply_and_the_button_stays_used", async () => {
-      const { screen, respond } = await holdNext();
-      const [first, second] = ITEMS;
-      screen.click(WRITE(first.patient_name, first.when));
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      respond(jsonResponse(reply({ reply: "ההצעה מוצגת בכרטיס." })));
-      await done(screen);
-      expect(screen.find(PENDING(first.patient_name, first.when))).toBeUndefined();
-      const used = screen.find(WRITE(first.patient_name, first.when))!;
-      expect(used.props.disabled).toBe(true);
-      expect(used.props["aria-busy"]).toBeFalsy();
-      expect(textOf(used)).toBe("כתוב סיכום");
-      expect(screen.find(WRITE(second.patient_name, second.when))!.props.disabled).toBe(false);
-    });
-
-    it("test_the_spinner_ends_on_a_failure_and_the_button_can_be_pressed_again", async () => {
-      const { screen, respond } = await holdNext();
-      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
-      screen.click(name);
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-      respond(jsonResponse({ reply: 5 })); // a reply the page cannot read: the chat shows its failure
-      await done(screen);
-      expect(alertText(screen)).toBe(FAILED);
-      const again = screen.find(name)!;
-      expect(again.props.disabled).toBe(false);
-      expect(again.props["aria-busy"]).toBeFalsy();
-      expect(textOf(again)).toBe("כתוב סיכום");
-      answer(reply({ reply: "ההצעה מוצגת בכרטיס." }));
-      screen.click(name);
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-      await done(screen);
-      expect(body().messages.at(-1)).toEqual({ role: "user", content: "צור סיכום לדנה דמיונית" });
-    });
-
-    it("test_the_spinner_ends_when_the_request_throws", async () => {
-      answer(reply({ missing_summaries: ITEMS }));
-      const screen = open();
-      await send(screen, "כמה פגישות בלי סיכום?");
-      fetchMock.mockImplementation(async () => {
-        throw new TypeError("network");
-      });
-      const name = WRITE(ITEMS[0].patient_name, ITEMS[0].when);
-      screen.click(name);
-      await done(screen);
-      expect(screen.find(name)!.props.disabled).toBe(false);
-      expect(screen.find(PENDING(ITEMS[0].patient_name, ITEMS[0].when))).toBeUndefined();
-    });
-
-    it("test_the_service_field_is_checked_and_capped_at_ten", async () => {
-      const many = Array.from({ length: 11 }, (_, i) => ({ patient_name: `מטופל ${i}`, when: "x" }));
-      answer(reply({ missing_summaries: many }));
-      const screen = open();
-      type(screen, "סיכום?");
-      screen.click(SEND);
-      await done(screen);
-      expect(alertText(screen)).toBe(FAILED);
-    });
+  it("test_the_redirect_reply_is_shown_as_text_and_the_links_come_only_from_the_ids", async () => {
+    const redirect = "אני יכול לכתוב רק תקציר לפני פגישה, על סמך הסיכומים הקיימים. סיכום פגישה נכתב על ידך (או נוצר מהקלטה). כדי ליצור סיכום, היכנס/י לדף המטופל/ת:";
+    answer(reply({ reply: `${redirect} /therapist/patients/patient-9/new?appointment=2020-01-01T00:00:00Z`, missing_summaries: [ITEMS[0]] }));
+    const screen = open();
+    await send(screen, "תכתוב סיכום לדנה");
+    expect(writeLinks(screen).map((a) => a.props.href)).toEqual(["/therapist/patients/patient-1/new?appointment=2026-12-07T07%3A00%3A00Z"]);
+    // Text in the reply is never a link.
+    expect(screen.nodes().some((n) => n.type === "a" && String(n.props.href).includes("patient-9"))).toBe(false);
   });
 
+  it("test_a_reply_without_the_field_or_with_the_model_text_alone_shows_no_summary_link", async () => {
+    answer(reply({ reply: "יש פגישה ללא סיכום עם דנה דמיונית." }));
+    const screen = open();
+    await send(screen, "כמה פגישות בלי סיכום?");
+    expect(writeLinks(screen)).toEqual([]);
+  });
+
+  it.each([
+    ["a patient id that could change the link", { patient_id: "../x" }],
+    ["a slot id that is not a UTC slot", { slot_id: "2026-12-07" }],
+    ["a slot id with a path in it", { slot_id: "2026-12-07T07:00:00Z/../x" }],
+  ])("test_an_item_with_%s_is_dropped_and_the_others_stay", async (_, bad) => {
+    answer(reply({ missing_summaries: [{ ...ITEMS[0], ...bad }, ITEMS[1]] }));
+    const screen = open();
+    await send(screen, "כמה פגישות בלי סיכום?");
+    expect(writeLinks(screen).map((a) => a.props.href)).toEqual(["/therapist/patients/patient-2/new?appointment=2026-12-08T08%3A00%3A00Z"]);
+  });
+
+  it("test_the_service_field_is_checked_and_capped_at_ten", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ ...ITEMS[0], patient_name: `מטופל ${i}` }));
+    answer(reply({ missing_summaries: many }));
+    const screen = open();
+    type(screen, "סיכום?");
+    screen.click(SEND);
+    await done(screen);
+    expect(alertText(screen)).toBe(FAILED);
+  });
+
+  it("test_the_link_component_keeps_no_chat_message_code", () => {
+    const source = readFileSync(new URL("../../../components/MissingSummaries.tsx", import.meta.url), "utf8");
+    expect(source).not.toMatch(/onAsk|busy|pending|WRITING_SUMMARY_LABEL|summaryRequestMessage|useState/);
+    expect(readFileSync(new URL("./AssistantChat.tsx", import.meta.url), "utf8")).not.toMatch(/askForSummary|scrollIntoView\(\{ block: "end"/);
+  });
+});
+
+describe("the chat styles", () => {
   it("test_the_chat_icons_are_fifteen_percent_smaller_and_the_buttons_keep_their_tap_area", async () => {
     const { ICON_SIZE } = await import("../../../components/ChatIcons");
     expect(ICON_SIZE).toBeCloseTo(22 * 0.85, 1);
@@ -1566,21 +1152,10 @@ describe("a proposed save", () => {
     expect(readFileSync(new URL("../../../app/globals.css", import.meta.url), "utf8")).toMatch(/--tap:\s*2\.75rem/); // 44px, over the 40px floor
   });
 
-  it("a reply without a proposal shows no card", async () => {
-    answer(reply());
-    const screen = open();
-    await send(screen, "שלום");
-    expect(screen.find(SAVE_LABEL)).toBeUndefined();
-  });
-
-  it("test_the_message_action_sends_no_conversation_id_it_does_not_trust", async () => {
-    answer(reply());
-    await sendMessageAction([{ role: "user", content: "שאלה" }], "../bad");
-    expect(body().session_id).toBeUndefined();
-  });
-
-  it("the card styles use logical properties only", () => {
-    const css = readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
-    expect(css).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right)\s*:/m);
+  it("the chat and link styles use logical properties only", () => {
+    for (const name of ["./assistant.module.css", "../../../components/MissingSummaries.module.css"]) {
+      const css = readFileSync(new URL(name, import.meta.url), "utf8");
+      expect(css).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right)\s*:/m);
+    }
   });
 });

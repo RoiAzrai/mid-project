@@ -293,7 +293,9 @@ describe("the patient page", () => {
 });
 
 describe("the new note page", () => {
-  const renderNew = async (id = "patient-1") => renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }) }));
+  // From a link with the meeting (the tasks card or Togepy): the page reads only the patient.
+  const renderNew = async (id = "patient-1") =>
+    renderToStaticMarkup(await newModule.default({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ appointment: "2026-12-07T08:00:00Z" }) }));
 
   it("shows the title, the patient name, both fields, save and cancel", async () => {
     fetchMock.mockImplementation(async () => jsonResponse(PATIENT));

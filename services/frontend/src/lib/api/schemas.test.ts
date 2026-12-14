@@ -102,18 +102,20 @@ describe("response schemas", () => {
   });
 });
 
-describe("AssistantReply proposal", () => {
+describe("AssistantReply after decision 49", () => {
   const base = { reply: "טקסט", patient_id: null, brief: null, handbook_sources: [] };
-  const proposal = { proposal_id: "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f", card_text: "כרטיס", action: "save_summary" };
 
-  it("is null when the service sends none", async () => {
+  it("has no proposal: a field an older ai-service sends is dropped", async () => {
     const { AssistantReply } = await import("./schemas");
-    expect(AssistantReply.parse(base).proposal).toBeNull();
+    const proposal = { proposal_id: "0b6c1d4e-8f3a-4c2b-9d7e-1a2b3c4d5e6f", card_text: "כרטיס", action: "save_summary" };
+    expect(AssistantReply.parse({ ...base, proposal })).not.toHaveProperty("proposal");
   });
 
-  it("keeps a proposal and refuses an id that is not a uuid shape", async () => {
+  it("keeps the patient id and slot id of each meeting without a summary", async () => {
     const { AssistantReply } = await import("./schemas");
-    expect(AssistantReply.parse({ ...base, proposal }).proposal).toEqual(proposal);
-    expect(AssistantReply.safeParse({ ...base, proposal: { ...proposal, proposal_id: "../x" } }).success).toBe(false);
+    const item = { patient_name: "דנה", when: "יום שני, 07.12, 09:00", patient_id: "P1", slot_id: "2026-12-07T07:00:00Z" };
+    expect(AssistantReply.parse({ ...base, missing_summaries: [item] }).missing_summaries).toEqual([item]);
+    expect(AssistantReply.safeParse({ ...base, missing_summaries: [{ patient_name: "דנה", when: "x" }] }).success).toBe(false);
   });
 });
+

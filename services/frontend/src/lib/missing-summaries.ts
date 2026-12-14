@@ -16,6 +16,20 @@ export function hasSummary(notes: Note[], slotId: string): boolean {
   return notes.some((n) => n.type !== "audio" && n.appointment_id === slotId && !n.from_brief);
 }
 
+/** A meeting the new-summary page lets the therapist pick: booked, already started, with or without a summary. */
+export type MeetingChoice = { slotId: string; start: Date; missing: boolean };
+
+/**
+ * One patient's booked meetings that already started, newest first, each marked when it has no summary yet (the rule
+ * of hasSummary). A meeting that has not started is never offered: a summary is written after it.
+ */
+export function meetingChoices({ slots, notes, patientId, now }: { slots: Slot[]; notes: Note[]; patientId: string; now: Date }): MeetingChoice[] {
+  return slots
+    .filter((slot) => slot.status === "booked" && slot.patient_id === patientId && Date.parse(slot.start_time) <= now.getTime())
+    .map((slot) => ({ slotId: slot.slot_id, start: new Date(slot.start_time), missing: !hasSummary(notes, slot.slot_id) }))
+    .sort((a, b) => b.start.getTime() - a.start.getTime());
+}
+
 /** Newest first. `notes` is each patient's notes by patient id; a patient whose notes are missing is skipped, never guessed. */
 export function missingSummaries({
   slots,

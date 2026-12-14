@@ -70,7 +70,9 @@ const EXPAND = "תוכן הסיכום: סיכום א";
 
 type Screen = ReturnType<typeof mount>;
 const list = (note = view()) => mount(<PatientNotes patientId="patient-1" notes={[note]} />);
-const form = () => mount(<NoteForm patientId="patient-1" />);
+// The meeting the summary is for, as the page gives it from ?appointment= (decision 49: every summary has one).
+const MEETING = "2026-12-07T08:00:00Z";
+const form = () => mount(<NoteForm patientId="patient-1" appointmentId={MEETING} />);
 const areas = (screen: Screen) => screen.nodes().filter((n) => n.type === "textarea");
 const type = (screen: Screen, at: number, value: string) =>
   (areas(screen)[at].props.onChange as (event: object) => void)({ target: { value } });
@@ -139,7 +141,7 @@ describe("the new note screen", () => {
     const screen = form();
     type(screen, 1, "משימה");
     await submit(screen, "תוכן");
-    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({ text: "תוכן", homework: "משימה" });
+    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({ text: "תוכן", homework: "משימה", appointment_id: MEETING });
   });
 
   it("limits both fields to 20,000 characters, in the writer's direction", () => {

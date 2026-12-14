@@ -129,24 +129,13 @@ export const AssistantReply = z.object({
   handbook_sources: z.array(HandbookSource),
   // The patients the reply is about. Missing from an older ai-service.
   patients: z.array(z.object({ patient_id: z.string().refine(isPatientId), display_name: z.string().min(1) })).default([]),
-  // A proposed save, shown with Confirm and Cancel. Missing from an older ai-service.
-  proposal: z
-    .object({
-      proposal_id: z.string().regex(/^[0-9a-f-]{36}$/),
-      card_text: z.string().min(1),
-      action: z.string().min(1),
-    })
-    .nullable()
-    .default(null),
-  // Past meetings without a summary, built by ai-service from its week tool: a "write a summary" button each. Missing from an older ai-service.
+  // Past meetings without a summary, built by ai-service from a tool result: a "write a summary" link each.
+  // The ids are checked one by one in the server action (isPatientId, isSlotId): a bad one drops only its item.
   missing_summaries: z
-    .array(z.object({ patient_name: z.string().min(1), when: z.string().min(1) }))
+    .array(z.object({ patient_name: z.string().min(1), when: z.string().min(1), patient_id: z.string(), slot_id: z.string() }))
     .max(10)
     .default([]),
 });
-
-/** ai-service's answer to a confirm or a cancel of a proposal. */
-export const ActionDone = z.object({ proposal_id: z.string(), status: z.enum(["executed", "cancelled"]) });
 
 /** What a patient sees of a slot: times only. */
 export const PatientSlot = z.object({ slot_id: z.string(), start_time: z.string(), end_time: z.string() });

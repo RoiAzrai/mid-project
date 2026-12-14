@@ -8,6 +8,12 @@ export const THERAPIST_MESSAGES = {
   patientMissing: "המטופל/ת לא נמצא/ה",
   noteMissing: "הסיכום לא נמצא. הנתונים עודכנו.",
   meetingInvalid: "הפגישה שנבחרה לא זוהתה. הסיכום לא נשמר.",
+  /** Every summary belongs to one meeting: the form is not sent without one. */
+  meetingMissing: "יש לבחור את הפגישה שהסיכום שייך אליה.",
+  /** The new-summary page of a patient with no meeting that already started: nothing can be saved. */
+  noMeetings: "עדיין אין פגישה שהתקיימה עם המטופל/ת. סיכום נכתב לפגישה אחת שכבר התקיימה, ולכן אי אפשר לשמור סיכום כרגע.",
+  /** The meetings could not be read, so none can be picked. */
+  meetingsFailed: "לא הצלחנו לטעון את הפגישות, ולכן אי אפשר לבחור פגישה לסיכום. נסו שוב בעוד רגע.",
   cannotShare: "לא ניתן לשתף סיכום מסוג זה",
   emptyText: "יש למלא את תוכן הסיכום",
   generic: "אירעה שגיאה. נסו שוב.",

@@ -24,6 +24,14 @@ describe("demo notes", () => {
     expect(DEMO_NOTES.filter((n) => !n.publish)).toHaveLength(1);
   });
 
+  it("test_each_demo_note_is_linked_to_one_past_meeting_with_a_slot_id", () => {
+    // records-service refuses a new written summary without appointment_id (decision 49).
+    for (const note of DEMO_NOTES) {
+      expect(note.appointment_id).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(Date.parse(note.appointment_id)).toBeLessThan(Date.now());
+    }
+  });
+
   it("are labelled as demo data", () => {
     for (const note of DEMO_NOTES) {
       expect(note.text.startsWith("נתוני הדגמה בלבד")).toBe(true);
@@ -37,7 +45,7 @@ describe("demo notes", () => {
 
     const created = sent.filter(([, method]) => method === "POST");
     expect(created).toHaveLength(6);
-    expect(Object.keys(created[0][2] as object).sort()).toEqual(["homework", "text"]); // the service forbids more
+    expect(Object.keys(created[0][2] as object).sort()).toEqual(["appointment_id", "homework", "text"]); // the service forbids more
     const published = sent.filter(([, method]) => method === "PUT");
     expect(published.map(([path]) => path)).toEqual([
       "/patients/a/notes/n1/publish",

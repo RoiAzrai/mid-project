@@ -122,6 +122,11 @@
   font-weight: 600;
 }
 
+/* The meeting picker of a new summary: a native select, as tall as a tap target. */
+.select {
+  min-block-size: var(--tap);
+}
+
 .area {
   inline-size: 100%;
   padding-block: var(--s2);

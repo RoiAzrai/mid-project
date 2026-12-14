@@ -76,11 +76,14 @@ async function createDemoData() {
     const published = await records(`/patients/${first.patient_id}/notes`, "POST", {
       text: "סיכום בדוי: שוחחנו על שגרת שינה ועל טכניקת נשימה לפני השינה.",
       homework: "לתרגל נשימה 4-7-8 בכל ערב ולרשום ביומן שינה.",
+      // Every summary belongs to one meeting: a fixed past slot id (format only; it is not booked).
+      appointment_id: "2026-11-22T07:00:00Z",
     });
     await records(`/patients/${first.patient_id}/notes/${published.note_id}/publish`, "PUT", { published: true });
     await records(`/patients/${first.patient_id}/notes`, "POST", {
       text: "הערה פרטית בדויה של המטפל/ת: לבדוק בפגישה הבאה את יומן השינה.",
       homework: null,
+      appointment_id: "2026-11-29T07:00:00Z",
     });
   }
 

@@ -15,6 +15,8 @@ vi.mock("next/navigation", () => ({
 const { createNoteAction, deleteNoteAction, editNoteAction, publishNoteAction } = await import("./actions");
 
 const NOTE_ID = "20261207T080000000000Z-0123456789abcdef";
+/** The meeting every new summary belongs to (decision 49). */
+const MEETING = "2026-12-07T08:00:00Z";
 const NOTE = {
   note_id: NOTE_ID,
   patient_id: "patient-1",
@@ -58,18 +60,24 @@ afterEach(() => {
 
 describe("writing a note", () => {
   it("posts the text and the trimmed homework with the therapist's token, and returns no note text", async () => {
-    const result = await createNoteAction("patient-1", { text: "  SECRET-TEXT \n", homework: "  לתרגל  " });
+    const result = await createNoteAction("patient-1", { text: "  SECRET-TEXT \n", homework: "  לתרגל  ", appointmentId: MEETING });
     expect(result).toEqual({ ok: true });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://records.test:8002/patients/patient-1/notes");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe(`Bearer ${token}`);
-    expect(sent()).toEqual({ text: "SECRET-TEXT", homework: "לתרגל" });
+    expect(sent()).toEqual({ text: "SECRET-TEXT", homework: "לתרגל", appointment_id: MEETING });
   });
 
   it("test_create_note_action_sends_a_valid_appointment_id", async () => {
     await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: "2026-12-07T08:00:00Z" });
     expect(sent()).toEqual({ text: "x", homework: null, appointment_id: "2026-12-07T08:00:00Z" });
+  });
+
+  it.each([undefined, ""])("test_create_note_action_without_a_meeting_says_to_choose_one_and_calls_nothing (%j)", async (appointmentId) => {
+    const result = await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: appointmentId as never });
+    expect(result).toEqual({ ok: false, message: "יש לבחור את הפגישה שהסיכום שייך אליה." });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each(["tomorrow", "2026-12-07", "../x", 5, null])("test_create_note_action_refuses_a_bad_appointment_id_%j_without_calling_the_service", async (appointmentId) => {
@@ -85,37 +93,37 @@ describe("writing a note", () => {
   });
 
   it.each(["", "   \n "])("sends null for empty homework (%j)", async (homework) => {
-    await createNoteAction("patient-1", { text: "x", homework });
+    await createNoteAction("patient-1", { text: "x", homework, appointmentId: MEETING });
     expect(sent().homework).toBeNull();
   });
 
   it.each(["", "  \n", undefined])("refuses empty text (%j) without calling the service", async (text) => {
-    const result = await createNoteAction("patient-1", { text: text as string, homework: "" });
+    const result = await createNoteAction("patient-1", { text: text as string, homework: "", appointmentId: MEETING });
     expect(result).toEqual({ ok: false, message: "יש למלא את תוכן הסיכום" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("refuses a bad patient id without calling the service", async () => {
-    const result = await createNoteAction("../patient-2", { text: "x", homework: "" });
+    const result = await createNoteAction("../patient-2", { text: "x", homework: "", appointmentId: MEETING });
     expect(result).toEqual({ ok: false, message: "המטופל/ת לא נמצא/ה" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   // Named: the patient id comes only from the validated route param, never from the form's data.
   it("takes the patient id from the route param only", async () => {
-    await createNoteAction("patient-1", { text: "x", homework: "", patient_id: "patient-2" } as never);
+    await createNoteAction("patient-1", { text: "x", homework: "", appointmentId: MEETING, patient_id: "patient-2" } as never);
     expect(fetchMock.mock.calls[0][0]).toBe("http://records.test:8002/patients/patient-1/notes");
-    expect(Object.keys(sent())).toEqual(["text", "homework"]);
+    expect(Object.keys(sent())).toEqual(["text", "homework", "appointment_id"]);
   });
 
   it("401 goes to /login", async () => {
     fetchMock.mockResolvedValue(jsonResponse({}, 401));
-    await expect(createNoteAction("patient-1", { text: "x", homework: "" })).rejects.toMatchObject({ url: "/login?error=expired" });
+    await expect(createNoteAction("patient-1", { text: "x", homework: "", appointmentId: MEETING })).rejects.toMatchObject({ url: "/login?error=expired" });
   });
 
   it.each(MESSAGES)("%i maps to a fixed Hebrew message, never the service's body", async (status, message) => {
     fetchMock.mockResolvedValue(jsonResponse({ detail: "RAW-BODY SECRET-TEXT" }, status));
-    expect(await createNoteAction("patient-1", { text: "SECRET-TEXT", homework: "" })).toEqual({ ok: false, message });
+    expect(await createNoteAction("patient-1", { text: "SECRET-TEXT", homework: "", appointmentId: MEETING })).toEqual({ ok: false, message });
     for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
   });
 });
