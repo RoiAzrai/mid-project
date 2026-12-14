@@ -53,6 +53,8 @@ class Services:
         self.fail: dict[str, int | Exception] = {}
         self.requests: list[httpx.Request] = []
         self.saved: list[dict] = []
+        # The notes written with POST /patients/{id}/notes, with the token that wrote them.
+        self.created_notes: list[dict] = []
         self.transport = httpx.MockTransport(self._handle)
 
     def calls(self) -> list[str]:
@@ -96,6 +98,11 @@ class Services:
             return httpx.Response(403, json={"detail": "Forbidden"})
         if not suffix:
             return httpx.Response(200, json=self._patient(patient_id, own[patient_id]))
+        if suffix == "notes" and request.method == "POST":
+            self.created_notes.append(
+                {"token": token, "patient_id": patient_id, **json.loads(request.content)}
+            )
+            return httpx.Response(201, json={"note_id": "created"})
         if suffix == "notes":
             if patient_id in self.patient_notes:
                 return httpx.Response(200, json=self.patient_notes[patient_id])

@@ -73,6 +73,7 @@ def test_the_therapist_gets_the_assistants_reply(monkeypatch):
         "brief": None,
         "handbook_sources": [],
         "patients": [],
+        "proposal": None,
     }
     assert bedrock.assistant.calls[0]["messages"] == [
         {"role": "user", "content": [{"text": MESSAGE_MARKER}]}

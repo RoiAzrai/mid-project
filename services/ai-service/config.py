@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     assistant_next_appointment_days: int = Field(30, gt=0)
     # Wave 2: the DynamoDB table of the assistant's pending proposals and action log.
     assistant_actions_table: str | None = None
+    # How long a proposal waits for the confirm button. The row is read as expired after this, even
+    # while DynamoDB's TTL has not removed it yet.
+    assistant_proposal_ttl_seconds: int = Field(900, gt=0)
     # The clinic handbook from records-service: the secret both ways, and the limits on a set of documents.
     handbook_service_secret: SecretStr | None = None
     handbook_fetch_timeout_seconds: float = Field(5, gt=0)

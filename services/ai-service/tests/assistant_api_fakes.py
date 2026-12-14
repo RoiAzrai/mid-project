@@ -53,7 +53,7 @@ class Bedrock(FakeBedrockRuntime):
 
 
 def make_assistant(
-    monkeypatch, *, bedrock=None, backend: Services | None = None, exporter=None, **env
+    monkeypatch, *, bedrock=None, backend: Services | None = None, exporter=None, actions_table=None, **env
 ) -> TestClient:
     """A configured app. A value of None removes a setting."""
     for key, value in {**APP_ENV, **env}.items():
@@ -68,5 +68,6 @@ def make_assistant(
             span_exporter=exporter,
             records_transport=backend.transport,
             appointments_transport=backend.transport,
+            actions_table=actions_table,
         )
     )

@@ -653,8 +653,9 @@ def _run_all(setup: Setup, token: str) -> list:
 def test_the_assistant_has_these_ten_tools():
     public = {name for name in vars(AssistantTools) if not name.startswith("_")}
     # Not tools, and never offered to the model: the number check reads handbook_versions, and
-    # patients_named fills the reply's list of patients.
-    assert public - {"handbook_versions", "patients_named"} == set(TOOLS)
+    # patients_named fills the reply's list of patients and find_patient
+    # resolves the patient of a proposal.
+    assert public - {"handbook_versions", "patients_named", "find_patient"} == set(TOOLS)
 
 
 def test_tools_take_no_therapist_id():

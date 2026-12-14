@@ -1,0 +1,142 @@
+"""POST /assistant/actions/{proposal_id}/confirm and /cancel, for the therapist who owns the proposal.
+
+There is no model here. The therapist's button is the only way a proposal runs, and it runs at
+most once: the confirm is one conditional update, and the save follows only if that update held.
+
+Statuses. 200 success (2xx); 401 not logged in and 403 not a therapist (4xx client errors); 404 no
+such proposal under this therapist or this session (4xx); 409 already confirmed, cancelled,
+replaced or expired, or its parameters do not match their hash (4xx); 403 or 401 again when
+records-service refuses the save, and 409 when it answers 409 (4xx); 502 anything else that
+fails, in DynamoDB or in records-service (5xx server error). A 4xx is never retried. Nothing here
+logs a request or response body, or the text of a proposal.
+"""
+
+import logging
+import uuid
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from assistant_actions import (
+    ACTION_SAVE_SUMMARY,
+    SESSION_ID,
+    ActionsError,
+    ActionStore,
+    Conflict,
+    NotFound,
+    Proposal,
+    SaveSummaryParams,
+    params_hash,
+)
+from auth import Principal, require_role
+from records_client import RecordsClient, RecordsError
+
+logger = logging.getLogger(__name__)
+
+# What the therapist is told when the save did not happen. Fixed text: never a service's answer.
+SAVE_FORBIDDEN = "אין הרשאה לשמור את הסיכום אצל המטופל/ת הזה/זו. לא נשמר דבר."
+SAVE_CONFLICT = "הסיכום לא נשמר כי הרשומה מתנגשת עם רשומה קיימת. אפשר לבקש הצעה חדשה."
+SAVE_FAILED = "השמירה נכשלה ולא נשמר דבר. אפשר לבקש הצעה חדשה."
+NOT_AVAILABLE = "השמירה לא זמינה כרגע."
+
+
+class ActionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # The conversation id the proposal was made under.
+    session_id: str = Field(pattern=f"^{SESSION_ID.pattern}$")
+
+
+class Done(BaseModel):
+    proposal_id: str
+    status: str
+
+
+def _proposal(request: Request, principal: Principal, proposal_id: str, body: ActionBody) -> Proposal:
+    """The therapist's own proposal of this conversation. Anything else is 404."""
+    actions: ActionStore = request.app.state.actions
+    if not actions.configured:
+        raise HTTPException(502, NOT_AVAILABLE)
+    try:
+        uuid.UUID(proposal_id)
+        return actions.get(principal.therapist_id, proposal_id, body.session_id)
+    except (ValueError, NotFound):
+        raise HTTPException(404, "Not found") from None
+    except ActionsError:
+        raise HTTPException(502, NOT_AVAILABLE) from None
+
+
+def _save_error(status: int | None) -> HTTPException:
+    if status == 401:
+        return HTTPException(401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
+    if status == 403:
+        return HTTPException(403, SAVE_FORBIDDEN)
+    if status == 409:
+        return HTTPException(409, SAVE_CONFLICT)
+    return HTTPException(502, SAVE_FAILED)
+
+
+def add_confirm_routes(app: FastAPI) -> None:
+    def token_of(request: Request) -> str:
+        # require_role has already verified the header.
+        return request.headers["authorization"].split(" ", 1)[1]
+
+    @app.post("/assistant/actions/{proposal_id}/confirm")
+    def confirm(
+        proposal_id: str,
+        body: ActionBody,
+        request: Request,
+        principal: Principal = Depends(require_role("therapist")),
+    ) -> Done:
+        actions: ActionStore = request.app.state.actions
+        proposal = _proposal(request, principal, proposal_id, body)
+        # A stored proposal that does not hold valid parameters is never run.
+        params = proposal.params
+        try:
+            valid = SaveSummaryParams.model_validate(params)
+        except ValueError:
+            raise HTTPException(409, "Conflict") from None
+        if proposal.action != ACTION_SAVE_SUMMARY or proposal.status != "pending":
+            raise HTTPException(409, "Conflict")
+        if params_hash(params) != proposal.params_hash:
+            raise HTTPException(409, "Conflict")
+        try:
+            actions.confirm(proposal)  # 409 for the second press: the condition holds once
+        except Conflict:
+            raise HTTPException(409, "Conflict") from None
+        except ActionsError:
+            raise HTTPException(502, NOT_AVAILABLE) from None
+        records: RecordsClient = request.app.state.records
+        try:
+            records.create_summary_note(token_of(request), valid.patient_id, valid.text, valid.homework)
+        except RecordsError as exc:
+            _finish(actions, proposal, "failed")
+            logger.warning("Assistant save failed: service_status=%s", exc.status)
+            raise _save_error(exc.status) from None
+        _finish(actions, proposal, "executed")
+        return Done(proposal_id=proposal.proposal_id, status="executed")
+
+    @app.post("/assistant/actions/{proposal_id}/cancel")
+    def cancel(
+        proposal_id: str,
+        body: ActionBody,
+        request: Request,
+        principal: Principal = Depends(require_role("therapist")),
+    ) -> Done:
+        actions: ActionStore = request.app.state.actions
+        proposal = _proposal(request, principal, proposal_id, body)
+        try:
+            actions.cancel(proposal)
+        except Conflict:
+            raise HTTPException(409, "Conflict") from None
+        except ActionsError:
+            raise HTTPException(502, NOT_AVAILABLE) from None
+        return Done(proposal_id=proposal.proposal_id, status="cancelled")
+
+
+def _finish(actions: ActionStore, proposal: Proposal, status: str) -> None:
+    """If this fails the row stays "confirmed": the save is never run a second time."""
+    try:
+        actions.finish(proposal, status)
+    except (ActionsError, Conflict):
+        logger.warning("Assistant could not record the result of a proposal")
