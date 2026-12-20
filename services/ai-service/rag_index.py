@@ -121,6 +121,13 @@ class PatientRecordsIndex:
         self._embedder = embedder
         self._store = store if store is not None else InMemoryVectorStore()
         self._patients: dict[str, dict[str, _IndexedNote]] = {}
+        # One lock per patient: a sync of one patient never waits for another's.
+        self._patient_locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def _lock_of(self, patient_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._patient_locks.setdefault(patient_id, threading.Lock())
 
     @property
     def _chunker(self) -> str:
@@ -132,9 +139,14 @@ class PatientRecordsIndex:
 
         Only a chunk with no stored vector of the same text, model and chunker is embedded, and a
         stored vector that matches no chunk is dropped. Everything is embedded before the store or
-        the text changes, so a failure changes nothing.
+        the text changes, so a failure changes nothing. The store and the text change together, under
+        the patient's lock, so two syncs of one patient cannot leave them from different notes.
         """
-        model_id, chunker = self._embedder.model_id, self._chunker
+        with self._lock_of(patient_id):
+            self._sync(patient_id, notes)
+
+    def _sync(self, patient_id: str, notes: list[Note]) -> None:
+        model_id, chunker = self._embedder.model_id or "", self._chunker
         known = {
             (c.note_id, c.text_sha256): c
             for c in self._store.patient_chunks(patient_id)
@@ -233,7 +245,9 @@ class HandbookIndex:
     """The clinic handbook in memory. A new set is built aside and swapped in with one assignment,
     so a set that fails (bad text, too many sections, the model down) leaves the old index in place.
     The vector of a section is kept in the store by the hash of its text, with the model id, so an
-    unchanged section is not embedded again, not even after a restart. The search itself stays here.
+    unchanged section is not embedded again. After a restart that holds only with a durable store
+    (Postgres, a later stage): with RAG_STORE=memory a restart embeds every section again. The search
+    itself stays here.
     """
 
     def __init__(
@@ -306,7 +320,7 @@ class HandbookIndex:
 
     def _build(self, documents: list[HandbookDocument], origin: str) -> _Built:
         chunks = parse_documents(documents, self._limits)  # every check passes before any embedding
-        model_id = self._embedder.model_id
+        model_id = self._embedder.model_id or ""
         known = {
             s.text_sha256: s.vector
             for s in self._store.handbook_sections()

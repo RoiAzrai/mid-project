@@ -4,6 +4,7 @@ it, both the store itself and the indexes built on it. Synthetic text only."""
 import dataclasses
 import json
 import logging
+import threading
 
 import pytest
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
@@ -94,7 +95,7 @@ def test_the_handbook_collection_is_separate_from_the_patients(store):
     assert store.handbook_sections() == []
 
 
-def test_a_stored_chunk_has_no_text_field(store):
+def test_a_stored_chunk_has_no_text_field():
     assert {f.name for f in dataclasses.fields(StoredChunk)} == {
         "note_id", "chunk_no", "text_sha256", "model_id", "chunker", "vector",
     }  # fmt: skip
@@ -188,6 +189,96 @@ def test_changed_text_re_embeds_only_that_chunk(store, monkeypatch):
     assert len(store.patient_chunks("P1")) == chunks
 
 
+def test_text_added_at_the_start_shifts_the_chunk_numbers_and_reuses_the_chunks_by_hash(store, monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_CHARS", "40")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_CHARS", "10")
+    words = [f"w{number:03d}" for number in range(30)]
+    embedder = FakeEmbedder()
+    index = records(store, embedder)
+    index.sync("P1", [note(text=" ".join(words))])
+    before = {c.chunk_no: c.text_sha256 for c in store.patient_chunks("P1")}
+    assert len(before) > 2
+    embedder.calls.clear()
+
+    # Six 4-letter words are exactly one chunk step, so every old chunk comes back one number later.
+    prefix = [f"p{number:03d}" for number in range(6)]
+    index.sync("P1", [note(text=" ".join(prefix + words), updated_at="2026-12-02T07:00:00Z")])
+
+    after = {c.chunk_no: c.text_sha256 for c in store.patient_chunks("P1")}
+    assert len(embedder.calls) == 1 and "p000" in embedder.calls[0]
+    assert sorted(after) == list(range(1, len(before) + 2))
+    assert {number + 1: digest for number, digest in before.items()}.items() <= after.items()
+
+
+class _GatedEmbedder(FakeEmbedder):
+    """Holds each embed call until released, and says when one is inside."""
+
+    def __init__(self):
+        super().__init__()
+        self.inside = threading.Semaphore(0)
+        self.release = threading.Event()
+
+    def embed(self, text):
+        self.inside.release()
+        assert self.release.wait(timeout=10)
+        return super().embed(text)
+
+
+def _sync_in_thread(index, patient_id, number, errors):
+    def run():
+        try:
+            index.sync(patient_id, [note(number, f"{SLEEP} {patient_id} {number}")])
+        except BaseException as exc:  # the thread must report it, not die quietly
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def test_two_syncs_of_one_patient_run_one_after_the_other_and_end_consistent(store):
+    embedder = _GatedEmbedder()
+    index = records(store, embedder)
+    errors: list[BaseException] = []
+
+    first = _sync_in_thread(index, "P1", 1, errors)
+    assert embedder.inside.acquire(timeout=5)  # the first sync is inside its embedding
+    second = _sync_in_thread(index, "P1", 2, errors)
+    # The second must wait for the patient's lock: it does not reach the embedder.
+    assert not embedder.inside.acquire(timeout=0.5)
+    embedder.release.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert errors == []
+    stored = {c.note_id for c in store.patient_chunks("P1")}
+    assert stored == {r.note_id for r in index.notes("P1")} == {note(2).note_id}
+    assert len(found(index)) == 1
+
+
+def test_a_sync_of_another_patient_does_not_wait_for_it(store):
+    embedder = _GatedEmbedder()
+    index = records(store, embedder)
+    errors: list[BaseException] = []
+
+    first = _sync_in_thread(index, "P1", 1, errors)
+    assert embedder.inside.acquire(timeout=5)
+    second = _sync_in_thread(index, "P2", 1, errors)
+    assert embedder.inside.acquire(timeout=5)  # P2 reached the embedder while P1 is still inside
+    embedder.release.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert errors == []
+    assert len(store.patient_chunks("P1")) == len(store.patient_chunks("P2")) == 1
+
+
+def test_different_patients_have_different_locks(store):
+    index = records(store)
+    assert index._lock_of("P1") is index._lock_of("P1")
+    assert index._lock_of("P1") is not index._lock_of("P2")
+
+
 def test_a_note_with_the_same_text_is_not_embedded_again_even_if_it_was_touched(store):
     embedder = FakeEmbedder()
     index = records(store, embedder)
@@ -251,6 +342,9 @@ def test_a_failed_sync_leaves_the_store_as_it_was(store):
 
 
 def test_no_note_text_is_stored(store, tmp_path):
+    # This reads the store only through the protocol's dataclasses, which have no text field, so it
+    # cannot see a column the store keeps on the side. A check of the raw rows is deferred to Stage B
+    # (Postgres), decision 52.
     secret = f"{SLEEP} synthetic-note-text-never-store"
     homework = "synthetic-homework-never-store"
     embedder = FakeEmbedder()
@@ -265,7 +359,6 @@ def test_no_note_text_is_stored(store, tmp_path):
 
     assert everything.count("never-store") == 0
     assert SLEEP not in everything
-    assert "never-store" not in repr(store.patient_chunks("P1")) + repr(store.handbook_sections())
 
 
 def test_no_log_line_contains_text(store, tmp_path, caplog):
@@ -314,7 +407,6 @@ def test_a_handbook_set_that_drops_a_section_drops_its_vector(store, tmp_path):
     index = handbook(tmp_path, store, embedder)
     index.search([SLEEP])
 
-    (tmp_path / "sample.md").write_text(HEADER + f"## {SLEEP}\nתוכן\n", encoding="utf-8")
     index.replace(
         [
             HandbookDocument(
