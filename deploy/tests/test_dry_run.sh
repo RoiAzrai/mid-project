@@ -260,7 +260,7 @@ check "app.env.ec2 and .env.example name the assistant actions table, the one in
 check "app.env.ec2 holds no secret or bucket" bash -c "! grep -Eq '^(DEV_JWT_SECRET|FILES_BUCKET|SUMMARY_SERVICE_SECRET|LANGFUSE_PUBLIC_KEY|LANGFUSE_SECRET_KEY)=' '$DEPLOY/app.env.ec2'"
 
 # M7: the recording flow's settings, on the instance and in the Compose example.
-for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" \
+for line in "AI_URL=http://ai:8003" "PROCESSING_INDEX=processing-index" "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-haiku-5-5" \
   "TRANSCRIBE_JOB_PREFIX=therabrief-" "LANGFUSE_HOST=https://us.cloud.langfuse.com" "LANGFUSE_LOG_CONTENT=true"; do
   check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
   check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
@@ -698,23 +698,23 @@ deploy 40-iam.sh empty 1
 check "40-iam warns when the chat model differs from the one the app calls" out_has "differs from BEDROCK_CHAT_MODEL_ID in app.env.ec2"
 check "40-iam warns when the embedding model differs from the one the app calls" \
   out_has "differs from BEDROCK_EMBEDDING_MODEL_ID in app.env.ec2"
-iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-haiku-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 1
 check "40-iam does not warn when they match" bash -c "grep -q 'IAM done' '$TMP/out' && ! grep -q 'differs from' '$TMP/out'"
 rm -f "$TMP/policy.out"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
 check "40-iam allows invoking the models the app calls, the embedding model included" bedrock_resources \
-  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-sonnet-5-5" \
-  "$FM/anthropic.claude-sonnet-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5" \
-  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5" "$FM/amazon.titan-embed-text-v2:0"
-iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-sonnet-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" \
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-haiku-5-5" \
+  "$FM/anthropic.claude-haiku-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-5-5" \
+  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-5-5" "$FM/amazon.titan-embed-text-v2:0"
+iam_env "BEDROCK_CHAT_MODEL_ID=us.anthropic.claude-haiku-5-5" "BEDROCK_PROFILE_REGIONS='us-east-2 us-west-2'" \
   "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0" "BEDROCK_FALLBACK_CHAT_MODEL_ID=amazon.nova-pro-v1:0"
 rm -f "$TMP/policy.out"
 DEPLOY_ENV="$TMP/iam.env" deploy 40-iam.sh empty 0
 check "40-iam keeps the fallback chat model allowed next to the new one (rollback is one app setting)" bedrock_resources \
-  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-sonnet-5-5" \
-  "$FM/anthropic.claude-sonnet-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5" \
-  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5" "$FM/amazon.titan-embed-text-v2:0" \
+  "arn:aws:bedrock:us-east-1:$ACCT:inference-profile/us.anthropic.claude-haiku-5-5" \
+  "$FM/anthropic.claude-haiku-5-5" "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-5-5" \
+  "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-5-5" "$FM/amazon.titan-embed-text-v2:0" \
   "$FM/amazon.nova-pro-v1:0"
 iam_refuses "a fallback chat model that is a pattern" "BEDROCK_FALLBACK_CHAT_MODEL_ID='amazon.*'"
 

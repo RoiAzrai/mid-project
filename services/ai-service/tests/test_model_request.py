@@ -281,3 +281,44 @@ def test_a_sonnet_5_stop_at_max_tokens_still_fails_the_summary():
     assert len(client.calls) == 1  # a cut-off answer is not a skipped tool
     with pytest.raises(InvalidOutput):
         parse_summary(response)
+
+
+# --- Claude Haiku 5.5 (decision 53): no temperature, everything else as for Nova -------------------
+
+from model_request import tool_is_forced, with_tool_retry  # noqa: E402
+
+HAIKU_5 = ["us.anthropic.claude-haiku-5-5", "anthropic.claude-haiku-5-5", "global.anthropic.claude-haiku-5-5"]
+HAIKU_4_5 = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+@pytest.mark.parametrize("model_id", HAIKU_5)
+def test_haiku_5_loses_only_the_temperature_and_keeps_the_forced_tool(model_id):
+    original = request()
+    sent = converse_request(model_id, original)
+    assert sent["inferenceConfig"] == {"maxTokens": 100}
+    assert sent["toolConfig"] == FORCED
+    assert "additionalModelRequestFields" not in sent
+    assert original == request()
+
+
+@pytest.mark.parametrize("model_id", HAIKU_5)
+def test_haiku_5_is_forced_and_is_called_once(model_id):
+    assert tool_is_forced(model_id)
+    seen = []
+
+    def call(messages):
+        seen.append(messages)
+        return TEXT_ONLY.copy()
+
+    assert with_tool_retry(model_id, call, [{"role": "user", "content": [{"text": "q"}]}])["tool_retries"] == 0
+    assert len(seen) == 1
+
+
+def test_haiku_4_5_is_not_matched_and_keeps_the_plain_form():
+    assert converse_request(HAIKU_4_5, request()) == request()
+    assert tool_is_forced(HAIKU_4_5)
+
+
+def test_the_sonnet_and_nova_forms_are_not_changed_by_the_haiku_form():
+    assert "toolChoice" not in converse_request(SONNET, request())["toolConfig"]
+    assert converse_request(NOVA, request()) == request()

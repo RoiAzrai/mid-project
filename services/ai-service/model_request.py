@@ -1,7 +1,10 @@
 """What a Converse request may carry, by model. Everything else about the request is the same for every
-model. Amazon Nova works by changing BEDROCK_CHAT_MODEL_ID alone. Another model family that needs the
-Sonnet 5.5 form (no temperature, no forced tool choice) must also match _NO_SAMPLING; an ID that does not
-match, such as an ARN, gets the Nova form.
+model. There are three forms:
+- The Nova form (any ID that matches neither pattern, such as an ARN): temperature and a forced tool.
+- The Sonnet 5.5 form (_NO_SAMPLING): no temperature, no forced tool choice, lowest thinking.
+- The Haiku 5 form (_NO_TEMPERATURE, decision 53): no temperature, everything else as for Nova.
+Amazon Nova works by changing BEDROCK_CHAT_MODEL_ID alone. Another model that needs one of the other
+forms must match its pattern.
 
 Claude Sonnet 5.5 rejects (HTTP 400) a temperature, a forced tool choice and thinking "disabled", and it
 thinks by default. For it the request drops the temperature and the forced choice, and asks for the
@@ -18,10 +21,19 @@ logger = logging.getLogger(__name__)
 
 # The foundation model ID or a geographic inference profile of it (us., eu., ...).
 _NO_SAMPLING = re.compile(r"^(?:[a-z]{2,6}\.)?anthropic\.claude-sonnet-5(?:-|$)")
+# Claude Haiku 5 rejects a temperature (HTTP 400 "temperature is deprecated for this model") and accepts
+# a forced tool choice. The foundation model ID or a geographic or global inference profile of it.
+_NO_TEMPERATURE = re.compile(r"^(?:[a-z]{2,6}\.)?anthropic\.claude-haiku-5(?:-|$)")
 
 
 def converse_request(model_id: str, request: dict) -> dict:
-    """`request` as it is for Amazon Nova; for a model in _NO_SAMPLING, the form that model accepts."""
+    """`request` as it is for Amazon Nova; for a model in _NO_SAMPLING or _NO_TEMPERATURE, its form."""
+    if _NO_TEMPERATURE.match(model_id):
+        adapted = dict(request)
+        adapted["inferenceConfig"] = {
+            key: value for key, value in request["inferenceConfig"].items() if key != "temperature"
+        }
+        return adapted
     if not _NO_SAMPLING.match(model_id):
         return request
     adapted = dict(request)
