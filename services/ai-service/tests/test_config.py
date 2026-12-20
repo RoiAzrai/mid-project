@@ -251,3 +251,48 @@ def test_chunk_overlap_not_smaller_than_chunk_size_stops_startup(monkeypatch, ov
 def test_chunk_overlap_just_below_chunk_size_starts(monkeypatch):
     set_env(monkeypatch, RAG_CHUNK_CHARS="50", RAG_CHUNK_OVERLAP_CHARS="49")
     assert create_app().state.settings.rag_chunk_overlap_chars == 49
+
+
+# RAG store and embedding size
+
+
+def test_missing_rag_store_stops_startup(monkeypatch):
+    monkeypatch.delenv("RAG_STORE")
+    with startup_error("RAG_STORE: Field required"):
+        create_app()
+
+
+@pytest.mark.parametrize("value", ["", "Memory", "sqlite", "dynamodb"])
+def test_unknown_rag_store_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("RAG_STORE", value)
+    with startup_error("RAG_STORE"):
+        create_app()
+
+
+def test_rag_store_postgres_is_valid_but_not_built_yet(monkeypatch):
+    monkeypatch.setenv("RAG_STORE", "postgres")
+    with pytest.raises(RuntimeError, match="not built yet"):
+        create_app()
+
+
+def test_embedding_dimensions_default_to_titan_v2(monkeypatch):
+    monkeypatch.delenv("EMBEDDING_DIMENSIONS")
+    assert create_app().state.settings.embedding_dimensions == 1024
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc"])
+def test_a_bad_embedding_dimension_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", value)
+    with startup_error("EMBEDDING_DIMENSIONS"):
+        create_app()
+
+
+def test_titan_v2_with_another_dimension_stops_startup(monkeypatch):
+    set_env(monkeypatch, BEDROCK_EMBEDDING_MODEL_ID="amazon.titan-embed-text-v2:0", EMBEDDING_DIMENSIONS="512")
+    with startup_error("EMBEDDING_DIMENSIONS must be 1024 for Titan"):
+        create_app()
+
+
+def test_titan_v2_with_its_own_dimension_starts(monkeypatch):
+    set_env(monkeypatch, BEDROCK_EMBEDDING_MODEL_ID="amazon.titan-embed-text-v2:0", EMBEDDING_DIMENSIONS="1024")
+    assert create_app().state.settings.embedding_dimensions == 1024

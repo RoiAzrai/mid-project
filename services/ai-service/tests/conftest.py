@@ -44,6 +44,8 @@ SETTING_KEYS = (
     "SERVICE_TIMEOUT_SECONDS",
     "SERVICE_MAX_TRIES",
     "BEDROCK_EMBEDDING_MODEL_ID",
+    "RAG_STORE",
+    "EMBEDDING_DIMENSIONS",
     "RAG_CHUNK_CHARS",
     "RAG_CHUNK_OVERLAP_CHARS",
     "RAG_RECORDS_TOP_K",
@@ -72,6 +74,9 @@ DEV_ENV = {
     "AUTH_ISSUER": "therabrief-dev",
     "AUTH_AUDIENCE": "therabrief-dev",
     "DEV_JWT_SECRET": DEV_SECRET,
+    "RAG_STORE": "memory",
+    # The fake embeddings of the tests have 3 numbers, not Titan's 1024.
+    "EMBEDDING_DIMENSIONS": "3",
 }
 COGNITO_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TEST"
 COGNITO_ENV = {
@@ -79,6 +84,7 @@ COGNITO_ENV = {
     "AUTH_MODE": "cognito",
     "AUTH_ISSUER": COGNITO_ISSUER,
     "AUTH_AUDIENCE": "test-app-client-id",
+    "RAG_STORE": "memory",
 }
 KID = "test-kid-1"
 # scripts/local/env.sh points AWS clients at a local moto. Tests never inherit that.

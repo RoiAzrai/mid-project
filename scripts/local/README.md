@@ -30,7 +30,7 @@ ai-service is needed only for the pre-session brief button. There is no Bedrock 
    ```
    This writes `services/records-service/.env`, `services/appointments-service/.env`, `services/ai-service/.env` and `services/frontend/.env` with one new random `DEV_JWT_SECRET` (mode 600, gitignored). It refuses to overwrite: if any of the four exists, it writes nothing.
 
-   Made your `.env` files before M5? Move all of them aside and run it again. Or keep them, add `AI_URL=http://localhost:8003` to `services/frontend/.env`, and write `services/ai-service/.env` yourself: the same `APP_ENV`, `AUTH_*` and `DEV_JWT_SECRET` lines as the others, plus `RECORDS_URL=http://localhost:8002`, `APPOINTMENTS_URL=http://localhost:8001` and `BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0`. Don't set `AWS_REGION` there: without it ai-service can't call a model.
+   Made your `.env` files before M5? Move all of them aside and run it again. Or keep them, add `AI_URL=http://localhost:8003` to `services/frontend/.env`, and write `services/ai-service/.env` yourself: the same `APP_ENV`, `AUTH_*` and `DEV_JWT_SECRET` lines as the others, plus `RECORDS_URL=http://localhost:8002`, `APPOINTMENTS_URL=http://localhost:8001` and `BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0` and `RAG_STORE=memory` (required since decision 52; without it ai-service does not start). Don't set `AWS_REGION` there: without it ai-service can't call a model.
 
    Made your `.env` files before M4.5 step 2a? Add `DEV_USERS_FILE=.dev-users.json` to `services/frontend/.env` (the frontend refuses to start in dev without it).
 

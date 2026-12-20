@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     service_timeout_seconds: float = Field(10, gt=0)
     service_max_tries: int = Field(2, gt=0)
     bedrock_embedding_model_id: str | None = None
+    # Where the RAG vectors are kept. No default: a missing key stops startup. "postgres" is
+    # accepted here but not built yet (vector_store.build_vector_store refuses it).
+    rag_store: Literal["memory", "postgres"]
+    # The length of an embedding. 1024 is what Titan V2 returns. The embedder refuses any other.
+    embedding_dimensions: int = Field(1024, gt=0)
     rag_chunk_chars: int = Field(800, gt=0)
     rag_chunk_overlap_chars: int = Field(100, ge=0)
     rag_records_top_k: int = Field(8, gt=0)
@@ -98,6 +103,13 @@ class Settings(BaseSettings):
     def check_chunking(self) -> "Settings":
         if self.rag_chunk_overlap_chars >= self.rag_chunk_chars:
             raise ValueError("RAG_CHUNK_OVERLAP_CHARS must be smaller than RAG_CHUNK_CHARS")
+        return self
+
+    @model_validator(mode="after")
+    def check_embedding_dimensions(self) -> "Settings":
+        titan_v2 = (self.bedrock_embedding_model_id or "").startswith("amazon.titan-embed-text-v2")
+        if titan_v2 and self.embedding_dimensions != 1024:
+            raise ValueError("EMBEDDING_DIMENSIONS must be 1024 for Titan Text Embeddings V2")
         return self
 
     @model_validator(mode="after")

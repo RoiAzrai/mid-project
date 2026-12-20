@@ -21,6 +21,7 @@ class _Answer(BaseModel):
 class Embedder:
     def __init__(self, settings: Settings, client=None):
         self.model_id = settings.bedrock_embedding_model_id
+        self.dimensions = settings.embedding_dimensions
         self.client = None
         if settings.aws_region and self.model_id:
             self.client = client or boto3.client(
@@ -40,7 +41,10 @@ class Embedder:
             response = self.client.invoke_model(
                 modelId=self.model_id, body=json.dumps({"inputText": text})
             )
-            return _Answer.model_validate_json(response["body"].read()).embedding
+            embedding = _Answer.model_validate_json(response["body"].read()).embedding
         except (BotoCoreError, ClientError, ValidationError) as exc:
             # The original can quote the request or the answer, so only its type goes on.
             raise EmbeddingError(type(exc).__name__) from None
+        if len(embedding) != self.dimensions:
+            raise EmbeddingError("DimensionMismatch")
+        return embedding
