@@ -115,7 +115,7 @@ flowchart LR
 |---|---|
 | Backend | Python 3.12, uv, FastAPI, boto3, LangGraph, Langfuse |
 | Frontend | Next.js 16, React 19, zod, CSS Modules (logical properties) |
-| AI | Bedrock `us.anthropic.claude-sonnet-5-5` (Claude Sonnet 5.5) and `amazon.titan-embed-text-v2:0`, Amazon Transcribe `he-IL` |
+| AI | Bedrock `us.anthropic.claude-haiku-5-5` (Claude Haiku 5.5) and `amazon.titan-embed-text-v2:0`, Amazon Transcribe `he-IL` |
 | Data | DynamoDB (3 tables), S3, Secrets Manager |
 | Run | EC2, Docker Compose, SSM |
 | CI/CD | GitHub Actions, OIDC to AWS |
