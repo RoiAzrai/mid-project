@@ -57,6 +57,8 @@ EOF
   echo "RECORDS_URL=http://localhost:8002"
   echo "APPOINTMENTS_URL=http://localhost:8001"
   echo "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"
+  # Required, no default (decision 52): the RAG vectors stay in memory here.
+  echo "RAG_STORE=memory"
   # Content tracing for the Langfuse Cloud project: synthetic data only, APP_ENV=dev here. It sends
   # nothing until you add the three keys below by hand (they are never written by this script).
   echo "LANGFUSE_LOG_CONTENT=true"

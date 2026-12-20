@@ -28,6 +28,7 @@ class FakeRuntime:
 def embedding_env(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("BEDROCK_EMBEDDING_MODEL_ID", MODEL_ID)
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "2")
 
 
 def test_embed_calls_the_configured_model():
@@ -52,6 +53,12 @@ def test_embed_calls_the_configured_model():
 )
 def test_a_failed_or_unusable_answer_is_an_embedding_error(answer):
     with pytest.raises(EmbeddingError):
+        Embedder(get_settings(), FakeRuntime(answer)).embed("טקסט")
+
+
+@pytest.mark.parametrize("answer", [b'{"embedding": [1]}', b'{"embedding": [1, 2, 3]}'])
+def test_a_vector_of_another_length_is_an_embedding_error(answer):
+    with pytest.raises(EmbeddingError, match="DimensionMismatch"):
         Embedder(get_settings(), FakeRuntime(answer)).embed("טקסט")
 
 

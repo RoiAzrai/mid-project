@@ -22,6 +22,7 @@ from records_client import RecordsClient
 from summaries import add_summary_routes
 from summarizer import Summarizer
 from tracing import Tracing
+from vector_store import build_vector_store
 
 SERVICE_NAME = "ai-service"
 
@@ -49,13 +50,14 @@ def create_app(
     embedder = Embedder(settings, bedrock_client)
     app.state.brief_model_id = writer.model_id
     records = RecordsClient(settings, records_transport)
+    store = build_vector_store(settings)
     handbook = HandbookIndex(
-        settings, embedder, source=RecordsHandbookSource(settings, records_transport)
+        settings, embedder, source=RecordsHandbookSource(settings, records_transport), store=store
     )
     app.state.handbook_index = handbook
     # One graph for the life of the process: it holds the in-memory index (one worker).
     app.state.brief_graph = BriefGraph(
-        settings, records, PatientRecordsIndex(settings, embedder), handbook, writer
+        settings, records, PatientRecordsIndex(settings, embedder, store), handbook, writer
     )
     model = AssistantModel(settings, bedrock_client)
     app.state.assistant_model_id = model.model_id

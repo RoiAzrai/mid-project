@@ -276,10 +276,14 @@ for key in SUMMARY_SERVICE_SECRET LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
 done
 # M5: what the brief needs in the containers.
 for line in "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0" "RECORDS_URL=http://records:8002" \
-  "APPOINTMENTS_URL=http://appointments:8001"; do
+  "APPOINTMENTS_URL=http://appointments:8001" "RAG_STORE=memory"; do
   check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
   check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
 done
+# Decision 52: ai-service refuses to start without RAG_STORE, so the instance's file has it exactly once.
+# shellcheck disable=SC2016
+check "app.env.ec2 has exactly one RAG_STORE=memory line and no other RAG_STORE" bash -c '
+  [ "$(grep -c "^RAG_STORE=" "$1/app.env.ec2")" = 1 ] && [ "$(grep -cx "RAG_STORE=memory" "$1/app.env.ec2")" = 1 ]' _ "$DEPLOY"
 # So each container, the frontend (AI_URL) and ai included, receives every line of the env file.
 # shellcheck disable=SC2016 # the ${...} is the literal line in the Compose file
 check "docker-compose.yml hands the env file to all 4 containers" \
@@ -1159,6 +1163,10 @@ for line in "RECORDS_URL=http://localhost:8002" "APPOINTMENTS_URL=http://localho
   "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0"; do
   check "make-env: ai-service gets $line" grep -qx "$line" "$AI_ENV"
 done
+# ai-service refuses to start without RAG_STORE (decision 52): the generated file has it exactly once.
+# shellcheck disable=SC2016
+check "make-env: ai-service env has exactly one RAG_STORE=memory line and no other RAG_STORE" bash -c '
+  [ "$(grep -c "^RAG_STORE=" "$1")" = 1 ] && [ "$(grep -cx "RAG_STORE=memory" "$1")" = 1 ]' _ "$AI_ENV"
 # Without a region ai-service makes no Bedrock client, so a local run cannot reach a paid model.
 check "make-env: ai-service gets no AWS region" bash -c "[ -f '$AI_ENV' ] && ! grep -q '^AWS_' '$AI_ENV'"
 # shellcheck disable=SC2016
