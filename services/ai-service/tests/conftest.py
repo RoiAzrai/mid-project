@@ -45,6 +45,9 @@ SETTING_KEYS = (
     "SERVICE_MAX_TRIES",
     "BEDROCK_EMBEDDING_MODEL_ID",
     "RAG_STORE",
+    "DATABASE_URL",
+    "DATABASE_STATEMENT_TIMEOUT_MS",
+    "RAG_HASH_KEY",
     "EMBEDDING_DIMENSIONS",
     "RAG_CHUNK_CHARS",
     "RAG_CHUNK_OVERLAP_CHARS",
@@ -68,6 +71,8 @@ SETTING_KEYS = (
 )
 
 DEV_SECRET = "test-only-dev-secret-0123456789abcdef"
+# The key of the chunk hash in tests. Made up for tests; no real key is in the repo.
+TEST_HASH_KEY = "test-only-hash-key-0123456789abcdef-0123"
 DEV_ENV = {
     "APP_ENV": "dev",
     "AUTH_MODE": "dev",
@@ -75,6 +80,7 @@ DEV_ENV = {
     "AUTH_AUDIENCE": "therabrief-dev",
     "DEV_JWT_SECRET": DEV_SECRET,
     "RAG_STORE": "memory",
+    "RAG_HASH_KEY": TEST_HASH_KEY,
     # The fake embeddings of the tests have 3 numbers, not Titan's 1024.
     "EMBEDDING_DIMENSIONS": "3",
 }

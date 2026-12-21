@@ -2,11 +2,15 @@
 it, both the store itself and the indexes built on it. Synthetic text only."""
 
 import dataclasses
+import hashlib
+import hmac
 import json
 import logging
 import threading
 
 import pytest
+from conftest import TEST_HASH_KEY
+from pg_support import POSTGRES_SKIP, temporary_database
 from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 
 from config import get_settings
@@ -19,14 +23,20 @@ from vector_store import (
     build_vector_store,
 )
 
-STORES = {"memory": InMemoryVectorStore}
+# A store is added here and must pass all of this file. The Postgres store needs TEST_DATABASE_URL
+# (a server that can create a database, with pgvector); without it those tests are skipped.
+STORES = ["memory", pytest.param("postgres", marks=POSTGRES_SKIP)]
 
 HEADER = "---\ndoc_id: sample\ntitle: נוהל לדוגמה\nversion: 2.1\n---\n"
 
 
-@pytest.fixture(params=list(STORES))
+@pytest.fixture(params=STORES)
 def store(request):
-    return STORES[request.param]()
+    if request.param == "memory":
+        yield InMemoryVectorStore()
+        return
+    with temporary_database() as store:
+        yield store
 
 
 def chunk(note_id="n1", number=1, sha="a", model="m", chunker="c", vector=(1.0, 0.0)):
@@ -107,6 +117,7 @@ def test_a_stored_chunk_has_no_text_field():
 def test_the_factory_builds_the_memory_store_and_refuses_postgres_for_now(monkeypatch):
     assert isinstance(build_vector_store(get_settings()), InMemoryVectorStore)
     monkeypatch.setenv("RAG_STORE", "postgres")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
     with pytest.raises(RuntimeError, match="not built yet"):
         build_vector_store(get_settings())
 
@@ -343,8 +354,8 @@ def test_a_failed_sync_leaves_the_store_as_it_was(store):
 
 def test_no_note_text_is_stored(store, tmp_path):
     # This reads the store only through the protocol's dataclasses, which have no text field, so it
-    # cannot see a column the store keeps on the side. A check of the raw rows is deferred to Stage B
-    # (Postgres), decision 52.
+    # cannot see a column the store keeps on the side. The raw rows of Postgres are read in
+    # test_pg_vector_store.py.
     secret = f"{SLEEP} synthetic-note-text-never-store"
     homework = "synthetic-homework-never-store"
     embedder = FakeEmbedder()
@@ -432,3 +443,131 @@ def test_a_handbook_set_that_fails_leaves_the_store_and_the_index(store, tmp_pat
 
     assert store.handbook_sections() == before
     assert index.status()["generation"] == 1
+
+
+# The match key: text hash, model id, chunker and the dimension of the vector (decision 54)
+
+
+def test_a_vector_of_another_dimension_never_scores(store):
+    store.replace_patient_chunks("P1", [chunk("n1", vector=(1, 0, 0)), chunk("n2", vector=(1, 0))])
+
+    assert [s.note_id for s in store.score_patient_chunks("P1", [[1, 0]], ())] == ["n2"]
+    assert [s.note_id for s in store.score_patient_chunks("P1", [[1, 0, 0]], ())] == ["n1"]
+    assert store.score_patient_chunks("P1", [[1, 0, 0, 0]], ()) == []
+    # Two queries of two sizes: each chunk is scored by the query of its own size.
+    scores = {s.note_id: s.score for s in store.score_patient_chunks("P1", [[1, 0], [0, 1, 0]], ())}
+    assert scores == {"n1": pytest.approx(0), "n2": pytest.approx(1)}
+
+
+def test_a_zero_vector_scores_zero(store):
+    store.replace_patient_chunks("P1", [chunk("n1", vector=(0, 0))])
+
+    assert [s.score for s in store.score_patient_chunks("P1", [[1, 0]], ())] == [0.0]
+
+
+def test_a_stored_vector_of_another_dimension_is_embedded_again(store):
+    embedder = FakeEmbedder()
+    index = records(store, embedder)
+    index.sync("P1", [note()])
+    [current] = store.patient_chunks("P1")
+    # The same text, model and chunker, but a vector of 2 numbers where the settings say 3.
+    store.replace_patient_chunks("P1", [dataclasses.replace(current, vector=[1.0, 0.0])])
+    embedder.calls.clear()
+
+    index.sync("P1", [note()])
+
+    assert embedder.calls == [SLEEP]
+    assert [len(c.vector) for c in store.patient_chunks("P1")] == [3]
+
+
+def test_a_stored_handbook_vector_of_another_dimension_is_embedded_again(store, tmp_path):
+    embedder = FakeEmbedder()
+    handbook(tmp_path, store, embedder).search([SLEEP])
+    store.replace_handbook_sections([dataclasses.replace(s, vector=[1.0]) for s in store.handbook_sections()])
+    embedder.calls.clear()
+
+    handbook(tmp_path, store, embedder).search([SLEEP])
+
+    assert embedder.calls == [f"{SLEEP}\nתוכן", f"{WORK}\nעוד", SLEEP]
+    assert {len(s.vector) for s in store.handbook_sections()} == {3}
+
+
+# The chunk hash is an HMAC with a key, not a bare sha256 (decision 52(h)(i))
+
+
+def test_the_stored_hash_is_an_hmac_with_the_key_and_not_a_bare_sha256(store, tmp_path):
+    text = f"{SLEEP} synthetic-text"
+    records(store).sync("P1", [note(1, text)])
+    handbook(tmp_path, store, FakeEmbedder(), f"## {SLEEP}\nsynthetic-section\n").search([SLEEP])
+
+    def mac(message, key=TEST_HASH_KEY):
+        return hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+    [stored] = store.patient_chunks("P1")
+    assert stored.text_sha256 == mac(f"patient\0P1\0{text}")
+    assert stored.text_sha256 != hashlib.sha256(text.encode()).hexdigest()
+    assert mac(f"patient\0P1\0{text}", "another-key-0123456789abcdef-012345") != stored.text_sha256
+    section = f"{SLEEP}\nsynthetic-section"
+    assert section not in {s.text_sha256 for s in store.handbook_sections()}
+    assert mac(f"handbook\0{section}") in {s.text_sha256 for s in store.handbook_sections()}
+
+
+def test_two_patients_with_the_same_chunk_text_get_different_hashes(store):
+    records(store).sync("P1", [note(1, f"{SLEEP} same text")])
+    records(store).sync("P2", [note(1, f"{SLEEP} same text")])
+
+    [first], [second] = store.patient_chunks("P1"), store.patient_chunks("P2")
+    assert first.text_sha256 != second.text_sha256
+
+
+def test_a_handbook_section_and_a_patient_chunk_with_the_same_text_get_different_hashes(store, tmp_path):
+    records(store).sync("P1", [note(1, f"{SLEEP}\nsame")])
+    handbook(tmp_path, store, FakeEmbedder(), f"## {SLEEP}\nsame\n").search([SLEEP])
+
+    [chunk_row] = store.patient_chunks("P1")
+    [section_row] = store.handbook_sections()
+    assert chunk_row.text_sha256 != section_row.text_sha256
+
+
+def test_chunks_with_equal_scores_come_back_in_the_same_order_on_every_store(store):
+    # Stored out of order on purpose, all the same vector: a tie.
+    store.replace_patient_chunks(
+        "P1", [chunk("n2", 1, "d"), chunk("n1", 2, "b"), chunk("n1", 1, "a"), chunk("n3", 1, "e")]
+    )
+
+    order = [(s.note_id, s.chunk_no) for s in store.score_patient_chunks("P1", [[1.0, 0.0]], ())]
+
+    assert order == [("n1", 1), ("n1", 2), ("n2", 1), ("n3", 1)]
+
+
+def test_a_different_key_does_not_reuse_the_stored_vectors(store, monkeypatch):
+    embedder = FakeEmbedder()
+    records(store, embedder).sync("P1", [note()])
+    embedder.calls.clear()
+
+    monkeypatch.setenv("RAG_HASH_KEY", "a-rotated-key-0123456789abcdef-0123456")
+    records(store, embedder).sync("P1", [note()])
+
+    assert embedder.calls == [SLEEP]
+    assert len(store.patient_chunks("P1")) == 1
+
+
+def test_without_a_key_the_memory_store_still_works_with_a_key_made_for_the_process(store, monkeypatch):
+    monkeypatch.delenv("RAG_HASH_KEY")
+    embedder = FakeEmbedder()
+    index = records(store, embedder)
+    index.sync("P1", [note()])
+    embedder.calls.clear()
+
+    index.sync("P1", [note()])
+    records(store, embedder).sync("P1", [note()])
+
+    assert embedder.calls == []
+    assert found(index) == [SLEEP]
+
+
+def test_the_postgres_tests_are_not_skipped_in_ci():
+    # GitHub Actions sets CI=true, and the workflow sets TEST_DATABASE_URL for this project.
+    import os
+
+    assert not os.environ.get("CI") or os.environ.get("TEST_DATABASE_URL")

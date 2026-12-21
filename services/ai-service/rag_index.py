@@ -8,8 +8,10 @@ chunk of a note in the latest sync. Access is not checked here.
 """
 
 import hashlib
+import hmac
 import logging
 import re
+import secrets
 import threading
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
@@ -73,11 +75,29 @@ class Hit(Generic[Chunk]):
 @dataclass(frozen=True)
 class _IndexedNote:
     note: RecordNote
-    chunks: dict[int, tuple[RecordChunk, str]]  # chunk number: the chunk and the sha256 of its text
+    chunks: dict[int, tuple[RecordChunk, str]]  # chunk number: the chunk and the keyed HMAC of its text
 
 
-def _sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+# Used when RAG_HASH_KEY is not set (RAG_STORE=memory only; the setting is required for postgres). The
+# vectors of a memory store do not outlive the process, so a key made for the process is enough.
+_PROCESS_KEY = secrets.token_bytes(32)
+
+
+def _text_hash(settings: Settings, scope: str, text: str) -> str:
+    """HMAC-SHA256 of the text with the secret key (decision 52(h)(i)), as hex. A bare hash of a short
+    chunk can be guessed by anyone who reads a shared store; this cannot without the key.
+    `scope` keeps two equal texts apart: a patient chunk is hashed with its patient id, so the same
+    text of two patients gives two hashes and the stored hash cannot link them; the handbook has its
+    own label, so a chunk and a section can never share a hash."""
+    key = settings.rag_hash_key.get_secret_value().encode() if settings.rag_hash_key else _PROCESS_KEY
+    return hmac.new(key, f"{scope}\0{text}".encode(), hashlib.sha256).hexdigest()
+
+
+def _patient_scope(patient_id: str) -> str:
+    return f"patient\0{patient_id}"
+
+
+_HANDBOOK_SCOPE = "handbook"
 
 
 def _split(text: str, size: int, overlap: int) -> list[str]:
@@ -147,10 +167,11 @@ class PatientRecordsIndex:
 
     def _sync(self, patient_id: str, notes: list[Note]) -> None:
         model_id, chunker = self._embedder.model_id or "", self._chunker
+        dimension = self._settings.embedding_dimensions
         known = {
             (c.note_id, c.text_sha256): c
             for c in self._store.patient_chunks(patient_id)
-            if c.model_id == model_id and c.chunker == chunker
+            if c.model_id == model_id and c.chunker == chunker and len(c.vector) == dimension
         }
         new: dict[str, _IndexedNote] = {}
         rows: list[StoredChunk] = []
@@ -209,7 +230,7 @@ class PatientRecordsIndex:
         chunks = {
             number: (
                 RecordChunk(f"{note.note_id}#{number}", patient_id, note.note_id, note.created_at, piece),
-                _sha256(piece),
+                _text_hash(self._settings, _patient_scope(patient_id), piece),
             )
             for number, piece in enumerate(pieces, 1)
         }
@@ -324,13 +345,15 @@ class HandbookIndex:
         known = {
             s.text_sha256: s.vector
             for s in self._store.handbook_sections()
-            if s.model_id == model_id and s.chunker == HANDBOOK_CHUNKER
+            if s.model_id == model_id
+            and s.chunker == HANDBOOK_CHUNKER
+            and len(s.vector) == self._settings.embedding_dimensions
         }
         vectors: dict[str, Vector] = {}
         pairs = []
         for chunk in chunks:
             text = f"{chunk.section}\n{chunk.text}"
-            key = _sha256(text)
+            key = _text_hash(self._settings, _HANDBOOK_SCOPE, text)
             if key not in vectors:
                 vectors[key] = known[key] if key in known else self._embedder.embed(text)
             pairs.append((chunk, vectors[key]))

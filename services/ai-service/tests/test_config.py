@@ -270,7 +270,7 @@ def test_unknown_rag_store_stops_startup(monkeypatch, value):
 
 
 def test_rag_store_postgres_is_valid_but_not_built_yet(monkeypatch):
-    monkeypatch.setenv("RAG_STORE", "postgres")
+    set_env(monkeypatch, RAG_STORE="postgres", DATABASE_URL="postgresql://u:p@db/x")
     with pytest.raises(RuntimeError, match="not built yet"):
         create_app()
 
@@ -296,3 +296,58 @@ def test_titan_v2_with_another_dimension_stops_startup(monkeypatch):
 def test_titan_v2_with_its_own_dimension_starts(monkeypatch):
     set_env(monkeypatch, BEDROCK_EMBEDDING_MODEL_ID="amazon.titan-embed-text-v2:0", EMBEDDING_DIMENSIONS="1024")
     assert create_app().state.settings.embedding_dimensions == 1024
+
+
+def test_rag_store_postgres_needs_a_database_url_and_a_hash_key(monkeypatch):
+    monkeypatch.setenv("RAG_STORE", "postgres")
+    with startup_error("DATABASE_URL"):
+        create_app()
+    set_env(monkeypatch, DATABASE_URL="postgresql://u:p@db/x")
+    monkeypatch.delenv("RAG_HASH_KEY")
+    with startup_error("RAG_HASH_KEY"):
+        create_app()
+
+
+def test_a_short_hash_key_stops_startup(monkeypatch):
+    monkeypatch.setenv("RAG_HASH_KEY", "too-short")
+    with startup_error("RAG_HASH_KEY"):
+        create_app()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "-10000", "1.5", "abc"])
+def test_the_statement_timeout_must_be_a_positive_integer(monkeypatch, value):
+    monkeypatch.setenv("DATABASE_STATEMENT_TIMEOUT_MS", value)
+    with startup_error("DATABASE_STATEMENT_TIMEOUT_MS"):
+        create_app()
+
+
+def test_the_statement_timeout_has_a_default_and_can_be_set(monkeypatch):
+    assert create_app().state.settings.database_statement_timeout_ms == 10000
+    set_env(monkeypatch, DATABASE_STATEMENT_TIMEOUT_MS="2500")
+    assert create_app().state.settings.database_statement_timeout_ms == 2500
+
+
+def test_the_database_url_and_the_hash_key_are_not_in_a_repr(monkeypatch):
+    set_env(monkeypatch, DATABASE_URL="postgresql://u:password-xyz@db/x")
+    text = repr(create_app().state.settings)
+    assert "password-xyz" not in text and DEV_ENV["RAG_HASH_KEY"] not in text
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "amazon.titan-embed-text-v2:0",
+        "us.amazon.titan-embed-text-v2:0",
+        "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0",
+        "arn:aws:bedrock:us-east-1:000000000000:inference-profile/us.amazon.titan-embed-text-v2:0",
+    ],
+)
+def test_titan_v2_with_another_dimension_stops_startup_in_every_form_of_its_id(monkeypatch, model_id):
+    set_env(monkeypatch, BEDROCK_EMBEDDING_MODEL_ID=model_id, EMBEDDING_DIMENSIONS="512")
+    with startup_error("EMBEDDING_DIMENSIONS must be 1024 for Titan"):
+        create_app()
+
+
+def test_another_embedding_model_may_have_another_dimension(monkeypatch):
+    set_env(monkeypatch, BEDROCK_EMBEDDING_MODEL_ID="arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4", EMBEDDING_DIMENSIONS="512")
+    assert create_app().state.settings.embedding_dimensions == 512
