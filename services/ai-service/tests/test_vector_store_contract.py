@@ -114,12 +114,13 @@ def test_a_stored_chunk_has_no_text_field():
     }  # fmt: skip
 
 
-def test_the_factory_builds_the_memory_store_and_refuses_postgres_for_now(monkeypatch):
+def test_the_factory_builds_the_memory_store_and_the_postgres_store(monkeypatch):
+    from pg_vector_store import PgVectorStore
+
     assert isinstance(build_vector_store(get_settings()), InMemoryVectorStore)
     monkeypatch.setenv("RAG_STORE", "postgres")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
-    with pytest.raises(RuntimeError, match="not built yet"):
-        build_vector_store(get_settings())
+    assert isinstance(build_vector_store(get_settings()), PgVectorStore)  # builds; connects later
 
 
 # Named tests of the rules
@@ -346,7 +347,7 @@ def test_a_failed_sync_leaves_the_store_as_it_was(store):
     before = store.patient_chunks("P1")
 
     embedder.error = RuntimeError("down")
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="down"):
         index.sync("P1", [note(2, f"{SLEEP} ב")])
 
     assert store.patient_chunks("P1") == before
@@ -436,7 +437,7 @@ def test_a_handbook_set_that_fails_leaves_the_store_and_the_index(store, tmp_pat
     before = store.handbook_sections()
 
     embedder.error = RuntimeError("down")
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="down"):
         index.replace(
             [HandbookDocument(name="n.md", text="## חדש\nטקסט חדש\n", title="נ", version="1")]
         )

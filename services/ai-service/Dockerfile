@@ -13,6 +13,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY --from=build /app/.venv ./.venv
 COPY *.py ./
 COPY handbook ./handbook
+COPY migrations ./migrations
 USER app
 EXPOSE 8003
 # One worker. 0.0.0.0 is inside the container's own network; docker-compose.yml publishes no port for it.

@@ -1,7 +1,9 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
 from opentelemetry.sdk.trace.export import SpanExporter
 
 from appointments_client import AppointmentsClient
@@ -17,18 +19,30 @@ from config import get_settings
 from embedder import Embedder
 from handbook_routes import add_handbook_routes
 from handbook_source import RecordsHandbookSource
+from pg_vector_store import PgVectorStore, migrate_with_retry
 from rag_index import HandbookIndex, PatientRecordsIndex
 from records_client import RecordsClient
 from summaries import add_summary_routes
 from summarizer import Summarizer
 from tracing import Tracing
-from vector_store import build_vector_store
+from vector_store import VectorStoreError, build_vector_store
 
 SERVICE_NAME = "ai-service"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    store = app.state.vector_store
+    if isinstance(store, PgVectorStore):
+        # Here and not at import, so importing the app opens no connection. If every attempt fails the
+        # error stops startup (the service does not run without its tables).
+        settings = app.state.settings
+        await asyncio.to_thread(
+            migrate_with_retry,
+            store,
+            settings.database_migrate_attempts,
+            settings.database_migrate_delay_seconds,
+        )
     yield
     app.state.tracing.shutdown()  # sends the traces still waiting
 
@@ -51,6 +65,7 @@ def create_app(
     app.state.brief_model_id = writer.model_id
     records = RecordsClient(settings, records_transport)
     store = build_vector_store(settings)
+    app.state.vector_store = store
     handbook = HandbookIndex(
         settings, embedder, source=RecordsHandbookSource(settings, records_transport), store=store
     )
@@ -73,6 +88,18 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": SERVICE_NAME}
+
+    @app.get("/ready")
+    def ready() -> JSONResponse:
+        """Whether the vector store answers. No token (like /health); the body is fixed and never says why."""
+        name = settings.rag_store
+        if not isinstance(store, PgVectorStore):
+            return JSONResponse({"status": "ok", "store": name})
+        try:
+            store.ping()
+        except VectorStoreError:
+            return JSONResponse({"status": "unavailable", "store": name}, status_code=503)
+        return JSONResponse({"status": "ok", "store": name})
 
     @app.get("/me")
     def me(principal: Principal = Depends(require_role("therapist", "patient"))) -> Principal:

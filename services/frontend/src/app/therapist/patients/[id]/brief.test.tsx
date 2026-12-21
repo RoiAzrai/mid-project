@@ -54,6 +54,7 @@ const NONE_YET = "עדיין לא נוצר תקציר";
 const NOT_ENOUGH = "אין מספיק מידע ברשומות";
 const LOAD_FAILED = "לא הצלחנו לטעון את התקציר השמור";
 const CREATE_FAILED = "לא ניתן ליצור תקציר כרגע. נסו שוב בעוד רגע.";
+const DATABASE_DOWN_BODY = "השירות אינו זמין כרגע, נסו שוב בעוד מספר דקות";
 
 const BRIEF = {
   status: "ok" as const,
@@ -244,6 +245,17 @@ describe("the brief section", () => {
     screen.click(SHOW); // the old one is still there, when asked for by name and date
     expect(screen.text()).toContain("SENTENCE-ONE");
     expect(screen.text()).not.toContain(NO_NEW);
+  });
+
+  // Named: ai-service says "database down" with its own Hebrew text in a 502 body. The screen shows its own
+  // fixed message, never that body.
+  it("shows its own fixed message when ai-service answers 502 with its database-down text", async () => {
+    answer({ detail: DATABASE_DOWN_BODY }, 502);
+    const screen = open();
+    await create(screen);
+    expect(alertText(screen)).toBe(CREATE_FAILED);
+    expect(screen.text()).not.toContain(DATABASE_DOWN_BODY);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not offer an older brief after a failure when there is none", async () => {

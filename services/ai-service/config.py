@@ -48,8 +48,7 @@ class Settings(BaseSettings):
     service_timeout_seconds: float = Field(10, gt=0)
     service_max_tries: int = Field(2, gt=0)
     bedrock_embedding_model_id: str | None = None
-    # Where the RAG vectors are kept. No default: a missing key stops startup. "postgres" is
-    # accepted here but not built yet (vector_store.build_vector_store refuses it).
+    # Where the RAG vectors are kept. No default: a missing key stops startup.
     rag_store: Literal["memory", "postgres"]
     # Postgres for RAG_STORE=postgres (decision 54): the connection URL, with its password, and the key of
     # the chunk hash. Both are secrets; both are required with postgres, and the hash key is also
@@ -58,6 +57,10 @@ class Settings(BaseSettings):
     database_connect_timeout_seconds: int = Field(5, gt=0)
     # How long one SQL statement may run before the database cancels it, in milliseconds.
     database_statement_timeout_ms: int = Field(10000, gt=0)
+    # Startup runs the migrations. The database container may still be starting, so a failed try is repeated
+    # this many times, this many seconds apart; after the last the service does not start.
+    database_migrate_attempts: int = Field(10, ge=1, le=100)
+    database_migrate_delay_seconds: float = Field(3, ge=0, le=600)
     rag_hash_key: SecretStr | None = None
     # The length of an embedding. 1024 is what Titan V2 returns. The embedder refuses any other.
     embedding_dimensions: int = Field(1024, gt=0)

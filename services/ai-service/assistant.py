@@ -20,6 +20,7 @@ from auth import Principal, require_role
 from schemas import AssistantReply, AssistantRequest
 from service_client import ServiceError
 from summarizer import InvalidOutput
+from vector_store import DATABASE_DOWN, VectorStoreError
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ def add_assistant_routes(app: FastAPI) -> None:
                 "Assistant failed: error=%s service_status=%s reason=%s", error_type, status, reason
             )
             trace.finish(report, error_type=error_type, error_reason=reason)
+            if isinstance(exc, VectorStoreError):
+                raise HTTPException(502, DATABASE_DOWN) from None
             raise _error(status) from None
         trace.finish(report)
         return reply

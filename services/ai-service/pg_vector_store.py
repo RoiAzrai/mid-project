@@ -1,17 +1,35 @@
 """The VectorStore in Postgres with pgvector (decision 52 and 54). Exact cosine scan of one patient's
 rows, no index yet. Queries are parameterized and every patient method takes `patient_id`. A new
 short connection per call, so no pool and no state; the database is derived data and is rebuilt from
-the notes. Nothing here logs, and no text is stored or sent: ids, hashes and vectors only.
+the notes. No text is stored or sent: ids, hashes and vectors only. The only log lines are the attempt
+numbers of migrate_with_retry; psycopg's own logger is silenced (see below), because its lines carry
+the host, user and database of a connection.
 """
 
+import functools
+import logging
 import math
-from collections.abc import Collection
+import time
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import psycopg
 
 from config import Settings
-from vector_store import Score, StoredChunk, StoredSection, Vector
+from vector_store import Score, StoredChunk, StoredSection, Vector, VectorStoreError
+
+logger = logging.getLogger(__name__)
+
+# psycopg logs a warning on a failed rollback with the repr of the connection (host, port, user and
+# database), and a debug line "connection failed: host=...". Neither may reach a log.
+_psycopg_logger = logging.getLogger("psycopg")
+_psycopg_logger.setLevel(logging.CRITICAL)
+_psycopg_logger.propagate = False
+_psycopg_logger.addHandler(logging.NullHandler())  # so a CRITICAL line is not printed by logging's last resort
+
+# What a database or connection failure is: psycopg's own errors, and the OS errors of a socket.
+# Anything else is a bug in our code and propagates unchanged.
+_DATABASE_ERRORS = (psycopg.Error, OSError)
 
 MIGRATIONS = Path(__file__).parent / "migrations"
 # Advisory locks (transaction level, so they go with the transaction). One number for "a migration is
@@ -30,6 +48,43 @@ def _literal(vector: Vector) -> str:
 
 def _parse(text: str) -> Vector:
     return [float(x) for x in text.strip("[]").split(",")] if text.strip("[]") else []
+
+
+def _only_vector_store_error(method):
+    """A database or connection failure (psycopg.Error, OSError) becomes a VectorStoreError with a fixed
+    message, no cause and no context: a psycopg error can carry the connection URL, a statement or a
+    row. It is raised outside the `except`, so Python links nothing to it. Any other exception is a bug
+    and propagates unchanged."""
+
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except VectorStoreError:
+            raise  # already fixed and clean (raised by _connect)
+        except _DATABASE_ERRORS:  # a bug (TypeError and the like) is not caught; neither is KeyboardInterrupt
+            pass
+        raise VectorStoreError("vector database: request failed") from None
+
+    return wrapper
+
+
+def migrate_with_retry(
+    store: "PgVectorStore", attempts: int, delay_seconds: float, sleep: Callable[[float], None] = time.sleep
+) -> None:
+    """migrate() up to `attempts` times, `delay_seconds` apart (none after the last). The last failure
+    is raised: the service must not start without its tables. Only the attempt numbers are logged. Only a
+    VectorStoreError is retried: a bug in the code fails on the first attempt."""
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
+    for attempt in range(1, attempts + 1):
+        try:
+            return store.migrate()
+        except VectorStoreError:
+            logger.warning("vector database: migration failed, attempt %s of %s", attempt, attempts)
+            if attempt == attempts:
+                raise
+            sleep(delay_seconds)
 
 
 class PgVectorStore:
@@ -57,17 +112,35 @@ class PgVectorStore:
                 connect_timeout=self._timeout,
                 options=f"-c statement_timeout={self._statement_timeout}",
             )
-        except Exception:  # noqa: BLE001, S110 - whatever it was, none of it may be shown
+        except _DATABASE_ERRORS:  # whatever it said, none of it may be shown
             pass
-        raise RuntimeError("vector database: cannot connect")  # outside the except: no __context__
+        raise VectorStoreError("vector database: cannot connect") from None  # outside the except: no __context__
+
+    @_only_vector_store_error
+    def ping(self) -> None:
+        """SELECT 1, with the connect and statement timeouts. For /ready."""
+        with self._connect() as conn:
+            conn.execute("SELECT 1")
 
     def migrate(self) -> None:
-        """Runs every migrations/*.sql in name order. They only add, so running again changes nothing."""
+        """Runs every migrations/*.sql in name order. They only add, so running again changes nothing.
+        The files are read first, outside the error wrapper: a missing file is a packaging bug, not a
+        database failure, and must not be retried or hidden. No .sql file at all (a missing or empty
+        folder, as in a bad image) is the same kind of problem: a plain RuntimeError, not a
+        VectorStoreError, with a fixed message that has no path, raised before any connection."""
+        scripts = [path.read_text(encoding="utf-8") for path in sorted(MIGRATIONS.glob("*.sql"))]
+        if not scripts:
+            raise RuntimeError("vector database: no migration files found")
+        self._run_migrations(scripts)
+
+    @_only_vector_store_error
+    def _run_migrations(self, scripts: list[str]) -> None:
         with self._connect() as conn:  # one transaction
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
-            for path in sorted(MIGRATIONS.glob("*.sql")):
-                conn.execute(path.read_text(encoding="utf-8"))
+            for script in scripts:
+                conn.execute(script)
 
+    @_only_vector_store_error
     def patient_chunks(self, patient_id: str) -> list[StoredChunk]:
         with self._connect() as conn:
             found = conn.execute(
@@ -77,6 +150,7 @@ class PgVectorStore:
             ).fetchall()
         return [StoredChunk(n, k, h, m, c, _parse(v)) for n, k, h, m, c, v in found]
 
+    @_only_vector_store_error
     def replace_patient_chunks(self, patient_id: str, chunks: list[StoredChunk]) -> None:
         with self._connect() as conn:  # one transaction: a failure leaves the old rows
             conn.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PATIENT_LOCK_NAMESPACE, patient_id))
@@ -93,6 +167,7 @@ class PgVectorStore:
                     ],
                 )  # fmt: skip
 
+    @_only_vector_store_error
     def score_patient_chunks(
         self, patient_id: str, queries: list[Vector], skip: Collection[str]
     ) -> list[Score]:
@@ -113,6 +188,7 @@ class PgVectorStore:
                         best[(note_id, chunk_no)] = Score(note_id, chunk_no, digest, score)
         return list(best.values())
 
+    @_only_vector_store_error
     def handbook_sections(self) -> list[StoredSection]:
         with self._connect() as conn:
             found = conn.execute(
@@ -120,6 +196,7 @@ class PgVectorStore:
             ).fetchall()
         return [StoredSection(h, m, c, _parse(v)) for h, m, c, v in found]
 
+    @_only_vector_store_error
     def replace_handbook_sections(self, sections: list[StoredSection]) -> None:
         with self._connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (HANDBOOK_LOCK,))
