@@ -29,8 +29,8 @@ jobs:
     # The Postgres tests of ai-service (decision 54) need pgvector. The container is a throwaway of
     # the job and listens only inside it, so it uses trust authentication: no password anywhere. Other
     # projects ignore TEST_DATABASE_URL.
-    # The digest is the one `docker image inspect` showed for this tag on 2026-12-21. Double-check it
-    # against Docker Hub (pgvector/pgvector, tag 0.8.0-pg17) before relying on it.
+    # The digest was read from Docker Hub on 2026-12-21 (docker buildx imagetools inspect, the multi-arch
+    # index). deploy/postgres/Dockerfile pins the same one; deploy/tests/test_dry_run.sh fails if they differ.
     services:
       postgres:
         image: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87

@@ -43,9 +43,46 @@ services:
     build: ./services/ai-service
     env_file: ${APP_ENV_FILE:-.env}
     expose: ["8003"]
+    # On the default network (the other services, the proxy) and on `data`, the only way to the db.
+    networks:
+      - default
+      - data
+    # The db exists only with the profile rag-db: without it ai starts alone (RAG_STORE=memory).
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+
+  # Postgres with pgvector for the RAG vectors (decision 56). Off by default: it starts only with the profile
+  # rag-db. Its password is in its own env file, never in app.env. The data lives on the volume `pgdata`, which
+  # no script may delete (deploy/tests/test_dry_run.sh). No published port; only ai reaches it, over `data`.
+  db:
+    <<: *runtime
+    profiles: ["rag-db"]
+    # A stable tag, not the release SHA: with IMAGE_TAG Compose would recreate (restart) Postgres on every deploy
+    # and rollback. Building this image and the images-present check are handled in PR 2 (decision 56).
+    image: therabrief-db:${DB_IMAGE_TAG:-local}
+    build: ./deploy/postgres
+    env_file: ${DB_ENV_FILE:-.env.db}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=20"]
+    mem_limit: 1g
+    stop_grace_period: 30s
+    expose: ["5432"]
+    networks:
+      - data
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      <<: *healthcheck
+      # The first start also runs the init script, so allow more time before failures count.
+      start_period: 30s
+      # Over TCP: while the image runs its init scripts, a temporary server listens on the unix socket only, so a
+      # socket check would say "healthy" too early. A real query against the app database as the superuser; the
+      # password comes from the container's own environment, never from the command line.
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$AI_DB_NAME\" -v ON_ERROR_STOP=1 -tAqc 'select 1' >/dev/null"]
 
   frontend:
     <<: *runtime
@@ -92,7 +129,13 @@ services:
       <<: *healthcheck
       test: ["CMD", "caddy", "version"]
 
+# `data` has no way out: only ai and db are on it.
+networks:
+  data:
+    internal: true
+
 volumes:
   users:
+  pgdata:
   caddy_data:
   caddy_config:
