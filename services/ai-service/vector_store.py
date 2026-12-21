@@ -1,9 +1,9 @@
 """Where the RAG vectors are kept: one protocol, and the in-memory store that is today's behaviour.
 
-A store holds vectors and what they are vectors of, never text: ids, the sha256 of the chunk text,
-the embedding model id and a chunker fingerprint. The text comes from records-service on every
-sync. Every method for patient chunks takes `patient_id`; there is none without it. Nothing here
-logs.
+A store holds vectors and what they are vectors of, never text: ids, a keyed HMAC of the chunk text
+(decision 54; the field keeps its old name `text_sha256`), the embedding model id and a chunker
+fingerprint. The text comes from records-service on every sync. Every method for patient chunks
+takes `patient_id`; there is none without it. Nothing here logs.
 """
 
 import math
@@ -93,11 +93,14 @@ class InMemoryVectorStore:
     ) -> list[Score]:
         if not queries:
             return []
-        return [
-            Score(c.note_id, c.chunk_no, c.text_sha256, max(cosine(q, c.vector) for q in queries))
-            for c in self._patients.get(patient_id, ())
-            if c.note_id not in skip
-        ]
+        scores = []
+        # Same order as the Postgres store (ORDER BY note_id, chunk_no), so ties come back alike.
+        for c in sorted(self._patients.get(patient_id, ()), key=lambda c: (c.note_id, c.chunk_no)):
+            # A vector is only compared with a query of its own length.
+            same = [cosine(q, c.vector) for q in queries if len(q) == len(c.vector)]
+            if c.note_id not in skip and same:
+                scores.append(Score(c.note_id, c.chunk_no, c.text_sha256, max(same)))
+        return scores
 
     def handbook_sections(self) -> list[StoredSection]:
         return list(self._handbook)

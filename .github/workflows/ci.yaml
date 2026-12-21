@@ -26,6 +26,25 @@ jobs:
       fail-fast: false
       matrix:
         project: [appointments-service, records-service, ai-service]
+    # The Postgres tests of ai-service (decision 54) need pgvector. The container is a throwaway of
+    # the job and listens only inside it, so it uses trust authentication: no password anywhere. Other
+    # projects ignore TEST_DATABASE_URL.
+    # The digest is the one `docker image inspect` showed for this tag on 2026-12-21. Double-check it
+    # against Docker Hub (pgvector/pgvector, tag 0.8.0-pg17) before relying on it.
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
     defaults:
       run:
         working-directory: services/${{ matrix.project }}

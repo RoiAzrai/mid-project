@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -8,6 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ENV_FILE = Path(__file__).parent / ".env"
 
 DEV_SECRET_MIN_LENGTH = 32
+# Titan Text Embeddings V2 by id, by cross-region profile id (us.amazon...), or by the ARN of either.
+_TITAN_V2 = re.compile(r"(?:^|/)(?:[a-z]{2,6}\.)?amazon\.titan-embed-text-v2(?::|$)")
 
 
 class Settings(BaseSettings):
@@ -48,6 +51,14 @@ class Settings(BaseSettings):
     # Where the RAG vectors are kept. No default: a missing key stops startup. "postgres" is
     # accepted here but not built yet (vector_store.build_vector_store refuses it).
     rag_store: Literal["memory", "postgres"]
+    # Postgres for RAG_STORE=postgres (decision 54): the connection URL, with its password, and the key of
+    # the chunk hash. Both are secrets; both are required with postgres, and the hash key is also
+    # optional for memory (then a key made for the process is used).
+    database_url: SecretStr | None = None
+    database_connect_timeout_seconds: int = Field(5, gt=0)
+    # How long one SQL statement may run before the database cancels it, in milliseconds.
+    database_statement_timeout_ms: int = Field(10000, gt=0)
+    rag_hash_key: SecretStr | None = None
     # The length of an embedding. 1024 is what Titan V2 returns. The embedder refuses any other.
     embedding_dimensions: int = Field(1024, gt=0)
     rag_chunk_chars: int = Field(800, gt=0)
@@ -107,9 +118,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def check_embedding_dimensions(self) -> "Settings":
-        titan_v2 = (self.bedrock_embedding_model_id or "").startswith("amazon.titan-embed-text-v2")
+        # The id, an inference profile id (us.amazon...), or an ARN of either.
+        titan_v2 = _TITAN_V2.search(self.bedrock_embedding_model_id or "") is not None
         if titan_v2 and self.embedding_dimensions != 1024:
             raise ValueError("EMBEDDING_DIMENSIONS must be 1024 for Titan Text Embeddings V2")
+        return self
+
+    @model_validator(mode="after")
+    def check_rag_store(self) -> "Settings":
+        if self.rag_hash_key is not None and len(self.rag_hash_key.get_secret_value()) < 32:
+            raise ValueError("RAG_HASH_KEY must be at least 32 characters")
+        if self.rag_store == "postgres":
+            if self.database_url is None:
+                raise ValueError("RAG_STORE=postgres needs DATABASE_URL")
+            if self.rag_hash_key is None:
+                raise ValueError("RAG_STORE=postgres needs RAG_HASH_KEY")
         return self
 
     @model_validator(mode="after")
