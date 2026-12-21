@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from embedder import EmbeddingError
 from handbook_loader import HandbookDocument, HandbookError
+from vector_store import DATABASE_DOWN, VectorStoreError
 
 INVALID = "הבקשה לא תקינה."
 # A model failure is a 502, as in every new ai-service route (build plan, decision 9).
@@ -53,6 +54,8 @@ def add_handbook_routes(app: FastAPI) -> None:
             raise HTTPException(422, str(error)) from None
         except EmbeddingError:
             raise HTTPException(502, EMBEDDING_FAILED) from None
+        except VectorStoreError:
+            raise HTTPException(502, DATABASE_DOWN) from None
 
     @app.get("/internal/handbook/status", dependencies=[Depends(require_handbook_secret)])
     def status(request: Request) -> dict:

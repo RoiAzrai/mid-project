@@ -269,10 +269,10 @@ def test_unknown_rag_store_stops_startup(monkeypatch, value):
         create_app()
 
 
-def test_rag_store_postgres_is_valid_but_not_built_yet(monkeypatch):
+def test_rag_store_postgres_builds_the_app_without_connecting(monkeypatch):
+    # Stage C: the store is built; nothing connects until the lifespan (test_pg_startup.py).
     set_env(monkeypatch, RAG_STORE="postgres", DATABASE_URL="postgresql://u:p@db/x")
-    with pytest.raises(RuntimeError, match="not built yet"):
-        create_app()
+    assert create_app().state.settings.rag_store == "postgres"
 
 
 def test_embedding_dimensions_default_to_titan_v2(monkeypatch):

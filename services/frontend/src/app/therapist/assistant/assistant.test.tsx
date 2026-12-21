@@ -42,6 +42,7 @@ const NOTE_ID = "20261201T090000000000Z-0123456789abcdef";
 const LABEL = "הצעה מתוך נוהלי המרפאה, לא אבחנה ולא המלצה טיפולית";
 const SEND = "שליחת ההודעה";
 const SAVE = "שמור כסיכום"; // removed in decision 49: Togepy saves no summary
+const DATABASE_DOWN_BODY = "השירות אינו זמין כרגע, נסו שוב בעוד מספר דקות";
 const FAILED =
   'לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר: בדף המטופל/ת לחצו על "הצג תקציר אחרון" ובדקו את התאריך.';
 
@@ -701,6 +702,17 @@ describe("a failed message", () => {
     expect(messages(screen)).toEqual([]);
     expect(input(screen).props.value).toBe("תקציר לנועה");
     expect(screen.find(SEND)!.props.disabled).toBe(false);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  // Named: ai-service says "database down" with its own Hebrew text in a 502 body. The screen shows its own
+  // fixed message, never that body.
+  it("shows its own fixed message when ai-service answers 502 with its database-down text", async () => {
+    answer({ detail: DATABASE_DOWN_BODY }, 502);
+    const screen = open();
+    await send(screen, "שאלה");
+    expect(alertText(screen)).toBe(FAILED);
+    expect(screen.text()).not.toContain(DATABASE_DOWN_BODY);
     expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1);
   });
 

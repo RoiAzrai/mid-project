@@ -15,6 +15,7 @@ from brief_graph import BriefReport
 from brief_writer import PROMPT_VERSION
 from records_client import RecordsError
 from schemas import Brief
+from vector_store import DATABASE_DOWN, VectorStoreError
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ def add_brief_routes(app: FastAPI) -> None:
             status = exc.status if isinstance(exc, RecordsError) else None
             logger.warning("Brief failed: error=%s records_status=%s", error_type, status)
             trace.finish(report, error_type=error_type)
+            if isinstance(exc, VectorStoreError):
+                raise HTTPException(502, DATABASE_DOWN) from None
             raise _error(status) from None
         trace.finish(report, brief=brief)
         return brief

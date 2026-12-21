@@ -1,4 +1,4 @@
-"""Where the RAG vectors are kept: one protocol, and the in-memory store that is today's behaviour.
+"""Where the RAG vectors are kept: one protocol, the error a store raises, and the in-memory store.
 
 A store holds vectors and what they are vectors of, never text: ids, a keyed HMAC of the chunk text
 (decision 54; the field keeps its old name `text_sha256`), the embedding model id and a chunker
@@ -51,6 +51,16 @@ class Score:
 def cosine(a: Vector, b: Vector) -> float:
     norms = math.hypot(*a) * math.hypot(*b)
     return sum(x * y for x, y in zip(a, b, strict=True)) / norms if norms else 0.0
+
+
+# What a route answers (a 502) when the vector database fails: the one Hebrew text for the brief, the
+# assistant and the handbook. Fixed: it never says why.
+DATABASE_DOWN = "השירות אינו זמין כרגע, נסו שוב בעוד מספר דקות"
+
+
+class VectorStoreError(RuntimeError):
+    """A store could not do what was asked. The message is one of a few fixed strings: it never holds
+    the connection URL, a host, a password, a statement or a row, and the error has no cause or context."""
 
 
 class VectorStore(Protocol):
@@ -112,4 +122,7 @@ class InMemoryVectorStore:
 def build_vector_store(settings: Settings) -> VectorStore:
     if settings.rag_store == "memory":
         return InMemoryVectorStore()
-    raise RuntimeError("RAG_STORE=postgres is not built yet: use RAG_STORE=memory")
+    # Imported here: pg_vector_store imports this module. Building the store does not connect.
+    from pg_vector_store import PgVectorStore
+
+    return PgVectorStore.from_settings(settings)

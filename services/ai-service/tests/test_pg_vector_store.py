@@ -14,7 +14,7 @@ from rag_fakes import SLEEP, WORK, FakeEmbedder, note
 from config import get_settings
 from pg_vector_store import HANDBOOK_LOCK, PATIENT_LOCK_NAMESPACE, PgVectorStore
 from rag_index import HandbookIndex, PatientRecordsIndex
-from vector_store import StoredChunk, StoredSection
+from vector_store import StoredChunk, StoredSection, VectorStoreError
 
 pytestmark = POSTGRES_SKIP
 
@@ -122,8 +122,8 @@ def test_a_failed_replace_leaves_the_old_chunks(pg):
     pg.replace_patient_chunks("P1", [StoredChunk("n1", 1, "h", "m", "c", [1.0, 0.0])])
 
     bad = [StoredChunk("n2", 1, "h", "m", "c", [1.0, 0.0]), StoredChunk("n2", 1, "h", "m", "c", [0.0, 1.0])]
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        pg.replace_patient_chunks("P1", bad)  # the same key twice
+    with pytest.raises(VectorStoreError, match="^vector database: request failed$"):  # the unique violation,
+        pg.replace_patient_chunks("P1", bad)  # the same key twice; not "cannot connect"
 
     assert [c.note_id for c in pg.patient_chunks("P1")] == ["n1"]
 
