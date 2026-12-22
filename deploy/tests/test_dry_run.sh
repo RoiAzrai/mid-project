@@ -419,8 +419,9 @@ check "ban catches: docker volume prune" ban_catches p8 'docker volume prune -f'
 check "ban catches: docker volume rm" ban_catches p9 'docker volume rm therabrief_pgdata'
 check "ban catches: docker volume remove (the alias)" ban_catches p10 'docker volume remove therabrief_pgdata'
 check "ban catches: docker system prune --volumes (also with -a first)" ban_catches p11 'docker system prune -af --volumes'
-check "ban catches: a command split by a backslash continuation" ban_catches p12 'docker compose down \' '  --rmi all \' '  -v'
-check "ban catches: a continuation line inside a YAML or shell block" ban_catches p13 'run: docker compose \' '  down --volumes'
+bs=$'\\'  # one backslash, written so shellcheck does not read a quote escape (SC1003)
+check "ban catches: a command split by a backslash continuation" ban_catches p12 "docker compose down $bs" "  --rmi all $bs" '  -v'
+check "ban catches: a continuation line inside a YAML or shell block" ban_catches p13 "run: docker compose $bs" '  down --volumes'
 check "ban ignores: down --remove-orphans, image prune, teardown, a flag with v inside a word" \
   ban_ignores n1 'docker compose down --remove-orphans' 'docker image prune -f' 'bash 99-teardown.sh --yes' 'docker compose up --wait' 'docker volume ls'
 check "ban scans compose and workflow files too (a planted line there is found)" bash -c "
