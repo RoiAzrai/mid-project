@@ -307,14 +307,16 @@ for key in SUMMARY_SERVICE_SECRET LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
 done
 # M5: what the brief needs in the containers.
 for line in "BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0" "RECORDS_URL=http://records:8002" \
-  "APPOINTMENTS_URL=http://appointments:8001" "RAG_STORE=memory"; do
+  "APPOINTMENTS_URL=http://appointments:8001"; do
   check "app.env.ec2 sets $line" grep -qx "$line" "$DEPLOY/app.env.ec2"
   check ".env.example sets $line" grep -qx "$line" "$REPO/.env.example"
 done
+check "app.env.ec2 sets RAG_STORE=postgres" grep -qx "RAG_STORE=postgres" "$DEPLOY/app.env.ec2"
+check ".env.example sets RAG_STORE=memory" grep -qx "RAG_STORE=memory" "$REPO/.env.example"
 # Decision 52: ai-service refuses to start without RAG_STORE, so the instance's file has it exactly once.
 # shellcheck disable=SC2016
-check "app.env.ec2 has exactly one RAG_STORE=memory line and no other RAG_STORE" bash -c '
-  [ "$(grep -c "^RAG_STORE=" "$1/app.env.ec2")" = 1 ] && [ "$(grep -cx "RAG_STORE=memory" "$1/app.env.ec2")" = 1 ]' _ "$DEPLOY"
+check "app.env.ec2 has exactly one RAG_STORE=postgres line and no other RAG_STORE" bash -c '
+  [ "$(grep -c "^RAG_STORE=" "$1/app.env.ec2")" = 1 ] && [ "$(grep -cx "RAG_STORE=postgres" "$1/app.env.ec2")" = 1 ]' _ "$DEPLOY"
 # So each container, the frontend (AI_URL) and ai included, receives every line of the env file.
 # shellcheck disable=SC2016 # the ${...} is the literal line in the Compose file
 # (ai lists it first, then its own ai-only env file: decision 57.)
@@ -1153,7 +1155,7 @@ inst_deploy() {
   PATH="$TMP/instbin:$PATH" FAKE_REPO="$REPO" FAKE_LOG="$TMP/log" FAKE_STATE=existing FAKE_ACCOUNT=$ACCT \
     FAKE_BAD_TAG=${2:-none} FAKE_GIT_COMMITS="$SHA_A $SHA_B $SHA_C $SHA_OFF" FAKE_GIT_OFF_BRANCH="$SHA_OFF" \
     DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets \
-    DB_SECRET_ID=therabrief/dev/db-secrets BUCKET_PREFIX=therabrief-files \
+    DB_SECRET_ID=therabrief/dev/db-secrets FAKE_DB_SECRET="${FAKE_DB_SECRET:-$FAKE_DB_SECRET_OK}" BUCKET_PREFIX=therabrief-files \
     WAIT_SECONDS=1 CHECK_TIMEOUT_SECONDS=1 APP_DIR="$INST/opt" ETC_DIR="$INST/etc" \
     REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 \
     bash "$INST/src/instance-deploy.sh" >"$TMP/out" 2>&1 || rc=$?
@@ -1273,7 +1275,7 @@ check "rollback never builds: after a failed build" \
   bash -c "[ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 1 ] && grep -q '^docker compose build --quiet \[tag=$SHA_B\]$' '$TMP/log'"
 check "rollback never builds: every start is --no-build --pull never" ups_never_build
 
-FAKE_PRESENT="$SHA_B" inst_deploy "$SHA_B" "$SHA_B"
+FAKE_PRESENT="$SHA_B local" inst_deploy "$SHA_B" "$SHA_B"
 check "failed deploy check: rolled back, exit 1" bash -c "[ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out'"
 check "failed deploy check: the previous release runs again" \
   bash -c "grep -qx 'IMAGE_TAG=$SHA_A' '$INST/opt/.env' && tail -n 5 '$TMP/log' | grep -q 'compose up .*\[tag=$SHA_A\]'"
@@ -1282,7 +1284,7 @@ check "failed deploy check: last-good-sha unchanged" bash -c "[ \"\$(cat '$INST/
 check "failed deploy check: no image is removed" bash -c "! grep -q 'image rm' '$TMP/log'"
 check "rollback never prints the secret or the deploy-check token" no_secret_or_token
 
-FAKE_PRESENT="$SHA_C" inst_deploy "$SHA_C"
+FAKE_PRESENT="$SHA_C local" inst_deploy "$SHA_C"
 check "images already present, so the build is skipped" \
   bash -c "[ $rc -eq 0 ] && grep -q 'build skipped' '$TMP/out' && [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ]"
 
@@ -1307,9 +1309,9 @@ check "old images removed and cache pruned: build cache trimmed to the configure
   grep -q '^docker builder prune -f --keep-storage 3GB' "$TMP/log"
 
 # --- 7b. Stage D PR 2 (decision 57): the db secret, the ai-only env file, the profile and ai's /ready ---------
-# The release's RAG_STORE decides: memory (today) never reads the db secret and starts no db; postgres needs the
-# db secret (26-db-secret.sh), refuses the deploy before any change if it is missing or bad, and writes the db
-# env file, the ai-only env file and the profile.
+# The release's RAG_STORE decides: memory (the rollback of decision 58) never reads the db secret and starts
+# no db; postgres needs the db secret (26-db-secret.sh), refuses the deploy before any change if it is missing or
+# bad, and writes the db env file, the ai-only env file and the profile.
 DBENV="$INST/etc/db.env" AIENV="$INST/etc/ai-db.env"
 no_db_value() {
   ! grep -Fq -e "$FAKE_AI_DB_PASSWORD" -e "$FAKE_PG_PASSWORD" -e "$FAKE_HASH_KEY" -e 'postgresql://' "$TMP/out"
@@ -1318,8 +1320,8 @@ no_db_value_in_app_env() {
   ! grep -Eq '^(DATABASE_URL|RAG_HASH_KEY|AI_DB_PASSWORD|POSTGRES_PASSWORD)=' "$INST/etc/app.env" &&
     ! grep -Fq -e "$FAKE_AI_DB_PASSWORD" -e "$FAKE_PG_PASSWORD" -e "$FAKE_HASH_KEY" -e 'postgresql://' "$INST/etc/app.env"
 }
-check "app.env.ec2: RAG_STORE stays memory (the flip is PR 3) and migrations are tried 6 times" bash -c "
-  grep -qx 'RAG_STORE=memory' '$DEPLOY/app.env.ec2' && grep -qx 'DATABASE_MIGRATE_ATTEMPTS=6' '$DEPLOY/app.env.ec2'"
+check "app.env.ec2: RAG_STORE is postgres (decision 58) and migrations are tried 6 times" bash -c "
+  grep -qx 'RAG_STORE=postgres' '$DEPLOY/app.env.ec2' && grep -qx 'DATABASE_MIGRATE_ATTEMPTS=6' '$DEPLOY/app.env.ec2'"
 check "app.env.ec2 names the db roles and database, with the names the init script accepts" bash -c "
   for k in POSTGRES_USER AI_DB_USER AI_DB_NAME; do grep -Eqx \"\$k=[a-z][a-z0-9_]{0,62}\" '$DEPLOY/app.env.ec2' || exit 1; done
   [ \"\$(sed -n 's/^AI_DB_USER=//p' '$DEPLOY/app.env.ec2')\" != \"\$(sed -n 's/^POSTGRES_USER=//p' '$DEPLOY/app.env.ec2')\" ]"
@@ -1375,7 +1377,7 @@ fi
 
 # memory: the db secret is never read (it may not exist yet); ai-db.env exists but is empty; no db.env.
 inst_new
-inst_deploy "$SHA_A"
+FAKE_RAG_STORE=memory FAKE_DB_SECRET=missing inst_deploy "$SHA_A"
 check "memory: deploys, and the db secret is never read" bash -c "
   [ $rc -eq 0 ] && grep -q '^deployed $SHA_A$' '$TMP/out' && ! grep -q 'db-secrets' '$TMP/log'"
 check "memory: no profile and no db env file in .env, no db.env written" bash -c "
@@ -1385,7 +1387,7 @@ check "memory: .env points AI_DB_ENV_FILE at ai-db.env, which is empty, mode 600
   mode_600 '$AIENV' && cmp -s '$AIENV' '$AIENV.good'"
 check "memory: app.env has no DATABASE_URL, RAG_HASH_KEY or db password" no_db_value_in_app_env
 check "memory: built without the profile, with the ai env file" grep -qx "build profiles= db_env= ai_db_env=$AIENV" "$TMP/log"
-FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_B"
+FAKE_RAG_STORE=memory inst_deploy "$SHA_B"
 check "memory: a db secret that exists is still never read, and nothing db-related is written" bash -c "
   [ $rc -eq 0 ] && ! grep -q 'db-secrets' '$TMP/log' && [ ! -s '$AIENV' ] && [ ! -e '$DBENV' ]"
 
@@ -1400,7 +1402,7 @@ check "deploy check: /ready is not in the token loop" bash -c "
 check "deploy check prints the /ready status" grep -qx 'http://ai:8003/ready 200' "$TMP/out"
 # Every answer that is not 200 fails the check: the deploy rolls back (images present, so nothing is built).
 for answer in 503 404 TimeoutError ConnectionRefusedError; do
-  FAKE_PRESENT="$SHA_C" FAKE_READY_BAD_TAG="$SHA_C" FAKE_READY_ANSWER=$answer inst_deploy "$SHA_C"
+  FAKE_PRESENT="$SHA_C local" FAKE_READY_BAD_TAG="$SHA_C" FAKE_READY_ANSWER=$answer inst_deploy "$SHA_C"
   check "/ready answers $answer: the deploy check fails and the previous release comes back, nothing built or removed" bash -c "
     [ $rc -eq 1 ] && grep -q 'http://ai:8003/ready $answer' '$TMP/out' && grep -q '^ROLLED BACK to ${SHA_B:0:12}' '$TMP/out' &&
     grep -qx 'IMAGE_TAG=$SHA_B' '$INST/opt/.env' && [ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_B' ] &&
@@ -1519,13 +1521,13 @@ check "postgres: every image is here, db image included, so the build is skipped
   [ $rc -eq 0 ] && grep -q 'build skipped' '$TMP/out' && [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ]"
 
 # Rollback restores what the old release had: its .env (profile or none), its db.env (or none), its ai-db.env.
-FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_A" FAKE_BAD_TAG="$SHA_A" inst_deploy "$SHA_A" "$SHA_A"
+FAKE_RAG_STORE=memory FAKE_PRESENT="$SHA_A" FAKE_BAD_TAG="$SHA_A" inst_deploy "$SHA_A" "$SHA_A"
 check "memory release fails after a postgres one: rolled back with the profile, db.env and ai-db.env of the old release" bash -c "
   [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_C:0:12}' '$TMP/out' && grep -qx 'COMPOSE_PROFILES=rag-db' '$INST/opt/.env' &&
   cmp -s '$DBENV' '$DBENV.good' && grep -qx 'POSTGRES_PASSWORD=$FAKE_PG_PASSWORD' '$DBENV' &&
   cmp -s '$AIENV' '$AIENV.good' && grep -q '^DATABASE_URL=postgresql://' '$AIENV'"
 inst_new
-inst_deploy "$SHA_A"
+FAKE_RAG_STORE=memory inst_deploy "$SHA_A"
 FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_B local" inst_deploy "$SHA_B" "$SHA_B"
 check "postgres release fails after a memory one: rolled back without the profile, db.env or any db value" bash -c "
   [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' &&
@@ -1534,7 +1536,7 @@ check "postgres release fails after a memory one: rolled back without the profil
 check "postgres rollback never prints a db value" no_db_value
 # A release from before PR 2 kept no ai-db.env.good (and its .env has no AI_DB_ENV_FILE): the rollback removes ai-db.env.
 inst_new
-inst_deploy "$SHA_A"
+FAKE_RAG_STORE=memory inst_deploy "$SHA_A"
 rm -f "$AIENV.good"
 sed -i '/^AI_DB_ENV_FILE=/d' "$INST/opt/good/.env"
 FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_B local" inst_deploy "$SHA_B" "$SHA_B"
@@ -1551,6 +1553,21 @@ therabrief-db $OLD
 therabrief-db <none>" FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_B"
 check "old images removed: the db image is never removed, whatever its tag" bash -c "
   [ $rc -eq 0 ] && grep -q 'image rm records:$OLD' '$TMP/log' && ! grep -q 'image rm therabrief-db' '$TMP/log' && ! grep -q 'volume' '$TMP/log'"
+
+# Decision 58, the runbook's two directions: back to memory with a new release, then postgres again. The same
+# db secret gives the same passwords and hash key, and no step removes a volume or a container.
+inst_new
+inst_deploy "$SHA_A"
+check "the release as committed deploys with postgres: profile rag-db and DATABASE_URL" bash -c "
+  [ $rc -eq 0 ] && grep -qx 'COMPOSE_PROFILES=rag-db' '$INST/opt/.env' && grep -q '^DATABASE_URL=postgresql://' '$AIENV'"
+cp "$AIENV" "$TMP/ai-db.first"
+FAKE_RAG_STORE=memory inst_deploy "$SHA_B"
+check "back to memory: no profile, no db.env, an empty ai-db.env, and nothing removes the db or its volume" bash -c "
+  [ $rc -eq 0 ] && ! grep -Eq '^(COMPOSE_PROFILES|DB_ENV_FILE)=' '$INST/opt/.env' && [ ! -e '$DBENV' ] && [ ! -e '$DBENV.good' ] &&
+  [ -f '$AIENV' ] && [ ! -s '$AIENV' ] && ! grep -Eq '^docker (volume|rm|compose (down|rm))' '$TMP/log'"
+inst_deploy "$SHA_C"
+check "postgres again: the same ai-db.env as the first time, and the profile is back" bash -c "
+  [ $rc -eq 0 ] && grep -qx 'COMPOSE_PROFILES=rag-db' '$INST/opt/.env' && cmp -s '$AIENV' '$TMP/ai-db.first'"
 
 check "app.env and secrets are never printed" bash -c "
   ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$FAKE_SERVICE_SECRET' -e '$FAKE_PK' -e '$FAKE_SK' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"

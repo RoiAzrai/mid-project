@@ -1,11 +1,52 @@
-# Runbook: create the `vector` extension by hand, and repair a half-finished first start (NOT RUN, nothing here has been executed)
+# Runbook: Postgres for the RAG vectors: verify, roll back, and repair a half-finished first start
 
-Status: a runbook for a later stage (decision 56). Do not run it until the owner approves; production still runs
-`RAG_STORE=memory` with no `db` container.
+Status: production is set to `RAG_STORE=postgres` (decision 58). The repair steps further down have not been run on the
+instance. Commands that change the instance or deploy need the owner's approval.
 
 Rules for every step below: never delete or recreate the volume `pgdata` to "start clean" (`down -v`, `volume rm`,
 `volume remove` and `volume prune` are forbidden under `deploy/`), never put a password on a command line, never
 paste a password, a `DATABASE_URL` or a psql error that shows them into a log or a chat.
+
+## In production (decision 58)
+
+### Verify that ai uses Postgres
+
+On the instance (SSM Session Manager). All of these only read, and none prints a secret:
+
+```
+cd /opt/therabrief
+sudo grep -x 'RAG_STORE=[a-z]*' /etc/therabrief/app.env
+sudo docker compose ps
+sudo docker compose exec -T ai python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8003/ready', timeout=5).read().decode())"
+sudo docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$AI_DB_NAME" -c "SELECT count(*) AS chunks, count(DISTINCT patient_id) AS patients FROM patient_chunks" -c "SELECT count(*) AS sections FROM handbook_sections"'
+```
+
+Expected: `RAG_STORE=postgres`; `ai` and `db` healthy; `{"status":"ok","store":"postgres"}`. Right after the first deploy
+both tables are empty: that is correct. Generate one brief in the app (a Bedrock call) for a patient with an approved
+note, then run the last command again: `chunks`, `patients` and `sections` are above 0. `handbook_sections` alone is
+also filled by a handbook upload or the first handbook question to the assistant.
+
+### Roll back to memory
+
+- **A deploy that fails** rolls back to the last good release by itself (`ROLLED BACK to ...` in the CD log).
+- **On purpose, keeping the current code:** a PR that sets `RAG_STORE=memory` in `deploy/app.env.ec2` (and the deploy
+  tests that expect `postgres`). CD deploys it when it is merged.
+- **On purpose, fast:** run the `cd` workflow on `main` with `sha` set to a commit from before decision 58
+  (`2e1fdab...`, the full 40 characters). This also takes the code back to that commit, and the next push to `main`
+  deploys `postgres` again.
+
+What stays: the volume `therabrief_pgdata` with its vectors, the image `therabrief-db:local`, and the db container,
+still running (Compose leaves a service of an inactive profile alone). `/etc/therabrief/db.env` is removed and
+`ai-db.env` is emptied; both are written again from the db secret on the next `postgres` deploy. To free the memory,
+`sudo docker compose --profile rag-db stop db` is enough. Never remove the volume.
+
+Check: `/ready` answers `{"status":"ok","store":"memory"}`.
+
+### Go forward again
+
+Deploy a release with `RAG_STORE=postgres` (merge the revert of the rollback PR, or run `cd` with that commit's `sha`).
+Do not touch the db secret or the volume: Postgres keeps the passwords it was first given, and vectors with the same
+text, model and chunker are used again. Then verify as above.
 
 ## When to use it
 
