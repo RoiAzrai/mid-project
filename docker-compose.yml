@@ -41,7 +41,12 @@ services:
     <<: *runtime
     image: ai:${IMAGE_TAG:-local}
     build: ./services/ai-service
-    env_file: ${APP_ENV_FILE:-.env}
+    env_file:
+      - ${APP_ENV_FILE:-.env}
+      # ai only (decision 57): DATABASE_URL and RAG_HASH_KEY for RAG_STORE=postgres, so the other containers never
+      # see them. The default is a tracked file that sets nothing; on EC2 instance-deploy.sh points it at
+      # /etc/therabrief/ai-db.env. A plain path: env_file `required:` needs Compose 2.24.
+      - ${AI_DB_ENV_FILE:-deploy/postgres/ai-db.env.empty}
     expose: ["8003"]
     # On the default network (the other services, the proxy) and on `data`, the only way to the db.
     networks:

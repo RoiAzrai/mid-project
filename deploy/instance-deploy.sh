@@ -10,7 +10,7 @@
 set -euo pipefail
 umask 077
 
-: "${DEPLOY_SHA:?}" "${DEPLOY_REGION:?}" "${SECRET_ID:?}" "${APP_SECRET_ID:?}" "${BUCKET_PREFIX:?}"
+: "${DEPLOY_SHA:?}" "${DEPLOY_REGION:?}" "${SECRET_ID:?}" "${APP_SECRET_ID:?}" "${DB_SECRET_ID:?}" "${BUCKET_PREFIX:?}"
 : "${WAIT_SECONDS:?}" "${CHECK_TIMEOUT_SECONDS:?}"
 : "${REPO_URL:?}" "${DEPLOY_BRANCH:?}" "${MIN_FREE_DISK_GB:?}" "${BUILD_CACHE_KEEP_GB:?}"
 
@@ -22,6 +22,9 @@ etc_dir=${ETC_DIR:-/etc/therabrief}
 good_dir=$app_dir/good
 checkout=$app_dir/src
 readonly SERVICES=(records appointments ai frontend proxy)
+# The db image (profile rag-db) has a stable tag, the compose default, not the SHA: a new tag would recreate
+# Postgres on every deploy and rollback. It is not in SERVICES, so remove_old_images never touches it.
+readonly DB_IMAGE=therabrief-db:local
 
 # For the checks before the release: nothing has been changed yet.
 refuse() { echo "$* (nothing changed)" >&2; exit 1; }
@@ -62,6 +65,22 @@ chmod -R a+rX "$checkout"
 account=$(aws sts get-caller-identity --query Account --output text)
 previous=$(cat "$app_dir/last-good-sha" 2>/dev/null || true)
 
+# The release's RAG_STORE decides whether the db runs (decision 57): postgres needs the db secret, the db env
+# file, the ai-only env file's values and the profile rag-db; memory needs none of them. Checked before anything
+# changes.
+release_env=$checkout/deploy/app.env.ec2
+rag_store=$(sed -n 's/^RAG_STORE=//p' "$release_env")
+[[ $rag_store == memory || $rag_store == postgres ]] || refuse "RAG_STORE in deploy/app.env.ec2 must be memory or postgres"
+db_names=()
+if [[ $rag_store == postgres ]]; then
+  for key in POSTGRES_USER AI_DB_USER AI_DB_NAME; do
+    value=$(sed -n "s/^$key=//p" "$release_env")
+    [[ $value =~ ^[a-z][a-z0-9_]{0,62}$ ]] || refuse "$key in deploy/app.env.ec2 is missing or not lowercase letters, digits and _"
+    db_names+=("$value")
+  done
+  [[ ${db_names[1]} != "${db_names[0]}" ]] || refuse "AI_DB_USER must not be POSTGRES_USER"
+fi
+
 # The app secret (25-app-secret.sh) is read before the release, so a missing one changes nothing.
 # AWS error messages hold the account ID and this output is kept (and public in CD): not passed on.
 app_secret=$(aws secretsmanager get-secret-value --secret-id "$APP_SECRET_ID" --query SecretString --output text 2>/dev/null) ||
@@ -89,17 +108,63 @@ app_secret_lines=$(printf '%s' "$app_secret" | python3 -c "$parse_py" "$APP_SECR
   refuse "fix the secret with deploy/25-app-secret.sh"
 unset app_secret
 
-# True when the 5 images of this commit are already on the disk (an earlier deploy built them).
+# The db secret (26-db-secret.sh), read only with postgres: with memory it is never fetched, so it need not
+# exist. Same mechanism and the same rules as the app secret. Two sets of env file lines, never printed:
+# "ai" for ai-db.env (read by ai only): DATABASE_URL, built here (host db, the app role; the password is
+# URL-safe, so it needs no escaping) and never stored in Secrets Manager, and RAG_HASH_KEY; "db" for db.env
+# (the db container): the names from the release and the two passwords.
+ai_db_lines="" db_env_lines=""
+if [[ $rag_store == postgres ]]; then
+  db_secret=$(aws secretsmanager get-secret-value --secret-id "$DB_SECRET_ID" --query SecretString --output text 2>/dev/null) ||
+    refuse "cannot read the secret $DB_SECRET_ID: create it (deploy/26-db-secret.sh) and allow it (deploy/40-iam.sh)"
+  db_py=$(cat <<'PY'
+import json, re, sys
+name, mode, admin_user, app_user, app_db = sys.argv[1:6]
+try:
+    data = json.load(sys.stdin)
+    assert isinstance(data, dict)
+except (ValueError, AssertionError):
+    sys.exit(f"the secret {name} is not a JSON object")
+db = {}
+for key in ("AI_DB_PASSWORD", "POSTGRES_PASSWORD", "RAG_HASH_KEY"):
+    value = data.get(key)
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        sys.exit(f"the secret {name}: {key} is missing or has characters that are not allowed")
+    if len(value) < 32:
+        sys.exit(f"the secret {name}: {key} is shorter than 32 characters")
+    db[key] = value
+if mode == "ai":
+    lines = {"DATABASE_URL": f"postgresql://{app_user}:{db['AI_DB_PASSWORD']}@db:5432/{app_db}",
+             "RAG_HASH_KEY": db["RAG_HASH_KEY"]}
+else:
+    lines = {"POSTGRES_USER": admin_user, "POSTGRES_PASSWORD": db["POSTGRES_PASSWORD"],
+             "AI_DB_USER": app_user, "AI_DB_NAME": app_db, "AI_DB_PASSWORD": db["AI_DB_PASSWORD"]}
+for key, value in lines.items():
+    print(f"{key}={value}")
+PY
+)
+  ai_db_lines=$(printf '%s' "$db_secret" | python3 -c "$db_py" "$DB_SECRET_ID" ai "${db_names[@]}") ||
+    refuse "fix the secret with deploy/26-db-secret.sh"
+  db_env_lines=$(printf '%s' "$db_secret" | python3 -c "$db_py" "$DB_SECRET_ID" db "${db_names[@]}") ||
+    refuse "fix the secret with deploy/26-db-secret.sh"
+  unset db_secret
+fi
+
+# True when the 5 images of this commit are already on the disk (an earlier deploy built them), and with
+# postgres the db image too.
 images_present() {
   local service
   for service in "${SERVICES[@]}"; do
     docker image inspect "$service:$DEPLOY_SHA" >/dev/null 2>&1 || return 1
   done
+  if [[ $rag_store == postgres ]]; then docker image inspect "$DB_IMAGE" >/dev/null 2>&1 || return 1; fi
 }
 
 # Writes the new release's files, builds its images if needed, starts it and checks it.
 new_release() {
   local tmp secret site_domain acme_ca
+  local -a build_env=(IMAGE_TAG="$DEPLOY_SHA" DEPLOY_SHA="${DEPLOY_SHA:0:12}" APP_ENV_FILE="$etc_dir/app.env"
+    AI_DB_ENV_FILE="$etc_dir/ai-db.env")
   echo "2/8 Compose files"
   install -m 600 "$checkout/docker-compose.yml" "$app_dir/docker-compose.yml"
   # SITE_DOMAIN and ACME_CA (the proxy) are read from the release's own app.env.ec2, so a rollback keeps its own.
@@ -107,8 +172,13 @@ new_release() {
   acme_ca=$(sed -n 's/^ACME_CA=//p' "$checkout/deploy/app.env.ec2")
   [[ $site_domain =~ ^[A-Za-z0-9.-]+$ && $acme_ca =~ ^https://[A-Za-z0-9./_-]+$ ]] ||
     { echo "SITE_DOMAIN or ACME_CA is missing or malformed in deploy/app.env.ec2" >&2; exit 1; }
-  printf 'IMAGE_TAG=%s\nAPP_ENV_FILE=%s\nSITE_DOMAIN=%s\nACME_CA=%s\n' "$DEPLOY_SHA" "$etc_dir/app.env" \
-    "$site_domain" "$acme_ca" >"$app_dir/.env"
+  printf 'IMAGE_TAG=%s\nAPP_ENV_FILE=%s\nAI_DB_ENV_FILE=%s\nSITE_DOMAIN=%s\nACME_CA=%s\n' "$DEPLOY_SHA" "$etc_dir/app.env" \
+    "$etc_dir/ai-db.env" "$site_domain" "$acme_ca" >"$app_dir/.env"
+  # With postgres, Compose starts the db too (profile rag-db) and gives it its own env file.
+  if [[ $rag_store == postgres ]]; then
+    printf 'DB_ENV_FILE=%s\nCOMPOSE_PROFILES=rag-db\n' "$etc_dir/db.env" >>"$app_dir/.env"
+    build_env+=(DB_ENV_FILE="$etc_dir/db.env" COMPOSE_PROFILES=rag-db)
+  fi
 
   echo "3/8 app.env (root only)"
   tmp=$(mktemp "$etc_dir/app.env.XXXXXX")
@@ -124,6 +194,21 @@ new_release() {
   unset secret
   chmod 600 "$tmp"
   mv -f "$tmp" "$etc_dir/app.env"
+  # ai's own env file (root only, read by ai alone): DATABASE_URL and RAG_HASH_KEY never go into app.env, which
+  # all four app containers read. Written with memory too, empty, because the Compose file names it.
+  tmp=$(mktemp "$etc_dir/ai-db.env.XXXXXX")
+  if [[ -n $ai_db_lines ]]; then printf '%s\n' "$ai_db_lines" >"$tmp"; fi
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$etc_dir/ai-db.env"
+  # The db container's env file (root only): its passwords never go into app.env. None with memory.
+  if [[ $rag_store == postgres ]]; then
+    tmp=$(mktemp "$etc_dir/db.env.XXXXXX")
+    printf '%s\n' "$db_env_lines" >"$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$etc_dir/db.env"
+  else
+    rm -f "$etc_dir/db.env"
+  fi
   trap - EXIT
 
   echo "4/8 build"
@@ -133,7 +218,8 @@ new_release() {
     # From the checkout, where the build contexts are. The running release keeps serving meanwhile.
     # The image tag is the full SHA; the short one is baked into the frontend (build arg DEPLOY_SHA), so
     # an open tab notices the new release.
-    (cd "$checkout" && env IMAGE_TAG="$DEPLOY_SHA" DEPLOY_SHA="${DEPLOY_SHA:0:12}" APP_ENV_FILE="$etc_dir/app.env" docker compose build --quiet)
+    # With postgres the profile also builds the db image (its stable tag; the base is pinned by digest).
+    (cd "$checkout" && env "${build_env[@]}" docker compose build --quiet)
   fi
   start_and_check
 }
@@ -171,6 +257,28 @@ PY
 )
   TOKEN=$token docker compose exec -T -e TOKEN records /app/.venv/bin/python -c "$check_py" \
     "$CHECK_TIMEOUT_SECONDS" "$records_url/patients" "$appointments_url/slots"
+
+  # ai's /ready (decision 57), its own request: no token (like /health), from inside the network (it is not
+  # behind Caddy). 200 passes; a 503 (the store is down) or no answer fails the check, and the deploy rolls back.
+  local ai_url ready_py
+  ai_url=$(sed -n 's/^AI_URL=//p' "$etc_dir/app.env")
+  [[ -n $ai_url ]] || { echo "AI_URL is missing from app.env (deploy/app.env.ec2): the /ready check cannot run" >&2; exit 1; }
+  ready_py=$(cat <<'PY'
+import sys, urllib.error, urllib.request
+url = sys.argv[2]
+try:
+    with urllib.request.urlopen(url, timeout=float(sys.argv[1])) as response:
+        status = response.status
+except urllib.error.HTTPError as error:
+    status = error.code
+except OSError as error:
+    # urllib wraps a refused connection in URLError: name the cause (ConnectionRefusedError, TimeoutError).
+    status = type(getattr(error, "reason", error)).__name__
+print(url, status)
+sys.exit(0 if status == 200 else 1)
+PY
+)
+  docker compose exec -T records /app/.venv/bin/python -c "$ready_py" "$CHECK_TIMEOUT_SECONDS" "$ai_url/ready"
 }
 
 # The files of the release that passed, kept so a failed deploy can go back to exactly that release.
@@ -179,17 +287,29 @@ save_good() {
   install -m 600 "$app_dir/docker-compose.yml" "$good_dir/docker-compose.yml"
   install -m 600 "$app_dir/.env" "$good_dir/.env"
   install -m 600 "$etc_dir/app.env" "$etc_dir/app.env.good"
+  # The db env file and ai's env file go with the release (its .env names them): none if the release has none.
+  local file
+  for file in db.env ai-db.env; do
+    if [[ -f $etc_dir/$file ]]; then install -m 600 "$etc_dir/$file" "$etc_dir/$file.good"; else rm -f "$etc_dir/$file.good"; fi
+  done
 }
 
+# A rollback to a release without the profile leaves a running db container as it is, volume included: Compose
+# does not treat a service of an inactive profile as an orphan (decision 57).
 restore_good() {
   install -m 600 "$good_dir/docker-compose.yml" "$app_dir/docker-compose.yml"
   install -m 600 "$good_dir/.env" "$app_dir/.env"
   install -m 600 "$etc_dir/app.env.good" "$etc_dir/app.env"
+  local file
+  for file in db.env ai-db.env; do
+    if [[ -f $etc_dir/$file.good ]]; then install -m 600 "$etc_dir/$file.good" "$etc_dir/$file"; else rm -f "$etc_dir/$file"; fi
+  done
 }
 
 # docker image prune only removes untagged images, so old SHA tags would fill the disk. Removes the
 # 5 services' local images except the new SHA and the one before it (kept for the rollback), then
-# trims the build cache to BUILD_CACHE_KEEP_GB.
+# trims the build cache to BUILD_CACHE_KEEP_GB. The db image is not one of SERVICES: never removed here.
+# No volume is ever removed.
 remove_old_images() {
   local repo tag removed=0
   while read -r repo tag; do

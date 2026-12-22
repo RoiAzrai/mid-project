@@ -34,6 +34,8 @@ readonly ACTIONS_TTL_ATTRIBUTE="expires_at"
 readonly -a TABLES=("$PATIENTS_TABLE" "$NOTES_TABLE" "$APPOINTMENTS_TABLE" "$ACTIONS_TABLE")
 readonly SECRET_NAME="therabrief/dev/dev-jwt-secret"
 readonly APP_SECRET_NAME="therabrief/dev/app-secrets"
+# The db passwords and the RAG hash key (26-db-secret.sh, decision 57): made once, never overwritten or read here.
+readonly DB_SECRET_NAME="therabrief/dev/db-secrets"
 readonly BUCKET_PREFIX="therabrief-files"
 readonly PORT_FORWARD_LOCAL_PORT=8080
 readonly AMI_PARAM="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"

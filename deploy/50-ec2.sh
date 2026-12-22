@@ -12,7 +12,12 @@ done
 for key in VOLUME_GB SWAP_MB; do
   [[ ${!key} =~ ^[0-9]+$ ]] || die "$key must be a whole number"
 done
-[[ $COMPOSE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like 2.0.0"
+[[ $COMPOSE_VERSION =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like 2.20.0"
+# docker-compose.yml needs depends_on `required: false` (the db is optional), added in Compose 2.20 (decision 57).
+# Compared as numbers: as text, 2.9 would sort after 2.20.
+# 10#: a leading zero is a decimal digit, not octal (2.08 would be an arithmetic error, 2.020 would be 16).
+(( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 20) )) ||
+  die "COMPOSE_VERSION must be 2.20 or later (docker-compose.yml uses depends_on required: false)"
 [[ $COMPOSE_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "COMPOSE_SHA256 must be 64 lowercase hex characters"
 [[ $BUILDX_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "BUILDX_VERSION must look like 0.0.0"
 [[ $BUILDX_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "BUILDX_SHA256 must be 64 lowercase hex characters"
