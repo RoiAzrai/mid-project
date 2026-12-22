@@ -384,6 +384,127 @@ if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
 else
   echo "skip - docker compose config: no real docker here"
 fi
+# --- Stage D, PR 1 (decision 56): the Postgres container exists in the Compose file but is off by default ---
+# The data volume `pgdata` must never be deleted by a script: nothing under deploy/ may run a command that
+# removes volumes. This file is left out, because it names the patterns.
+# Backslash line continuations are joined first, so a command split over two lines is still one command.
+# Usage: banned_volume_commands PATH...   (files, or folders searched recursively; a file named
+# test_dry_run.sh is skipped). Prints "file: line" for every hit.
+banned_volume_commands() {
+  local f
+  while IFS= read -r f; do
+    sed ':a;/\\$/{N;s/\\\n/ /;ta}' "$f" |
+      grep -E -H --label="$f" -e '(^|[^[:alnum:]_-])down([[:space:]]+[^;|&]*)?[[:space:]]+(-[A-Za-z]*v|--volumes)' \
+        -e 'volume[[:space:]]+(prune|rm|remove)([[:space:]]|$)' \
+        -e 'system[[:space:]]+prune[^;|&]*--volumes' || true
+  done < <(find "$@" -type f ! -name test_dry_run.sh)
+}
+check "no script, compose file or workflow removes volumes (down -v/--volumes, volume prune/rm/remove, system prune --volumes)" \
+  bash -c "$(declare -f banned_volume_commands); [ -z \"\$(banned_volume_commands '$DEPLOY' '$REPO/docker-compose.yml' '$REPO/.github/workflows')\" ]"
+# Every variant must be caught: each planted line, alone in its own file, is found. Clean lines are not.
+mkdir -p "$TMP/ban"
+ban_case() { # NAME LINE... : the lines go into one file; prints the number of hits
+  printf '%s\n' "${@:2}" >"$TMP/ban/$1.sh"
+  banned_volume_commands "$TMP/ban/$1.sh" | wc -l
+}
+ban_catches() { [ "$(ban_case "$@")" -ge 1 ]; }
+ban_ignores() { [ "$(ban_case "$@")" -eq 0 ]; }
+check "ban catches: docker compose down -v" ban_catches p1 'docker compose down -v'
+check "ban catches: docker-compose down --volumes" ban_catches p2 'docker-compose down --volumes'
+check "ban catches: down --volumes=true" ban_catches p3 'docker compose down --volumes=true'
+check "ban catches: down --rmi all -v (flag not first)" ban_catches p4 'docker compose down --rmi all -v'
+check "ban catches: down -t 5 -v" ban_catches p5 'docker compose down -t 5 -v'
+check "ban catches: combined flags -fv and -vf" bash -c "$(declare -f banned_volume_commands ban_case ban_catches); TMP='$TMP'; ban_catches p6 'docker compose down -fv' && ban_catches p7 'docker compose down -vf'"
+check "ban catches: docker volume prune" ban_catches p8 'docker volume prune -f'
+check "ban catches: docker volume rm" ban_catches p9 'docker volume rm therabrief_pgdata'
+check "ban catches: docker volume remove (the alias)" ban_catches p10 'docker volume remove therabrief_pgdata'
+check "ban catches: docker system prune --volumes (also with -a first)" ban_catches p11 'docker system prune -af --volumes'
+bs=$'\\'  # one backslash, written so shellcheck does not read a quote escape (SC1003)
+check "ban catches: a command split by a backslash continuation" ban_catches p12 "docker compose down $bs" "  --rmi all $bs" '  -v'
+check "ban catches: a continuation line inside a YAML or shell block" ban_catches p13 "run: docker compose $bs" '  down --volumes'
+check "ban ignores: down --remove-orphans, image prune, teardown, a flag with v inside a word" \
+  ban_ignores n1 'docker compose down --remove-orphans' 'docker image prune -f' 'bash 99-teardown.sh --yes' 'docker compose up --wait' 'docker volume ls'
+check "ban scans compose and workflow files too (a planted line there is found)" bash -c "
+  $(declare -f banned_volume_commands); mkdir -p '$TMP/ban/wf'; echo '      - run: docker compose down -v' >'$TMP/ban/wf/cd.yaml'
+  [ -n \"\$(banned_volume_commands '$TMP/ban/wf')\" ]"
+# The db service, read as text (no daemon needed).
+db_block() { sed -nE '/^  db:/,/^  [a-z0-9_-]+:$/p' "$C"; }
+check "compose: db is in the rag-db profile only" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -qx '    profiles: \\[\"rag-db\"\\]'"
+check "compose: db keeps its data on the named volume pgdata" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -qx '      - pgdata:/var/lib/postgresql/data' && grep -qx '  pgdata:' '$C'"
+check "compose: db is only on the internal network data" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -qx '      - data' &&
+  ! db_block | grep -qx '      - default' && grep -A1 -x '  data:' '$C' | grep -qx '    internal: true'"
+check "compose: db publishes no port" bash -c "
+  $(declare -f db_block); C='$C'; ! db_block | grep -Eq '^    ports:|published'"
+check "compose: db gets its password from its own env file, not from app.env" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -qxF '    env_file: \${DB_ENV_FILE:-.env.db}' && ! db_block | grep -q APP_ENV_FILE"
+check "compose: db has a memory limit and the small-server settings" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -Eq '^    mem_limit: (768m|1g)$' &&
+  db_block | grep -q 'shared_buffers=128MB' && db_block | grep -q 'max_connections=20'"
+# The healthcheck: over TCP (the temporary init server listens on the unix socket only, so it must not count),
+# and a real query against the app database as the superuser, with the password from the container's own
+# environment (never on the command line).
+hc_line() { db_block | grep -E '^      test: '; }
+check "compose: db healthcheck connects over TCP (-h 127.0.0.1), not the socket" bash -c "
+  $(declare -f db_block hc_line); C='$C'; hc_line | grep -q -- '-h 127.0.0.1' && ! hc_line | grep -q 'pg_isready'"
+check "compose: db healthcheck runs select 1 against the app database, not only pg_isready" bash -c "
+  $(declare -f db_block hc_line); C='$C'; hc_line | grep -q 'psql' && hc_line | grep -qF -- '-d \\\"\$\$AI_DB_NAME\\\"' && hc_line | grep -q 'select 1'"
+check "compose: db healthcheck takes the password from the environment, never the command line" bash -c "
+  $(declare -f db_block hc_line); C='$C'; hc_line | grep -qF 'PGPASSWORD=\\\"\$\$POSTGRES_PASSWORD\\\"' &&
+  ! hc_line | grep -Eq -- ' -W|--password|postgres(ql)?://|change-me'"
+check "compose: the db image has its own stable tag (not the release SHA), so it is not recreated every deploy" bash -c "
+  $(declare -f db_block); C='$C'; db_block | grep -qxF '    image: therabrief-db:\${DB_IMAGE_TAG:-local}' && ! db_block | grep -qF '\${IMAGE_TAG'"
+check "compose: ai is on default and data, and db is optional for it" bash -c "
+  sed -nE '/^  ai:/,/^  [a-z0-9_-]+:$/p' '$C' >'$TMP/ai.block'
+  grep -qx '      - default' '$TMP/ai.block' && grep -qx '      - data' '$TMP/ai.block' &&
+  grep -A2 -x '      db:' '$TMP/ai.block' | grep -qx '        condition: service_healthy' &&
+  grep -A3 -x '      db:' '$TMP/ai.block' | grep -qx '        required: false'"
+check "compose: exactly two services are on data" bash -c "
+  [ \"\$(grep -cx '      - data' '$C')\" -eq 2 ]"
+# The image: pinned by tag and digest, built here (the deploy never pulls), with the init script inside.
+PG_DOCKERFILE="$DEPLOY/postgres/Dockerfile"
+check "deploy/postgres/Dockerfile: FROM the pgvector image pinned by tag and digest" bash -c "
+  grep -Eqx 'FROM pgvector/pgvector:0\\.8\\.0-pg17@sha256:[0-9a-f]{64}' '$PG_DOCKERFILE'"
+check "the CI Postgres image has the same tag and digest as deploy/postgres/Dockerfile" bash -c "
+  a=\$(sed -n 's/^FROM //p' '$PG_DOCKERFILE'); b=\$(sed -n 's/^ *image: *\\(pgvector\\/pgvector:[^ ]*\\)$/\\1/p' '$REPO/.github/workflows/ci.yaml')
+  [ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ]"
+check "deploy/postgres/Dockerfile copies the init scripts into the image" grep -Eq '^COPY .*initdb/? /docker-entrypoint-initdb.d/?$' "$PG_DOCKERFILE"
+INITDB="$DEPLOY/postgres/initdb/10-role-and-extension.sh"
+check "init script: passes shellcheck-clean basics (strict mode, no set -x, no echo of the password)" bash -c "
+  grep -q 'set -euo pipefail' '$INITDB' && ! grep -Eq 'set -[a-z]*x' '$INITDB' && ! grep -Eq 'echo.*(PASSWORD|\\\$pw)' '$INITDB'"
+check "init script: the password is read from the environment inside psql, never an argument" bash -c "
+  grep -q '\\\\getenv' '$INITDB' && ! grep -Eq 'psql.*(-v|--set)[ =]*[a-z_]*pass' '$INITDB' && ! grep -Eq 'PASSWORD +.\\\$' '$INITDB'"
+check "init script: creates the owner role without superuser, the database it owns, and the extension" bash -c "
+  grep -q 'NOSUPERUSER' '$INITDB' && grep -q 'CREATE DATABASE' '$INITDB' && grep -q 'OWNER' '$INITDB' &&
+  grep -q 'CREATE EXTENSION IF NOT EXISTS vector' '$INITDB'"
+check "init script: log_statement and log_min_error_statement are silenced BEFORE the password statement" bash -c "
+  a=\$(grep -n \"SET log_statement = 'none'\" '$INITDB' | head -1 | cut -d: -f1)
+  b=\$(grep -n \"SET log_min_error_statement = 'panic'\" '$INITDB' | head -1 | cut -d: -f1)
+  c=\$(grep -n 'CREATE ROLE .*PASSWORD' '$INITDB' | head -1 | cut -d: -f1)
+  [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ -n \"\$c\" ] && [ \"\$a\" -lt \"\$c\" ] && [ \"\$b\" -lt \"\$c\" ]"
+check "init script: \\connect uses the plain validated name (no quoting), and the name regex stays" bash -c "
+  grep -qx '\\\\connect :db_name' '$INITDB' && ! grep -q 'connect :\"' '$INITDB' && grep -qF '^[a-z][a-z0-9_]{0,62}\$' '$INITDB'"
+if command -v shellcheck >/dev/null 2>&1; then
+  check "init script passes shellcheck" shellcheck "$INITDB"
+else
+  echo "skip - shellcheck: not installed here"
+fi
+check "db.env.example holds placeholders only" bash -c "
+  grep -q '^POSTGRES_PASSWORD=' '$DEPLOY/postgres/db.env.example' && ! grep -E 'PASSWORD=' '$DEPLOY/postgres/db.env.example' | grep -qv '=change-me'"
+if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
+  check "docker compose config: without the profile there is no db and ai still starts alone" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example docker compose config >'$TMP/off.out' 2>&1 &&
+    ! grep -q '^  db:' '$TMP/off.out' && grep -q '^  ai:' '$TMP/off.out'"
+  check "docker compose config: with --profile rag-db the db service and the pgdata volume are there" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example DB_ENV_FILE=deploy/postgres/db.env.example docker compose --profile rag-db config >'$TMP/on.out' 2>&1 &&
+    grep -q '^  db:' '$TMP/on.out' && grep -q 'pgdata' '$TMP/on.out' && grep -q 'internal: true' '$TMP/on.out' &&
+    ! grep -q 'published: \"5432\"' '$TMP/on.out'"
+else
+  echo "skip - docker compose config for the rag-db profile: no real docker here"
+fi
+
 check "deploy.ci.env holds no account id" bash -c "! grep -Eq '[0-9]{12}|^EXPECTED_ACCOUNT_ID=' '$DEPLOY/deploy.ci.env'"
 
 # The instance policy as committed: what Bedrock, Transcribe and the transcripts may touch.
