@@ -148,7 +148,7 @@ for table in "${TABLES[@]}"; do
 done
 
 # 6. Secrets, without the recovery window, so a fresh setup can reuse the names at once.
-for secret in "$SECRET_NAME" "$APP_SECRET_NAME"; do
+for secret in "$SECRET_NAME" "$APP_SECRET_NAME" "$DB_SECRET_NAME"; do
   if exists ResourceNotFoundException aws secretsmanager describe-secret --secret-id "$secret"; then
     info "found secret $secret"
     run aws secretsmanager delete-secret --secret-id "$secret" --force-delete-without-recovery \

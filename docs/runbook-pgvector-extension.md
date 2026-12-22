@@ -19,6 +19,12 @@ The init script (`deploy/postgres/initdb/10-role-and-extension.sh`) runs only wh
 
 ## Open psql as the superuser (on the instance, as root, `db` container running)
 
+Run every command from `/opt/therabrief`, where the deploy keeps `docker-compose.yml` and its `.env` (with
+`RAG_STORE=postgres` that `.env` holds `COMPOSE_PROFILES=rag-db`, `DB_ENV_FILE=/etc/therabrief/db.env` and
+`AI_DB_ENV_FILE=/etc/therabrief/ai-db.env`, decision 57). The db container's names and passwords come from
+`/etc/therabrief/db.env`, and ai's `DATABASE_URL` and `RAG_HASH_KEY` from `/etc/therabrief/ai-db.env`; `instance-deploy.sh`
+writes both from the db secret `therabrief/dev/db-secrets` (`deploy/26-db-secret.sh`). Never open or print either file.
+
 The password is not typed: the container's local socket trusts its own user, and the names come from its environment.
 
 ```
@@ -47,6 +53,8 @@ If this says the database does not exist, connect to `postgres` instead:
    `docker compose exec -T ai python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8003/ready', timeout=5).read().decode())"`
    Expected: `{"status":"ok","store":"postgres"}`. A 503 (`urllib` raises an HTTP error) means the store is still
    unreachable: check `docker compose logs --tail 50 ai` (it logs the error type only) and go back to step 1.
+   The deploy check asks the same `/ready` (from the records container, decision 57): until it answers 200, every
+   deploy fails and rolls back.
 
 ## Partial init
 
@@ -71,5 +79,8 @@ before anything else. Then run steps 4 and 5.
 ## Never
 
 - Make the app role a superuser to avoid these steps.
+- Change `AI_DB_PASSWORD` or `POSTGRES_PASSWORD` in the db secret `therabrief/dev/db-secrets` by hand, or delete and
+  re-create it while the volume has data: Postgres keeps the passwords it was first given on its volume, so a new
+  value locks ai out. `deploy/26-db-secret.sh` refuses a secret that exists, so it never replaces them.
 - Print the password, the `DATABASE_URL` or a psql error that shows them.
 - Remove the volume, the container's data directory or the `pgdata` mount.

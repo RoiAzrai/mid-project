@@ -107,7 +107,13 @@ case "$1 ${2:-}" in
   "iam list-attached-role-policies")
     if [[ " $* " == *" therabrief-github-deploy "* ]]; then echo None; else echo arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore; fi ;;
   "secretsmanager get-secret-value")
-    if [[ " $* " != *" therabrief/dev/app-secrets "* ]]; then echo "$FAKE_SECRET"
+    # The db secret (26-db-secret.sh): FAKE_DB_SECRET, or not there at all (the default, as before 26 runs).
+    if [[ " $* " == *" therabrief/dev/db-secrets "* ]]; then
+      if [[ ${FAKE_DB_SECRET:-missing} == missing ]]; then
+        echo "An error occurred (ResourceNotFoundException): arn:aws:secretsmanager:us-east-1:$FAKE_ACCOUNT:secret:x" >&2; exit 254
+      fi
+      printf '%s\n' "$FAKE_DB_SECRET"
+    elif [[ " $* " != *" therabrief/dev/app-secrets "* ]]; then echo "$FAKE_SECRET"
     elif [[ $FAKE_APP_SECRET == missing ]]; then
       # Real AccessDenied messages hold the account ID: the script must not pass them on.
       echo "An error occurred (AccessDeniedException): arn:aws:sts::$FAKE_ACCOUNT:assumed-role/x" >&2; exit 254
@@ -120,8 +126,10 @@ esac
 FAKE
 # Fake docker: logs its arguments. For instance-deploy.sh it plays Compose in the current folder:
 # the release's tag is IMAGE_TAG from the environment (a build) or from ./.env (up, exec). The deploy
-# check fails while that tag is FAKE_BAD_TAG (or "all"); the build fails when FAKE_BUILD_FAIL=1;
-# `image inspect` finds the images of the SHAs listed in FAKE_PRESENT.
+# check fails while that tag is FAKE_BAD_TAG (or "all"); ai's /ready answers FAKE_READY_ANSWER (default 503;
+# 404, or no answer: TimeoutError, ConnectionRefusedError) while the tag is FAKE_READY_BAD_TAG; the build fails
+# when FAKE_BUILD_FAIL=1; `image inspect` finds the images whose tag is listed in FAKE_PRESENT (a SHA, or
+# "local" for the db image).
 cat >"$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 tag=${IMAGE_TAG:-$(sed -n 's/^IMAGE_TAG=//p' .env 2>/dev/null)}
@@ -131,10 +139,14 @@ bad=${FAKE_BAD_TAG:-none}
 case "$1 ${2:-}" in
   "compose exec")
     if [[ " $* " == *" auth.py "* ]]; then echo "$FAKE_TOKEN"
+    elif [[ " $* " == *"/ready "* ]]; then
+      if [[ $tag == "${FAKE_READY_BAD_TAG:-none}" ]]; then echo "http://ai:8003/ready ${FAKE_READY_ANSWER:-503}"; exit 1; fi
+      echo "http://ai:8003/ready 200"
     elif [[ $bad == all || $tag == "$bad" ]]; then echo "http://records:8002/patients 500"; exit 1
     else printf 'http://records:8002/patients 200\nhttp://appointments:8001/slots 200\n'; fi ;;
   "compose build")
     printf 'build arg DEPLOY_SHA=%s\n' "${DEPLOY_SHA:-}" >>"$FAKE_LOG"
+    printf 'build profiles=%s db_env=%s ai_db_env=%s\n' "${COMPOSE_PROFILES:-}" "${DB_ENV_FILE:-}" "${AI_DB_ENV_FILE:-}" >>"$FAKE_LOG"
     [[ ${FAKE_BUILD_FAIL:-0} != 1 ]] || { echo "fake build error" >&2; exit 1; } ;;
   "image inspect") image=${!#}; [[ " ${FAKE_PRESENT:-} " == *" ${image##*:} "* ]] || exit 1 ;;
   "image ls") [[ -z ${FAKE_IMAGES:-} ]] || printf '%s\n' "$FAKE_IMAGES" ;;
@@ -144,7 +156,8 @@ FAKE
 # Fake git logs its arguments. The remote has the commits in FAKE_GIT_COMMITS;
 # those in FAKE_GIT_OFF_BRANCH are not on the allowed branch. Fetch fails when FAKE_GIT_FETCH_FAIL=1.
 # Checkout copies the repository's docker-compose.yml and deploy/app.env.ec2 into the folder;
-# FAKE_GIT_HEAD makes HEAD point somewhere else afterwards.
+# FAKE_GIT_HEAD makes HEAD point somewhere else afterwards; FAKE_RAG_STORE sets the release's RAG_STORE;
+# FAKE_DROP_KEY leaves that key out of the release's app.env.ec2.
 mkdir -p "$TMP/instbin"
 cat >"$TMP/instbin/git" <<'FAKE'
 #!/usr/bin/env bash
@@ -160,6 +173,8 @@ case $1 in
     mkdir -p "$dir/deploy"
     cp "$FAKE_REPO/docker-compose.yml" "$dir/"
     cp "$FAKE_REPO/deploy/app.env.ec2" "$dir/deploy/"
+    if [[ -n ${FAKE_RAG_STORE:-} ]]; then sed -i "s/^RAG_STORE=.*/RAG_STORE=$FAKE_RAG_STORE/" "$dir/deploy/app.env.ec2"; fi
+    if [[ -n ${FAKE_DROP_KEY:-} ]]; then sed -i "/^$FAKE_DROP_KEY=/d" "$dir/deploy/app.env.ec2"; fi
     echo "${!#}" >"$dir/.git/fake-head" ;;
   rev-parse) echo "${FAKE_GIT_HEAD:-$(cat "$dir/.git/fake-head")}" ;;
 esac
@@ -181,7 +196,7 @@ AWS_REGION=${1:-us-east-1}
 INSTANCE_TYPE=t3.xlarge
 VOLUME_GB=30
 SWAP_MB=2048
-COMPOSE_VERSION=2.0.0
+COMPOSE_VERSION=2.20.0
 COMPOSE_SHA256=$(printf '%064d' 0)
 BUILDX_VERSION=0.0.1
 BUILDX_SHA256=$(printf '%064d' 1)
@@ -216,6 +231,22 @@ FAKE_HANDBOOK_SECRET="fake-handbook-secret-$(printf 'y%.0s' {1..24})"
 app_json() { printf '{"SUMMARY_SERVICE_SECRET":"%s","HANDBOOK_SERVICE_SECRET":"%s","LANGFUSE_PUBLIC_KEY":"%s","LANGFUSE_SECRET_KEY":"%s"}' "$1" "$FAKE_HANDBOOK_SECRET" "$2" "$3"; }
 FAKE_APP_SECRET=$(app_json "$FAKE_SERVICE_SECRET" "$FAKE_PK" "$FAKE_SK")
 export FAKE_APP_SECRET
+# The db secret (26-db-secret.sh, decision 57): its own secret, read only when the release says RAG_STORE=postgres.
+FAKE_AI_DB_PASSWORD="fake-ai-db-password-$(printf 'x%.0s' {1..44})"
+FAKE_PG_PASSWORD="fake-pg-admin-password-$(printf 'w%.0s' {1..41})"
+FAKE_HASH_KEY="fake-rag-hash-key-$(printf 'v%.0s' {1..46})"
+# db_json [SKIP_KEY] [BAD_KEY BAD_JSON_VALUE]: the db secret; one key left out, or given another JSON value.
+db_json() {
+  python3 - "$FAKE_AI_DB_PASSWORD" "$FAKE_PG_PASSWORD" "$FAKE_HASH_KEY" "${1:-}" "${2:-}" "${3:-}" <<'PY'
+import json, sys
+d = dict(AI_DB_PASSWORD=sys.argv[1], POSTGRES_PASSWORD=sys.argv[2], RAG_HASH_KEY=sys.argv[3])
+d.pop(sys.argv[4], None)
+if sys.argv[5]:
+    d[sys.argv[5]] = json.loads(sys.argv[6])
+print(json.dumps(d))
+PY
+}
+FAKE_DB_SECRET_OK=$(db_json)
 
 # deploy SCRIPT STATE DRY_RUN [ARGS...]: runs a script; output in $TMP/out, aws calls in $TMP/log.
 # DRY_RUN "unset" runs the script with no DRY_RUN in its environment, to test the default.
@@ -286,8 +317,10 @@ check "app.env.ec2 has exactly one RAG_STORE=memory line and no other RAG_STORE"
   [ "$(grep -c "^RAG_STORE=" "$1/app.env.ec2")" = 1 ] && [ "$(grep -cx "RAG_STORE=memory" "$1/app.env.ec2")" = 1 ]' _ "$DEPLOY"
 # So each container, the frontend (AI_URL) and ai included, receives every line of the env file.
 # shellcheck disable=SC2016 # the ${...} is the literal line in the Compose file
-check "docker-compose.yml hands the env file to all 4 containers" \
-  [ "$(grep -cxF '    env_file: ${APP_ENV_FILE:-.env}' "$REPO/docker-compose.yml")" -eq 4 ]
+# (ai lists it first, then its own ai-only env file: decision 57.)
+check "docker-compose.yml hands the env file to all 4 containers" bash -c '
+  [ "$(grep -cxF "    env_file: \${APP_ENV_FILE:-.env}" "$1")" -eq 3 ] &&
+  sed -nE "/^  ai:/,/^  [a-z0-9_-]+:$/p" "$1" | grep -A1 -xF "    env_file:" | grep -qxF "      - \${APP_ENV_FILE:-.env}"' _ "$REPO/docker-compose.yml"
 check "the ai image gets the clinic handbook" bash -c "
   grep -qx 'COPY handbook ./handbook' '$REPO/services/ai-service/Dockerfile' &&
   ! grep -Eq 'handbook|\\.md' '$REPO/services/ai-service/.dockerignore'"
@@ -531,9 +564,10 @@ check "instance policy: the assistant actions table gets Get, Put, Update and Qu
         ["arn:aws:dynamodb:us-east-1:ACCT:table/therabrief-assistant-actions"])]'
 check "instance policy: no DeleteItem on the assistant actions table" json_check "$POLICY" \
   'not any("dynamodb:DeleteItem" in listify(s["Action"]) and any("therabrief-assistant-actions" in r for r in listify(s["Resource"])) for s in st)'
-check "instance policy: reads exactly the two app secrets" json_check "$POLICY" \
+check "instance policy: reads exactly the three app secrets (db-secrets included)" json_check "$POLICY" \
   'sorted(r for s in st if "secretsmanager:GetSecretValue" in listify(s["Action"]) for r in listify(s["Resource"])) == [
      "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/app-secrets-??????",
+     "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/db-secrets-??????",
      "arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/dev-jwt-secret-??????"]
    and {a for a in actions if a.startswith("secretsmanager:")} == {"secretsmanager:GetSecretValue"}'
 check "instance policy: no Scan or wildcard action, DeleteItem only on the notes table" json_check "$POLICY" \
@@ -546,6 +580,13 @@ check "deployer policy: time to live actions only on therabrief-* tables" json_c
    and {a for a in actions if "TimeToLive" in a} == {"dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive"}'
 check "the deployer policy never reads a secret" json_check "$DEPLOY/iam/deployer-policy.json" \
   '"secretsmanager:GetSecretValue" not in actions and not any(a in ("secretsmanager:*", "*") for a in actions)'
+# 26-db-secret.sh runs as the deployer: describe and create the db secret (teardown deletes it), never read it.
+check "deployer policy: may describe, create, tag and delete the db secret, and never read it" json_check "$DEPLOY/iam/deployer-policy.json" \
+  '__import__("fnmatch") and any(s["Effect"] == "Allow"
+       and {"secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:TagResource", "secretsmanager:DeleteSecret"} <= set(listify(s["Action"]))
+       and "secretsmanager:GetSecretValue" not in listify(s["Action"])
+       and any(__import__("fnmatch").fnmatchcase("arn:aws:secretsmanager:us-east-1:ACCT:secret:therabrief/dev/db-secrets-AbCdEf", r) for r in listify(s["Resource"]))
+       for s in st)'
 check "instance policy: read and write on transcripts/ in the files bucket" json_check "$POLICY" \
   '[sorted(listify(s["Action"])) for s in st if s["Resource"] == "arn:aws:s3:::BUCKET/transcripts/*"] == [["s3:GetObject", "s3:PutObject"]]'
 # shellcheck disable=SC2016
@@ -616,7 +657,7 @@ check "every script that calls aws checks the identity" bash -c '
     case $(basename "$f") in lib.sh | instance-deploy.sh | user-data.sh | cd-check.sh) continue ;; esac
     grep -Eq "^ *check_identity$" "$f" || { echo "no check_identity: $f"; exit 1; }
   done' _ "$DEPLOY"
-for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "25-app-secret.sh" "40-iam.sh" "45-github-oidc.sh" \
+for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "25-app-secret.sh" "26-db-secret.sh" "40-iam.sh" "45-github-oidc.sh" \
   "50-ec2.sh" "set-my-ip.sh 203.0.113.50" "ssm-deploy.sh $(printf 'e%.0s' {1..40})" \
   "seed-clinic-files.sh" "99-teardown.sh --yes $ACCT"; do
   read -r script args <<<"$spec"
@@ -628,7 +669,7 @@ done
 
 # --- 2b. Dry run by default: with DRY_RUN unset, every script prints its changes and makes none -----
 NO_DRY_SHA=$(printf 'b%.0s' {1..40})
-for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "25-app-secret.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
+for spec in "10-network.sh empty 203.0.113.9" "20-data.sh empty" "25-app-secret.sh empty" "26-db-secret.sh empty" "40-iam.sh empty" "45-github-oidc.sh empty" \
   "50-ec2.sh empty" "set-my-ip.sh existing 203.0.113.50" "ssm-deploy.sh existing $NO_DRY_SHA" \
   "seed-clinic-files.sh empty" "99-teardown.sh existing --yes $ACCT"; do
   read -r script state args <<<"$spec"
@@ -731,6 +772,49 @@ check "25-app-secret updates a secret that exists" bash -c "
   ! grep -q 'create-secret' '$TMP/log'"
 check "25-app-secret update sends the same three keys" sent_secret_ok
 check "25-app-secret update leaks nothing" nothing_leaked
+check "25-app-secret never reads a secret (the deployer policy cannot)" bash -c "
+  ! grep -v '^ *#' '$DEPLOY/25-app-secret.sh' | grep -q 'get-secret-value' && ! grep -q 'get-secret-value' '$TMP/log'"
+
+# The db secret (26-db-secret.sh, decision 57): created once with create-secret, never overwritten, never read
+# (the deployer policy has no GetSecretValue). Postgres keeps the passwords it was first given on its volume.
+db_sent_ok() {
+  python3 - "$TMP/secret.out" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+keys = ["AI_DB_PASSWORD", "POSTGRES_PASSWORD", "RAG_HASH_KEY"]
+ok = (sorted(d) == keys and all(isinstance(d[k], str) and re.fullmatch(r"[A-Za-z0-9_-]{64}", d[k]) for k in keys)
+      and len(set(d.values())) == len(keys))
+sys.exit(0 if ok else 1)
+PY
+}
+db_nothing_leaked() {
+  local generated
+  generated=$(python3 -c 'import json,sys; [print(v) for v in json.load(open(sys.argv[1])).values()]' "$TMP/secret.out") &&
+    [ -n "$generated" ] && ! grep -Fq -e "$generated" "$TMP/out" "$TMP/log" && [ -z "$(ls -A "$TMP/secret-tmp")" ]
+}
+no_secret_call() { ! grep -Eq '^secretsmanager (create-secret|put-secret-value|update-secret|get-secret-value)' "$TMP/log"; }
+TMPDIR="$TMP/secret-tmp" deploy 26-db-secret.sh empty 1
+check "26-db-secret dry run: prints the create and says what the real run does" bash -c "
+  grep -q 'create-secret --name therabrief/dev/db-secrets' '$TMP/out' && grep -q 'DRY_RUN=0 makes three random values' '$TMP/out'"
+check "26-db-secret dry run changes nothing" log_has_no_changes
+check "26-db-secret dry run leaves no file" bash -c "[ -z \"\$(ls -A '$TMP/secret-tmp')\" ]"
+rc=0
+TMPDIR="$TMP/secret-tmp" deploy 26-db-secret.sh empty 0 || rc=$?
+check "26-db-secret creates the secret, with create-secret only" bash -c "
+  [ $rc -eq 0 ] && [ \"\$(grep -c '^secretsmanager create-secret --name therabrief/dev/db-secrets ' '$TMP/log')\" -eq 1 ] &&
+  ! grep -Eq '^secretsmanager (put-secret-value|update-secret|get-secret-value)' '$TMP/log'"
+check "26-db-secret sends three different 64-character URL-safe values" db_sent_ok
+check "26-db-secret prints no value, passes none as an argument and leaves no file" db_nothing_leaked
+for dry in 1 0; do
+  rc=0
+  TMPDIR="$TMP/secret-tmp" deploy 26-db-secret.sh existing "$dry" || rc=$?
+  ok=0
+  [ "$rc" -ne 0 ] && grep -q 'ERROR: secret therabrief/dev/db-secrets exists' "$TMP/out" && [ ! -e "$TMP/secret.out" ] &&
+    no_secret_call && ok=1
+  check "26-db-secret refuses a secret that exists (DRY_RUN=$dry): never overwrites, never reads" [ "$ok" -eq 1 ]
+done
+check "26-db-secret never reads or overwrites a secret (no such command in the script)" bash -c "
+  ! grep -v '^ *#' '$DEPLOY/26-db-secret.sh' | grep -Eq 'get-secret-value|put-secret-value|update-secret'"
 
 # The clinic handbook seed (seed-clinic-files.sh): dry run by default, one upload per repo file, and a
 # file already in the bucket is skipped, so a second run changes nothing.
@@ -900,7 +984,7 @@ rm -f "$TMP/user-data.out"
 deploy 50-ec2.sh noinstance 1
 check "no placeholder left in user-data" bash -c "[ -s '$TMP/user-data.out' ] && ! grep -Eq '__[A-Z0-9_]+__' '$TMP/user-data.out'"
 check "user-data gets the Compose and buildx versions and checksums" bash -c "
-  grep -qx 'COMPOSE_VERSION=\"2.0.0\"' '$TMP/user-data.out' && grep -qx 'COMPOSE_SHA256=\"$(printf '%064d' 0)\"' '$TMP/user-data.out' &&
+  grep -qx 'COMPOSE_VERSION=\"2.20.0\"' '$TMP/user-data.out' && grep -qx 'COMPOSE_SHA256=\"$(printf '%064d' 0)\"' '$TMP/user-data.out' &&
   grep -qx 'BUILDX_VERSION=\"0.0.1\"' '$TMP/user-data.out' && grep -qx 'BUILDX_SHA256=\"$(printf '%064d' 1)\"' '$TMP/user-data.out'"
 check "50-ec2 launches the instance type and disk from the settings" bash -c "
   grep -q 'run-instances' '$TMP/log' && grep -q -- '--instance-type t3.xlarge' '$TMP/log' && grep -q 'VolumeSize=30,VolumeType=gp3' '$TMP/log'"
@@ -911,13 +995,29 @@ for key in COMPOSE_VERSION COMPOSE_SHA256 BUILDX_VERSION BUILDX_SHA256; do
   DEPLOY_ENV="$TMP/no-ec2.env" deploy 50-ec2.sh empty 1
   check "50-ec2 requires $key (fails closed, no AWS call)" bash -c "grep -q '$key is not set' '$TMP/out' && [ ! -s '$TMP/log' ]"
 done
+# COMPOSE_VERSION 2.20 or later: depends_on `required: false` (decision 57). 2.2.0 and 2.9.9 catch a text compare.
 for bad in "BUILDX_VERSION=v0.1.0" "BUILDX_VERSION=0.1" "BUILDX_SHA256=abc" "BUILDX_SHA256=$(printf 'G%.0s' {1..64})" \
-  "COMPOSE_SHA256=abc"; do
+  "COMPOSE_SHA256=abc" "COMPOSE_VERSION=2.19.9" "COMPOSE_VERSION=2.2.0" "COMPOSE_VERSION=2.9.9" "COMPOSE_VERSION=1.29.2" \
+  "COMPOSE_VERSION=0.99.0"; do
   grep -v "^${bad%%=*}=" "$TMP/deploy.env" >"$TMP/bad-ec2.env"
   printf '%s\n' "$bad" >>"$TMP/bad-ec2.env"
   DEPLOY_ENV="$TMP/bad-ec2.env" deploy 50-ec2.sh empty 1
   check "50-ec2 refuses $bad (fails closed, no AWS call)" bash -c "grep -q 'ERROR' '$TMP/out' && [ ! -s '$TMP/log' ]"
 done
+for good in 2.20.0 2.40.3 3.0.0 5.8.1 2.020.0; do
+  grep -v '^COMPOSE_VERSION=' "$TMP/deploy.env" >"$TMP/ok-ec2.env"
+  printf 'COMPOSE_VERSION=%s\n' "$good" >>"$TMP/ok-ec2.env"
+  DEPLOY_ENV="$TMP/ok-ec2.env" deploy 50-ec2.sh empty 1
+  check "50-ec2 accepts COMPOSE_VERSION=$good (2.20 or later)" bash -c "! grep -q 'ERROR' '$TMP/out' && [ -s '$TMP/log' ]"
+done
+# A leading zero is a decimal digit, not octal: 2.08.0 is refused with the reason, 2.020.0 (above) is accepted.
+check "50-ec2 refuses COMPOSE_VERSION=2.08.0 with the reason, not an arithmetic error" bash -c "
+  grep -v '^COMPOSE_VERSION=' '$TMP/deploy.env' >'$TMP/bad-ec2.env' && echo COMPOSE_VERSION=2.08.0 >>'$TMP/bad-ec2.env' &&
+  out=\$(DEPLOY_ENV='$TMP/bad-ec2.env' bash '$DEPLOY/50-ec2.sh' 2>&1); grep -q 'COMPOSE_VERSION must be 2.20 or later' <<<\"\$out\" &&
+  ! grep -q 'value too great' <<<\"\$out\""
+check "50-ec2 names the reason for the Compose minimum" bash -c "
+  grep -v '^COMPOSE_VERSION=' '$TMP/deploy.env' >'$TMP/bad-ec2.env' && echo COMPOSE_VERSION=2.19.9 >>'$TMP/bad-ec2.env' &&
+  DEPLOY_ENV='$TMP/bad-ec2.env' bash '$DEPLOY/50-ec2.sh' 2>&1 | grep -q 'COMPOSE_VERSION must be 2.20 or later'"
 UD="$DEPLOY/user-data.sh"
 check "user-data checks both plugins against their sha256 and stops on a mismatch" bash -c "
   grep -q '^set -euo pipefail' '$UD' && [ \"\$(grep -c 'sha256sum -c -' '$UD')\" -eq 2 ] &&
@@ -952,7 +1052,8 @@ check "payload holds only instance-deploy.sh" bash -c "[ \"\$(ls -A '$TMP/payloa
 check "payload instance-deploy.sh is the repo's" cmp -s "$DEPLOY/instance-deploy.sh" "$TMP/payload/instance-deploy.sh"
 check "the SSM command carries the repository, branch, disk and cache settings" bash -c "
   grep -q 'REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 ' '$TMP/command'"
-check "the SSM command names both secrets" grep -q 'SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets ' "$TMP/command"
+check "the SSM command names the three secrets" \
+  grep -q 'SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets DB_SECRET_ID=therabrief/dev/db-secrets ' "$TMP/command"
 check "the SSM command has the configured timeout" grep -q '"executionTimeout":\["1200"\]' "$TMP/params.json"
 check "the SSM command carries the SHA and no account id" \
   bash -c "grep -q 'DEPLOY_SHA=$SHA' '$TMP/command' && ! grep -q '$ACCT' '$TMP/command'"
@@ -1004,6 +1105,7 @@ check "teardown never deletes a transcription job that is not therabrief-*" bash
 check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
 check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
 check "teardown deletes the app secret too" out_has "delete-secret --secret-id therabrief/dev/app-secrets"
+check "teardown deletes the db secret too" out_has "delete-secret --secret-id therabrief/dev/db-secrets"
 check "teardown dry run prints 4 delete-table" [ "$(grep -c 'delete-table' "$TMP/out")" -eq 4 ]
 
 deploy 99-teardown.sh existing 0 --yes "$OTHER_ACCT"
@@ -1050,7 +1152,8 @@ inst_deploy() {
   rc=0
   PATH="$TMP/instbin:$PATH" FAKE_REPO="$REPO" FAKE_LOG="$TMP/log" FAKE_STATE=existing FAKE_ACCOUNT=$ACCT \
     FAKE_BAD_TAG=${2:-none} FAKE_GIT_COMMITS="$SHA_A $SHA_B $SHA_C $SHA_OFF" FAKE_GIT_OFF_BRANCH="$SHA_OFF" \
-    DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets BUCKET_PREFIX=therabrief-files \
+    DEPLOY_SHA=$1 DEPLOY_REGION=us-east-1 SECRET_ID=therabrief/dev/dev-jwt-secret APP_SECRET_ID=therabrief/dev/app-secrets \
+    DB_SECRET_ID=therabrief/dev/db-secrets BUCKET_PREFIX=therabrief-files \
     WAIT_SECONDS=1 CHECK_TIMEOUT_SECONDS=1 APP_DIR="$INST/opt" ETC_DIR="$INST/etc" \
     REPO_URL=https://github.com/example/repo.git DEPLOY_BRANCH=main MIN_FREE_DISK_GB=5 BUILD_CACHE_KEEP_GB=3 \
     bash "$INST/src/instance-deploy.sh" >"$TMP/out" 2>&1 || rc=$?
@@ -1202,6 +1305,252 @@ check "old images removed and cache pruned: other images are left alone" \
   bash -c "! grep -Eq 'image rm (other|someone/records):' '$TMP/log'"
 check "old images removed and cache pruned: build cache trimmed to the configured size" \
   grep -q '^docker builder prune -f --keep-storage 3GB' "$TMP/log"
+
+# --- 7b. Stage D PR 2 (decision 57): the db secret, the ai-only env file, the profile and ai's /ready ---------
+# The release's RAG_STORE decides: memory (today) never reads the db secret and starts no db; postgres needs the
+# db secret (26-db-secret.sh), refuses the deploy before any change if it is missing or bad, and writes the db
+# env file, the ai-only env file and the profile.
+DBENV="$INST/etc/db.env" AIENV="$INST/etc/ai-db.env"
+no_db_value() {
+  ! grep -Fq -e "$FAKE_AI_DB_PASSWORD" -e "$FAKE_PG_PASSWORD" -e "$FAKE_HASH_KEY" -e 'postgresql://' "$TMP/out"
+}
+no_db_value_in_app_env() {
+  ! grep -Eq '^(DATABASE_URL|RAG_HASH_KEY|AI_DB_PASSWORD|POSTGRES_PASSWORD)=' "$INST/etc/app.env" &&
+    ! grep -Fq -e "$FAKE_AI_DB_PASSWORD" -e "$FAKE_PG_PASSWORD" -e "$FAKE_HASH_KEY" -e 'postgresql://' "$INST/etc/app.env"
+}
+check "app.env.ec2: RAG_STORE stays memory (the flip is PR 3) and migrations are tried 6 times" bash -c "
+  grep -qx 'RAG_STORE=memory' '$DEPLOY/app.env.ec2' && grep -qx 'DATABASE_MIGRATE_ATTEMPTS=6' '$DEPLOY/app.env.ec2'"
+check "app.env.ec2 names the db roles and database, with the names the init script accepts" bash -c "
+  for k in POSTGRES_USER AI_DB_USER AI_DB_NAME; do grep -Eqx \"\$k=[a-z][a-z0-9_]{0,62}\" '$DEPLOY/app.env.ec2' || exit 1; done
+  [ \"\$(sed -n 's/^AI_DB_USER=//p' '$DEPLOY/app.env.ec2')\" != \"\$(sed -n 's/^POSTGRES_USER=//p' '$DEPLOY/app.env.ec2')\" ]"
+check "app.env.ec2 holds no DATABASE_URL, RAG_HASH_KEY or db password" bash -c "
+  ! grep -Eq '^(DATABASE_URL|RAG_HASH_KEY|AI_DB_PASSWORD|POSTGRES_PASSWORD)=' '$DEPLOY/app.env.ec2'"
+check "the db image instance-deploy checks is the compose default (a stable tag, not the SHA)" bash -c "
+  grep -q 'image: therabrief-db:\${DB_IMAGE_TAG:-local}' '$REPO/docker-compose.yml' &&
+  grep -q '^readonly DB_IMAGE=therabrief-db:local$' '$DEPLOY/instance-deploy.sh'"
+check "/ready stays off Caddy: the proxy only reaches the frontend" bash -c "
+  ! grep -Eq 'ready|ai:|8003' '$DEPLOY/caddy/Caddyfile' && grep -q 'reverse_proxy frontend:3000' '$DEPLOY/caddy/Caddyfile'"
+
+# The ai-only env file in Compose: only ai reads AI_DB_ENV_FILE; its default is a tracked file with no setting in
+# it, so local runs and CI need nothing extra. No env_file `required:` or `path:` (that needs Compose 2.24).
+AI_DEFAULT="$DEPLOY/postgres/ai-db.env.empty"
+check "compose: only ai reads AI_DB_ENV_FILE, and its default is the tracked empty file" bash -c "
+  [ \"\$(grep -c 'AI_DB_ENV_FILE' '$REPO/docker-compose.yml')\" -eq 1 ] &&
+  sed -nE '/^  ai:/,/^  [a-z0-9_-]+:$/p' '$REPO/docker-compose.yml' | grep -qxF '      - \${AI_DB_ENV_FILE:-deploy/postgres/ai-db.env.empty}'"
+check "the default ai env file exists and sets nothing" bash -c "
+  [ -f '$AI_DEFAULT' ] && ! grep -Eq '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' '$AI_DEFAULT'"
+check "compose: no env_file uses path: or required: (Compose 2.24 or later only)" bash -c "
+  ! grep -Eq '^[[:space:]]+- path:|^[[:space:]]+path:' '$REPO/docker-compose.yml'"
+cat >"$TMP/env_of.py" <<'PY'
+# env_of.py CONFIG_JSON: exits 0 when ai has DATABASE_URL and RAG_HASH_KEY (or neither, with "none") and no other
+# service has either.
+import json, sys
+services = json.load(open(sys.argv[1]))["services"]
+want = sys.argv[2]
+keys = ("DATABASE_URL", "RAG_HASH_KEY")
+env = {name: (svc.get("environment") or {}) for name, svc in services.items()}
+others_clean = all(key not in env[name] for name in env if name != "ai" for key in keys)
+ai_ok = all(key in env["ai"] for key in keys) if want == "both" else all(key not in env["ai"] for key in keys)
+sys.exit(0 if others_clean and ai_ok else 1)
+PY
+if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
+  printf 'DATABASE_URL=postgresql://u:p@db:5432/d\nRAG_HASH_KEY=%s\n' "$(printf 'k%.0s' {1..32})" >"$TMP/ai-db.env"
+  check "docker compose config, no profile, no ai env file: the default works and no service gets the db values" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example docker compose config --format json >'$TMP/cfg1.json' 2>&1 &&
+    python3 '$TMP/env_of.py' '$TMP/cfg1.json' none"
+  check "docker compose config, no profile, with the ai env file: only ai gets DATABASE_URL and RAG_HASH_KEY" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example AI_DB_ENV_FILE='$TMP/ai-db.env' docker compose config --format json >'$TMP/cfg2.json' 2>&1 &&
+    python3 '$TMP/env_of.py' '$TMP/cfg2.json' both"
+  check "docker compose config, --profile rag-db, no ai env file: the default works, db and ai have no db URL" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example DB_ENV_FILE=deploy/postgres/db.env.example \
+      docker compose --profile rag-db config --format json >'$TMP/cfg3.json' 2>&1 &&
+    python3 '$TMP/env_of.py' '$TMP/cfg3.json' none"
+  check "docker compose config, --profile rag-db, with the ai env file: only ai gets them (not db, records, frontend)" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example DB_ENV_FILE=deploy/postgres/db.env.example AI_DB_ENV_FILE='$TMP/ai-db.env' \
+      docker compose --profile rag-db config --format json >'$TMP/cfg4.json' 2>&1 &&
+    python3 '$TMP/env_of.py' '$TMP/cfg4.json' both && python3 -c 'import json,sys; sys.exit(0 if \"db\" in json.load(open(sys.argv[1]))[\"services\"] else 1)' '$TMP/cfg4.json'"
+else
+  echo "skip - docker compose config for the ai env file: no real docker here"
+fi
+
+# memory: the db secret is never read (it may not exist yet); ai-db.env exists but is empty; no db.env.
+inst_new
+inst_deploy "$SHA_A"
+check "memory: deploys, and the db secret is never read" bash -c "
+  [ $rc -eq 0 ] && grep -q '^deployed $SHA_A$' '$TMP/out' && ! grep -q 'db-secrets' '$TMP/log'"
+check "memory: no profile and no db env file in .env, no db.env written" bash -c "
+  ! grep -Eq '^(COMPOSE_PROFILES|DB_ENV_FILE)=' '$INST/opt/.env' && [ ! -e '$DBENV' ] && [ ! -e '$DBENV.good' ]"
+check "memory: .env points AI_DB_ENV_FILE at ai-db.env, which is empty, mode 600, and kept for rollback" bash -c "
+  $(declare -f mode_600); grep -qx 'AI_DB_ENV_FILE=$AIENV' '$INST/opt/.env' && [ -f '$AIENV' ] && [ ! -s '$AIENV' ] &&
+  mode_600 '$AIENV' && cmp -s '$AIENV' '$AIENV.good'"
+check "memory: app.env has no DATABASE_URL, RAG_HASH_KEY or db password" no_db_value_in_app_env
+check "memory: built without the profile, with the ai env file" grep -qx "build profiles= db_env= ai_db_env=$AIENV" "$TMP/log"
+FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_B"
+check "memory: a db secret that exists is still never read, and nothing db-related is written" bash -c "
+  [ $rc -eq 0 ] && ! grep -q 'db-secrets' '$TMP/log' && [ ! -s '$AIENV' ] && [ ! -e '$DBENV' ]"
+
+# The deploy check: ai's /ready is its own request from the records container, with no token.
+ready_line() { grep '^docker compose exec' "$TMP/log" | grep -F 'http://ai:8003/ready'; }
+check "deploy check asks ai /ready (AI_URL from app.env) in its own request" bash -c "
+  $(declare -f ready_line); TMP='$TMP'; [ \"\$(ready_line | wc -l)\" -eq 1 ] && ready_line | grep -q 'exec -T records '"
+check "deploy check: the /ready request has no token and no Authorization header" bash -c "
+  $(declare -f ready_line); TMP='$TMP'; ! ready_line | grep -Eq 'TOKEN|Authorization'"
+check "deploy check: /ready is not in the token loop" bash -c "
+  ! grep '^docker compose exec' '$TMP/log' | grep 'Authorization' | grep -q '/ready'"
+check "deploy check prints the /ready status" grep -qx 'http://ai:8003/ready 200' "$TMP/out"
+# Every answer that is not 200 fails the check: the deploy rolls back (images present, so nothing is built).
+for answer in 503 404 TimeoutError ConnectionRefusedError; do
+  FAKE_PRESENT="$SHA_C" FAKE_READY_BAD_TAG="$SHA_C" FAKE_READY_ANSWER=$answer inst_deploy "$SHA_C"
+  check "/ready answers $answer: the deploy check fails and the previous release comes back, nothing built or removed" bash -c "
+    [ $rc -eq 1 ] && grep -q 'http://ai:8003/ready $answer' '$TMP/out' && grep -q '^ROLLED BACK to ${SHA_B:0:12}' '$TMP/out' &&
+    grep -qx 'IMAGE_TAG=$SHA_B' '$INST/opt/.env' && [ \"\$(cat '$INST/opt/last-good-sha')\" = '$SHA_B' ] &&
+    [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ] && ! grep -q 'image rm' '$TMP/log'"
+done
+for answer in 503 404 TimeoutError ConnectionRefusedError; do
+  inst_new
+  FAKE_READY_BAD_TAG="$SHA_A" FAKE_READY_ANSWER=$answer inst_deploy "$SHA_A"
+  check "/ready answers $answer on the first deploy: failed, nothing to roll back to" bash -c "
+    [ $rc -eq 1 ] && grep -q 'nothing to roll back to' '$TMP/out' && [ ! -e '$INST/opt/last-good-sha' ]"
+done
+# A release without AI_URL: the check names it and makes no /ready request; the rollback (with AI_URL) checks /ready.
+inst_new
+inst_deploy "$SHA_A"
+FAKE_DROP_KEY=AI_URL FAKE_PRESENT="$SHA_B" inst_deploy "$SHA_B"
+check "a release without AI_URL: the check fails with 'AI_URL is missing' before any /ready request, and rolls back" bash -c "
+  $(declare -f ready_line); TMP='$TMP'
+  [ $rc -eq 1 ] && grep -q 'AI_URL is missing' '$TMP/out' && ! grep -q '^http:///ready' '$TMP/out' &&
+  grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' && [ \"\$(ready_line | wc -l)\" -eq 1 ]"
+
+# The /ready snippet itself, run here with python3 against a local server: 200 passes; 404, 503, a refused
+# connection and no answer within the timeout fail. Nothing leaves this machine.
+sed -n "/^  ready_py=\$(cat <<'PY'\$/,/^PY\$/p" "$DEPLOY/instance-deploy.sh" | sed '1d;$d' >"$TMP/ready.py"
+cat >"$TMP/ready_server.py" <<'PY'
+import http.server, socket, subprocess, sys, threading, time
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/slow/ready":
+            time.sleep(3)
+        code = {"/ok/ready": 200, "/missing/ready": 404, "/down/ready": 503, "/slow/ready": 200}[self.path]
+        self.send_response(code)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_address[1]}"
+closed = socket.socket()
+closed.bind(("127.0.0.1", 0))
+refused = f"http://127.0.0.1:{closed.getsockname()[1]}"
+closed.close()
+cases = {"ok": (base + "/ok", 0, "200"), "404": (base + "/missing", 1, "404"), "503": (base + "/down", 1, "503"),
+         "timeout": (base + "/slow", 1, "TimeoutError"), "refused": (refused, 1, "ConnectionRefusedError")}
+for name, (url, want_rc, want_status) in cases.items():
+    done = subprocess.run([sys.executable, sys.argv[1], "1", url + "/ready"], capture_output=True, text=True, timeout=20)
+    ok = done.returncode == want_rc and done.stdout.strip() == f"{url}/ready {want_status}" and not done.stderr
+    print(f"{name} {'pass' if ok else 'fail'}")
+PY
+python3 "$TMP/ready_server.py" "$TMP/ready.py" >"$TMP/ready.results" 2>&1
+check "the /ready snippet was found in instance-deploy.sh" bash -c "[ -s '$TMP/ready.py' ] && grep -q 'urlopen' '$TMP/ready.py'"
+for case in ok 404 503 timeout refused; do
+  check "the /ready snippet, against a local server: $case gives the right status and exit code" grep -qx "$case pass" "$TMP/ready.results"
+done
+
+# postgres: a missing, unreadable or bad db secret refuses the deploy before anything changes.
+inst_new
+inst_deploy "$SHA_A"
+before=$(release_state)
+pg_refused() { # NAME DB_SECRET MESSAGE
+  FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$2 inst_deploy "$SHA_B"
+  local ok=0
+  [ "$rc" -eq 1 ] && grep -q "$3" "$TMP/out" && grep -q 'nothing changed' "$TMP/out" &&
+    [ "$(release_state)" = "$before" ] && ! grep -q '^docker ' "$TMP/log" && no_secret_or_token && no_db_value &&
+    ! grep -Fq -e "$ACCT" -e 'typed-value' "$TMP/out" && ok=1
+  check "postgres, db secret $1: refused before any change" [ "$ok" -eq 1 ]
+}
+pg_refused "that does not exist or cannot be read (before 26-db-secret.sh runs)" missing \
+  "cannot read the secret therabrief/dev/db-secrets: create it (deploy/26-db-secret.sh)"
+pg_refused "that is not JSON" "typed-value" "the secret therabrief/dev/db-secrets is not a JSON object"
+pg_refused "that is not an object" '["typed-value"]' "the secret therabrief/dev/db-secrets is not a JSON object"
+for key in AI_DB_PASSWORD POSTGRES_PASSWORD RAG_HASH_KEY; do
+  pg_refused "without $key" "$(db_json "$key")" "$key is missing"
+  pg_refused "with a short $key" "$(db_json "" "$key" '"short"')" "$key is shorter than 32"
+  pg_refused "with $key not a string" "$(db_json "" "$key" 12345678901234567890123456789012345)" "$key is missing or has characters"
+done
+pg_refused "with a value that would break the env file" \
+  "$(db_json "" RAG_HASH_KEY "\"typed-value\\nAPP_ENV=x$(printf 'z%.0s' {1..32})\"")" "RAG_HASH_KEY is missing or has characters"
+FAKE_RAG_STORE=bogus inst_deploy "$SHA_B"
+check "a RAG_STORE that is neither memory nor postgres is refused before any change" bash -c "
+  [ $rc -eq 1 ] && grep -q 'RAG_STORE' '$TMP/out' && grep -q 'nothing changed' '$TMP/out' && ! grep -q '^docker ' '$TMP/log'"
+
+# postgres with a good db secret: db.env, ai-db.env (DATABASE_URL, RAG_HASH_KEY), the profile; nothing printed.
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_B"
+check "postgres: deploys" bash -c "[ $rc -eq 0 ] && grep -q '^deployed $SHA_B$' '$TMP/out'"
+check "postgres: ai-db.env has DATABASE_URL (host db, the app role) and RAG_HASH_KEY, nothing else, mode 600" bash -c "
+  $(declare -f mode_600); mode_600 '$AIENV' && [ \"\$(cut -d= -f1 '$AIENV' | sort | tr '\n' ' ')\" = 'DATABASE_URL RAG_HASH_KEY ' ] &&
+  grep -qx 'DATABASE_URL=postgresql://therabrief_ai:$FAKE_AI_DB_PASSWORD@db:5432/therabrief_ai' '$AIENV' &&
+  grep -qx 'RAG_HASH_KEY=$FAKE_HASH_KEY' '$AIENV'"
+check "postgres: app.env (read by all four app containers) holds no db value at all" no_db_value_in_app_env
+check "postgres: db.env has the db container's five settings and nothing else, mode 600" bash -c "
+  $(declare -f mode_600); mode_600 '$DBENV' && [ \"\$(cut -d= -f1 '$DBENV' | sort | tr '\n' ' ')\" = 'AI_DB_NAME AI_DB_PASSWORD AI_DB_USER POSTGRES_PASSWORD POSTGRES_USER ' ] &&
+  grep -qx 'POSTGRES_PASSWORD=$FAKE_PG_PASSWORD' '$DBENV' && grep -qx 'AI_DB_PASSWORD=$FAKE_AI_DB_PASSWORD' '$DBENV' &&
+  grep -qx 'POSTGRES_USER=pgadmin' '$DBENV' && grep -qx 'AI_DB_USER=therabrief_ai' '$DBENV' && grep -qx 'AI_DB_NAME=therabrief_ai' '$DBENV' &&
+  ! grep -q 'RAG_HASH_KEY' '$DBENV'"
+check "postgres: .env has COMPOSE_PROFILES=rag-db, DB_ENV_FILE and AI_DB_ENV_FILE" bash -c "
+  grep -qx 'COMPOSE_PROFILES=rag-db' '$INST/opt/.env' && grep -qx 'DB_ENV_FILE=$DBENV' '$INST/opt/.env' &&
+  grep -qx 'AI_DB_ENV_FILE=$AIENV' '$INST/opt/.env'"
+check "postgres: built with the profile and both env files" grep -qx "build profiles=rag-db db_env=$DBENV ai_db_env=$AIENV" "$TMP/log"
+check "postgres: db.env and ai-db.env are kept for rollback, mode 600" bash -c "
+  $(declare -f mode_600); cmp -s '$DBENV' '$DBENV.good' && mode_600 '$DBENV.good' && cmp -s '$AIENV' '$AIENV.good' && mode_600 '$AIENV.good'"
+check "postgres: the db secret is read once, from its own secret" bash -c "
+  [ \"\$(grep -c '^secretsmanager get-secret-value --secret-id therabrief/dev/db-secrets ' '$TMP/log')\" -eq 1 ]"
+check "postgres: no secret, db value or URL printed" bash -c "
+  $(declare -f no_secret_or_token no_db_value); FAKE_SECRET='$FAKE_SECRET' FAKE_TOKEN='$FAKE_TOKEN' FAKE_SERVICE_SECRET='$FAKE_SERVICE_SECRET' \
+  FAKE_PK='$FAKE_PK' FAKE_SK='$FAKE_SK' FAKE_AI_DB_PASSWORD='$FAKE_AI_DB_PASSWORD' FAKE_PG_PASSWORD='$FAKE_PG_PASSWORD' \
+  FAKE_HASH_KEY='$FAKE_HASH_KEY' TMP='$TMP'; no_secret_or_token && no_db_value"
+check "postgres: instance-deploy never removes a volume" bash -c "! grep -Eq '^[^#]*(volume (rm|remove|prune)|compose down)' '$DEPLOY/instance-deploy.sh'"
+
+# images_present needs the db image only with the profile.
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_C" inst_deploy "$SHA_C"
+check "postgres: the SHA images are here but the db image is not, so it builds" bash -c "
+  [ $rc -eq 0 ] && [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 1 ] && grep -q 'image inspect therabrief-db:local' '$TMP/log'"
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_C local" inst_deploy "$SHA_C"
+check "postgres: every image is here, db image included, so the build is skipped" bash -c "
+  [ $rc -eq 0 ] && grep -q 'build skipped' '$TMP/out' && [ \"\$(grep -c '^docker compose build' '$TMP/log')\" -eq 0 ]"
+
+# Rollback restores what the old release had: its .env (profile or none), its db.env (or none), its ai-db.env.
+FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_A" FAKE_BAD_TAG="$SHA_A" inst_deploy "$SHA_A" "$SHA_A"
+check "memory release fails after a postgres one: rolled back with the profile, db.env and ai-db.env of the old release" bash -c "
+  [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_C:0:12}' '$TMP/out' && grep -qx 'COMPOSE_PROFILES=rag-db' '$INST/opt/.env' &&
+  cmp -s '$DBENV' '$DBENV.good' && grep -qx 'POSTGRES_PASSWORD=$FAKE_PG_PASSWORD' '$DBENV' &&
+  cmp -s '$AIENV' '$AIENV.good' && grep -q '^DATABASE_URL=postgresql://' '$AIENV'"
+inst_new
+inst_deploy "$SHA_A"
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_B local" inst_deploy "$SHA_B" "$SHA_B"
+check "postgres release fails after a memory one: rolled back without the profile, db.env or any db value" bash -c "
+  [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' &&
+  ! grep -Eq '^(COMPOSE_PROFILES|DB_ENV_FILE)=' '$INST/opt/.env' && [ ! -e '$DBENV' ] && [ ! -e '$DBENV.good' ] &&
+  [ -f '$AIENV' ] && [ ! -s '$AIENV' ] && ! grep -q '^DATABASE_URL=' '$INST/etc/app.env'"
+check "postgres rollback never prints a db value" no_db_value
+# A release from before PR 2 kept no ai-db.env.good (and its .env has no AI_DB_ENV_FILE): the rollback removes ai-db.env.
+inst_new
+inst_deploy "$SHA_A"
+rm -f "$AIENV.good"
+sed -i '/^AI_DB_ENV_FILE=/d' "$INST/opt/good/.env"
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK FAKE_PRESENT="$SHA_B local" inst_deploy "$SHA_B" "$SHA_B"
+check "rollback to a release from before PR 2: no ai-db.env, no db.env, no AI_DB_ENV_FILE" bash -c "
+  [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' && [ ! -e '$AIENV' ] && [ ! -e '$DBENV' ] &&
+  ! grep -Eq '^(AI_DB_ENV_FILE|DB_ENV_FILE|COMPOSE_PROFILES)=' '$INST/opt/.env'"
+
+# remove_old_images never touches the db image (stable tag) or any volume.
+inst_new
+FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_A"
+FAKE_IMAGES="records $OLD
+therabrief-db local
+therabrief-db $OLD
+therabrief-db <none>" FAKE_RAG_STORE=postgres FAKE_DB_SECRET=$FAKE_DB_SECRET_OK inst_deploy "$SHA_B"
+check "old images removed: the db image is never removed, whatever its tag" bash -c "
+  [ $rc -eq 0 ] && grep -q 'image rm records:$OLD' '$TMP/log' && ! grep -q 'image rm therabrief-db' '$TMP/log' && ! grep -q 'volume' '$TMP/log'"
 
 check "app.env and secrets are never printed" bash -c "
   ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$FAKE_SERVICE_SECRET' -e '$FAKE_PK' -e '$FAKE_SK' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"
