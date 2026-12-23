@@ -196,7 +196,7 @@ describe("dictation and layout of the home box", () => {
     const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.footer \{[^}]*border-block-start: 1px solid var\(--rule\)/);
     expect(css).toMatch(/\.area \{[^}]*inline-size: 100%[^}]*padding-inline: var\(--s2\)/);
-    expect(css).toMatch(/\.actions \{[^}]*justify-content: flex-end/);
+    expect(css).toMatch(/\.actions \{[^}]*justify-content: flex-start/);
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
@@ -207,14 +207,14 @@ describe("dictation and layout of the home box", () => {
     expect(screen.find(MIC)).toBeUndefined();
   });
 
-  it("test_home_mic_sits_before_send_in_the_actions_row", () => {
+  it("test_home_send_sits_before_the_mic_in_the_actions_row", () => {
     const screen = supported();
     const mic = screen.find(MIC)!;
     expect([mic.props["aria-label"], mic.props.title]).toEqual([MIC, MIC]);
     const actions = screen.nodes().find((n) => hasClass(n, "actions"))!;
-    expect(actions.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([MIC, SEND]);
+    expect(actions.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([SEND, MIC]);
     const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.round \{[^}]*inline-size: var\(--tap\)[^}]*border-radius: 50%/);
+    expect(css).toMatch(/\.mic \{[^}]*inline-size: var\(--tap\)[^}]*border: 0;[^}]*background: transparent;/);
   });
 
   it("test_recording_row_has_cancel_wave_timer_and_check", () => {
@@ -223,8 +223,10 @@ describe("dictation and layout of the home box", () => {
     expect(FakeRecognition.last().lang).toBe("he-IL");
     expect(area(screen)).toBeUndefined();
     const row = screen.nodes().find((n) => hasClass(n, "recording"))!;
-    const kinds = row.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"] ?? (hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?")));
-    expect(kinds).toEqual([CANCEL, "wave", "timer", "polite", FINISH]);
+    const kinds = row.children.map((c) => (typeof c === "string" ? c : hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?"));
+    expect(kinds).toEqual(["wave", "timer", "polite"]);
+    const buttons = screen.nodes().find((n) => hasClass(n, "actions"))!;
+    expect(buttons.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([FINISH, CANCEL]);
     const wave = screen.nodes().find((n) => hasClass(n, "wave"))!;
     // The live strip is painted on a canvas that sits inside a layout-neutral wrapper, not 40 fixed elements.
     expect(wave.type).toBe("div");

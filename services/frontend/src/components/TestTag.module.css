@@ -35,3 +35,17 @@
     font-weight: 400;
   }
 }
+
+/* On the wide chat screen the composer reaches the bottom: the tag moves to the other corner, under the menu. */
+@media (min-width: 52.01rem) {
+  body:has([data-chat-screen]) .tag {
+    inset-inline: var(--s2) auto;
+  }
+}
+
+/* Only the chat screen measures its height: with the keyboard open the composer needs the room. */
+@container (max-height: 30rem) {
+  .tag {
+    display: none;
+  }
+}

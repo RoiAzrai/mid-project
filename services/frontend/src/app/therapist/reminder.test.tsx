@@ -23,8 +23,11 @@ vi.mock("next/headers", () => ({
     return { get: () => (token ? { name: "tb_session", value: token } : undefined) };
   },
 }));
+let pathname = "/therapist";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
+  usePathname: () => pathname,
+  unstable_rethrow: () => undefined,
   redirect,
 }));
 
@@ -32,6 +35,7 @@ const { SessionReminder } = await import("./SessionReminder");
 const { nextSessionAction } = await import("./reminder-actions");
 const { BriefSection } = await import("./patients/[id]/BriefSection");
 const { putBriefRequest, timeLeftText } = await import("../../lib/reminder");
+const { ConversationProvider, useConversation } = await import("./assistant/ConversationProvider");
 
 /** 14:00 in Asia/Jerusalem. */
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -89,6 +93,7 @@ beforeEach(() => {
   slots = [];
   saved = null;
   slotsStatus = 200;
+  pathname = "/therapist";
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -111,7 +116,7 @@ async function open() {
 }
 const card = (screen: Screen) => screen.nodes().find((n) => n.type === "aside");
 const actions = (screen: Screen) =>
-  screen.nodes().filter((n) => n.type === "a" || n.type === "button").map(textOf);
+  screen.nodes().filter((n) => n.type === "a" || n.type === "button").map((n) => (n.props["aria-label"] as string | undefined) ?? textOf(n));
 const prepare = (screen: Screen) => screen.nodes().find((n) => n.type === "a")!;
 
 const PREPARE = "הכנת תקציר";
@@ -168,6 +173,50 @@ describe("when the card shows", () => {
     expect(screen.nodes().some((n) => n.props.role === "status" && textOf(n).includes("14:45"))).toBe(true);
     expect(card(screen)!.props["aria-label"]).toBe("תזכורת לפני פגישה");
     expect(screen.nodes().some((n) => n.props.autoFocus || n.props.role === "dialog")).toBe(false);
+  });
+});
+
+describe("on the chat screen's one slim line", () => {
+  it("gives the line and each button a short text, and keeps the full one", async () => {
+    slots = [slot(45)];
+    const screen = await open();
+    const short = screen.nodes().filter((n) => n.props["data-short"]).map((n) => n.props["data-short"]);
+    expect(short).toEqual(["פגישה בעוד 45 דק׳ · 14:45", "תקציר", "תזכיר לי"]);
+    expect(actions(screen)).toEqual([PREPARE, SNOOZE, CLOSE]);
+  });
+
+  it("lets the line wrap on a narrow screen, so the time is never cut off", () => {
+    const css = readFileSync(new URL("./reminder.module.css", import.meta.url), "utf8");
+    const narrow = css.slice(css.indexOf("@media (max-width: 52rem)"), css.indexOf("@container"));
+    expect(narrow).toMatch(/\.card p \{[^}]*white-space: normal;/);
+    expect(narrow).not.toContain("ellipsis");
+  });
+
+  it("leaves room between the buttons and the border without a taller line or a smaller target", () => {
+    const css = readFileSync(new URL("./reminder.module.css", import.meta.url), "utf8");
+    const rule = /body:has\(\[data-chat-screen\], \[data-reminder-top\]\) \.card > div > \* \{([^}]*)\}/.exec(css)![1];
+    expect(rule).toContain("border-block: var(--s1) solid transparent;");
+    expect(rule).toContain("background-clip: padding-box;");
+    expect(rule).not.toContain("block-size:");
+  });
+
+  it("uses the short texts on a narrow chat screen only, and hides them from a screen reader", () => {
+    const css = readFileSync(new URL("./reminder.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/@media \(max-width: 52rem\) \{\s*body:has\(\[data-chat-screen\], \[data-reminder-top\]\) \.card \[data-short\]/);
+    expect(css).toContain('content: attr(data-short) / "";');
+  });
+});
+
+describe("the close button", () => {
+  it("is an X icon with the name סגירה and a 44px target", async () => {
+    slots = [slot(45)];
+    const screen = await open();
+    const close = screen.find(CLOSE)!;
+    expect(close.props["aria-label"]).toBe(CLOSE);
+    expect(textOf(close)).toBe("");
+    expect(screen.nodes().some((n) => n.type === "svg" && n.props["aria-hidden"] === "true")).toBe(true);
+    const css = readFileSync(new URL("./reminder.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.close \{[^}]*inline-size: var\(--tap\);[^}]*block-size: var\(--tap\);/);
   });
 });
 
@@ -358,6 +407,134 @@ describe("the brief button", () => {
   });
 });
 
+describe("the brief button on the chat screen", () => {
+  let conversation: ReturnType<typeof useConversation>;
+  function Probe() {
+    conversation = useConversation();
+    return null;
+  }
+  const PATIENT = { patient_id: "patient-1", display_name: "נועה דמו", treatment_approaches: [], focus_topics: [], index_event: null };
+  let nameStatus = 200;
+  beforeEach(() => {
+    pathname = "/therapist/assistant";
+    nameStatus = 200;
+    slots = [slot(45)];
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url.endsWith("/patients/patient-1") ? jsonResponse(PATIENT, nameStatus) : base(url, init)));
+    return () => void fetchMock.mockImplementation(base);
+  });
+
+  async function openInChat() {
+    const screen = mount(
+      <ConversationProvider owner="therapist-demo">
+        <Probe />
+        <SessionReminder />
+      </ConversationProvider>,
+    );
+    screen.nodes();
+    flushEffects();
+    await wait();
+    return screen;
+  }
+  const turns = () => conversation.getState().turns;
+
+  it("is a button, not a link to a new tab", async () => {
+    const screen = await openInChat();
+    expect(screen.find(PREPARE)).toBeDefined();
+    expect(screen.nodes().some((n) => n.type === "a")).toBe(false);
+  });
+
+  it("puts the brief in the chat as a message that says whose it is, without opening the patient page", async () => {
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    await wait();
+    expect(posts()).toBe(1);
+    expect(turns()).toMatchObject([{ role: "assistant", content: "התקציר לפני הפגישה עם נועה דמו:", answer: { patientId: "patient-1" } }]);
+    expect(turns()[0].answer!.brief).not.toBeNull();
+    expect(localStorage.getItem("tb_brief_request")).toBeNull();
+  });
+
+  it("still shows the brief when the name cannot be read", async () => {
+    nameStatus = 500;
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    await wait();
+    expect(turns()).toMatchObject([{ content: "התקציר לפני הפגישה הבאה:", answer: { patientId: "patient-1" } }]);
+  });
+
+  it("is disabled while a brief is being written, so two clicks make one request", async () => {
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    expect(screen.find(PREPARE)!.props.disabled).toBe(true);
+    await wait();
+    expect(posts()).toBe(1);
+  });
+
+  it("is disabled while a message is waiting for its answer", async () => {
+    const screen = await openInChat();
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    conversation.send("שאלה", 12);
+    expect(screen.find(PREPARE)!.props.disabled).toBe(true);
+  });
+
+  const DONE = "התקציר בצ'אט";
+
+  it("cannot be pressed again once the brief is in the chat, before the next check", async () => {
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    await wait();
+    expect(screen.find(PREPARE)).toBeUndefined();
+    expect(screen.find(DONE)!.props.disabled).toBe(true);
+    expect(() => screen.click(DONE)).toThrow("disabled");
+    expect(posts()).toBe(1);
+  });
+
+  it("stays so after the next check and on another screen", async () => {
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    await wait();
+    saved = brief(inMinutes(0)); // what the next check reads
+    await wait(1);
+    pathname = "/therapist/patients";
+    expect(screen.find(DONE)!.props.disabled).toBe(true);
+    expect(screen.nodes().some((n) => n.type === "a")).toBe(false);
+    pathname = "/therapist/assistant";
+    conversation.reset(); // "שיחה חדשה"
+    expect(screen.find(DONE)!.props.disabled).toBe(true);
+    expect(posts()).toBe(1);
+  });
+
+  it("can be pressed again when the request fails", async () => {
+    const screen = await openInChat();
+    fetchMock.mockImplementationOnce(async () => jsonResponse({}, 500));
+    screen.click(PREPARE);
+    await wait();
+    expect(screen.find(DONE)).toBeUndefined();
+    expect(screen.find(PREPARE)!.props.disabled).toBe(false);
+    screen.click(PREPARE);
+    await wait();
+    expect(screen.find(DONE)).toBeDefined();
+  });
+
+  it("does not hold back the button of another appointment", async () => {
+    const screen = await openInChat();
+    screen.click(PREPARE);
+    await wait();
+    slots = [slot(50)];
+    await wait(1);
+    expect(screen.find(DONE)).toBeUndefined();
+    expect(screen.find(PREPARE)!.props.disabled).toBe(false);
+  });
+
+  it("leaves a brief that exists from today as it was: the patient page shows it, and none is written", async () => {
+    saved = brief("2026-12-08T05:00:00Z");
+    const screen = await openInChat();
+    expect(prepare(screen).props).toMatchObject({ target: "_blank" });
+    expect(textOf(prepare(screen))).toBe(SHOW);
+    expect(posts()).toBe(0);
+  });
+});
+
 describe("the check", () => {
   it("never reads or sends the patient name", async () => {
     slots = [slot(45)];
@@ -443,6 +620,15 @@ describe("the check", () => {
 describe("where it is", () => {
   it("is on every therapist screen", () => {
     expect(readFileSync(new URL("./layout.tsx", import.meta.url), "utf8")).toContain("<SessionReminder />");
+  });
+
+  it("sits at the top of the home screen, as on the chat screen", () => {
+    const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
+    expect(read("./page.tsx")).toContain("data-reminder-top");
+    expect(read("./reminder.module.css")).toMatch(/body:has\(\[data-chat-screen\], \[data-reminder-top\]\) \.corner \{\s*position: static;/);
+    // Before the screen's content, so it is first on a screen that is not a flex column.
+    const layout = read("./layout.tsx");
+    expect(layout.indexOf("<SessionReminder />")).toBeLessThan(layout.indexOf("{children}\n"));
   });
 
   it("uses logical CSS properties only", () => {

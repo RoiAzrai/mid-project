@@ -358,3 +358,86 @@
     font-size: var(--text-lg);
   }
 }
+
+/* The chat screen only (AssistantChat marks itself): the frame is exactly the height that can be seen, so the
+   page never scrolls and the chat scrolls inside. --viewport-height is set while a phone keyboard is open
+   (lib/viewport.ts). Every other screen is as before. */
+.page:has([data-chat-screen]) {
+  block-size: var(--viewport-height, 100dvh);
+  min-block-size: 0;
+  overflow: hidden;
+  container-type: size; /* the chat's styles ask how short the screen is */
+}
+
+.page:has([data-chat-screen]) .frame {
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+}
+
+.page:has([data-chat-screen]) .sidebar {
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.page:has([data-chat-screen]) .content {
+  min-block-size: 0;
+}
+
+.page:has([data-chat-screen]) .main {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding-block: var(--s2) var(--s3);
+}
+
+/* The name row is as low as its buttons: the height is the conversation's. */
+.page:has([data-chat-screen]) .bar {
+  padding-block: var(--s1);
+}
+
+@media (max-width: 52rem) {
+  .page:has([data-chat-screen]) .frame {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  /* An open menu scrolls in its own row and leaves room for the composer. */
+  .page:has([data-chat-screen]) .sidebar {
+    max-block-size: 60cqh;
+  }
+
+  .page:has([data-chat-screen]) .sidebar {
+    padding-block: var(--s1);
+  }
+
+  /* The name row: on a narrow screen sign-out is in the top row already. */
+  .page:has([data-chat-screen]) .bar {
+    display: none;
+  }
+
+  .page:has([data-chat-screen]) .main {
+    padding-block: var(--s2);
+  }
+}
+
+@media (min-width: 48.01rem) and (max-width: 52rem) {
+  .page:has([data-chat-screen]) .main {
+    padding-block-end: var(--s7); /* the test tag is still fixed at these widths */
+  }
+}
+
+/* Keyboard open. The selectors are as long as the ones above, or they would lose to them. */
+@container (max-height: 30rem) {
+  .page:has([data-chat-screen]) .main {
+    padding-block: var(--s2);
+  }
+
+  @media (max-width: 52rem) {
+    .page:has([data-chat-screen]) .frame {
+      grid-template-rows: minmax(0, 1fr); /* the top row is gone */
+    }
+
+    .page:has([data-chat-screen]) .sidebar {
+      display: none;
+    }
+  }
+}

@@ -20,15 +20,32 @@ let effects: (() => void)[] = [];
 function useState<T>(initial: T) {
   const own = slots;
   const at = index++;
-  if (!(at in own)) own[at] = initial;
+  // As React does, a function is the initializer: it is called once.
+  if (!(at in own)) own[at] = typeof initial === "function" ? (initial as () => T)() : initial;
   const set = (next: T | ((previous: T) => T)) => {
     own[at] = typeof next === "function" ? (next as (previous: T) => T)(own[at] as T) : next;
   };
   return [own[at] as T, set] as const;
 }
 
+// Context: the value of the nearest provider being expanded, else the context's default.
+type Context = { $$typeof: symbol; _currentValue: unknown };
+const CONTEXT = Symbol.for("react.context");
+const provided = new Map<Context, unknown[]>();
+/** React's own useContext, for a static render by react-dom in the same test file. Set by that file. */
+export const outside: { useContext?: (context: never) => unknown } = {};
+
 export const hooks = {
   useState,
+  useContext(context: Context) {
+    const values = provided.get(context);
+    if (values?.length) return values[values.length - 1];
+    return outside.useContext ? outside.useContext(context as never) : context._currentValue;
+  },
+  // Every query renders again, so reading the store is enough.
+  useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) {
+    return getSnapshot();
+  },
   useRef<T>(initial: T) {
     return useState({ current: initial })[0];
   },
@@ -68,6 +85,16 @@ function expand(element: ReactNode, path: string): (Node | string)[] {
   if (!isValidElement(element)) return [];
   const { type, props } = element;
   if ((type as unknown) === Fragment) return expand(props.children, path);
+  if ((type as unknown as Context).$$typeof === CONTEXT) {
+    const context = type as unknown as Context;
+    const values = provided.get(context) ?? provided.set(context, []).get(context)!;
+    values.push(props.value);
+    try {
+      return expand(props.children, `${path}/context`);
+    } finally {
+      values.pop();
+    }
+  }
   if (typeof type === "string") return [{ type, props, children: expand(props.children, `${path}>${type}`) }];
   const own = `${path}/${(type as { name: string }).name}:${element.key ?? ""}`;
   if (!store.has(own)) store.set(own, []);

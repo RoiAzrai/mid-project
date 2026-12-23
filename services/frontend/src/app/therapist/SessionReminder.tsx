@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/Button";
 import buttonStyles from "../../components/Button.module.css";
@@ -16,8 +17,21 @@ import {
   type NextSession,
 } from "../../lib/reminder";
 import { msUntilNextMinute } from "../../lib/time";
+import { useConversation } from "./assistant/ConversationProvider";
 import { nextSessionAction } from "./reminder-actions";
 import styles from "./reminder.module.css";
+
+/** On the chat screen the brief is written into the conversation, under its one lock: nothing is left, and no
+ * tab is opened. Other screens may hold unsaved input, so there the patient page opens in a new tab. */
+function ChatBriefButton({ patientId, onShown }: { patientId: string; onShown: () => void }) {
+  const conversation = useConversation();
+  const { waiting } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
+  return (
+    <Button className={styles.open} data-short="תקציר" disabled={waiting} onClick={() => conversation.brief(patientId, undefined, onShown)}>
+      הכנת תקציר
+    </Button>
+  );
+}
 
 /**
  * A small card in the corner before the next appointment, on every therapist screen. It blocks
@@ -26,6 +40,10 @@ import styles from "./reminder.module.css";
 export function SessionReminder() {
   const [session, setSession] = useState<NextSession | null>(null);
   const [now, setNow] = useState(0);
+  const inChat = usePathname() === "/therapist/assistant";
+  /** Appointments whose brief this card put in the chat. Held here, in the therapist layout: it outlives the
+   * screens and "new chat", and a reload forgets it. */
+  const [written, setWritten] = useState<string[]>([]);
   /** The last choice made here, for a browser that refuses storage. */
   const [chosen, setChosen] = useState<{ key: string; choice: Choice } | null>(null);
 
@@ -74,7 +92,10 @@ export function SessionReminder() {
       </div>
       {session && phase && (
         <aside className={styles.card} aria-label="תזכורת לפני פגישה">
-          <p className={styles.when}>
+          <p
+            className={styles.when}
+            data-short={far ? `פגישה ב־${session.time} · ${session.date}` : `פגישה בעוד ${phase.minutes} דק׳ · ${session.time}`}
+          >
             {far ? (
               <>
                 הפגישה הבאה ב{session.date}, בשעה <bdi dir="ltr">{session.time}</bdi>, בעוד {timeLeftText(phase.minutes)}.
@@ -88,22 +109,34 @@ export function SessionReminder() {
           </p>
           <p>{session.briefToday ? "התקציר לפגישה כבר נוצר היום." : "רוצים להכין תקציר לפני הפגישה?"}</p>
           <div className={styles.actions}>
-            <a
-              href={`/therapist/patients/${session.patientId}`}
-              target="_blank"
-              rel="noopener"
-              className={`${buttonStyles.button} ${buttonStyles.primary} ${styles.open}`}
-              onClick={() => putBriefRequest(session.patientId, session.briefToday ? "show" : "create")}
-            >
-              {session.briefToday ? "הצגת התקציר" : "הכנת תקציר"}
-            </a>
+            {/* A brief from today is only shown, and the patient page does that. */}
+            {written.includes(key!) ? (
+              <Button className={styles.open} disabled>
+                התקציר בצ'אט
+              </Button>
+            ) : inChat && !session.briefToday ? (
+              <ChatBriefButton patientId={session.patientId} onShown={() => setWritten((keys) => [...keys, key!])} />
+            ) : (
+              <a
+                href={`/therapist/patients/${session.patientId}`}
+                target="_blank"
+                rel="noopener"
+                className={`${buttonStyles.button} ${buttonStyles.primary} ${styles.open}`}
+                data-short="תקציר"
+                onClick={() => putBriefRequest(session.patientId, session.briefToday ? "show" : "create")}
+              >
+                {session.briefToday ? "הצגת התקציר" : "הכנת תקציר"}
+              </a>
+            )}
             {phase.name === "early" && (
-              <Button variant="secondary" onClick={() => choose("snoozed")}>
+              <Button variant="secondary" className={styles.boxed} data-short="תזכיר לי" onClick={() => choose("snoozed")}>
                 תזכיר לי {SECOND_REMINDER_MINUTES} דקות לפני
               </Button>
             )}
-            <Button variant="quiet" onClick={() => choose("closed")}>
-              סגירה
+            <Button variant="quiet" className={styles.close} aria-label="סגירה" title="סגירה" onClick={() => choose("closed")}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
             </Button>
           </div>
         </aside>

@@ -38,8 +38,103 @@
   text-decoration: none;
 }
 
+/* The close button is an X alone: as wide as it is tall. */
+.close {
+  flex: none;
+  inline-size: var(--tap);
+  block-size: var(--tap);
+  padding: 0;
+}
+
 @media print {
   .corner {
+    display: none;
+  }
+}
+
+/* On the chat and home screens the card has its own place at the top, above the content, so it covers
+   nothing (no composer), and it is never tall enough to push the chat's composer out. */
+body:has([data-chat-screen], [data-reminder-top]) .corner {
+  position: static;
+  order: -1; /* first also where the screen's <main> is a column that reorders */
+}
+
+body:has([data-chat-screen], [data-reminder-top]) .card {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  inline-size: 100%;
+  margin-block-end: var(--s2);
+  padding-block: 0;
+  padding-inline: var(--s3) var(--s2);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+}
+
+/* One slim line: when it is, then the buttons (a wide screen cuts a long one with an ellipsis, a narrow one
+   wraps it, below). The question is what the first button says. */
+body:has([data-chat-screen], [data-reminder-top]) .card p {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body:has([data-chat-screen], [data-reminder-top]) .card p + p {
+  display: none;
+}
+
+body:has([data-chat-screen], [data-reminder-top]) .card > div {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--s2);
+  margin: 0;
+}
+
+body:has([data-chat-screen], [data-reminder-top]) .card > div > * {
+  min-inline-size: var(--tap);
+  justify-content: center;
+  padding-inline: var(--s3);
+  white-space: nowrap;
+  /* 44px to press, painted 36px: room between the button and the card's border in the same slim line. */
+  border-block: var(--s1) solid transparent;
+  border-inline: 0;
+  border-radius: calc(var(--radius-control) + var(--s1));
+  background-clip: padding-box;
+}
+
+body:has([data-chat-screen], [data-reminder-top]) .card .boxed {
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+/* A narrow screen: short texts to see; the full ones stay what a screen reader says. */
+@media (max-width: 52rem) {
+  body:has([data-chat-screen], [data-reminder-top]) .card [data-short] {
+    font-size: 0;
+  }
+
+  body:has([data-chat-screen], [data-reminder-top]) .card [data-short]::after {
+    content: attr(data-short);
+    content: attr(data-short) / "";
+    font-size: var(--text-sm);
+  }
+
+  /* The time is never cut off: the line wraps, to two lines inside the buttons' height. */
+  body:has([data-chat-screen], [data-reminder-top]) .card p {
+    overflow: visible;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  body:has([data-chat-screen], [data-reminder-top]) .card button[data-short] {
+    text-decoration: none;
+  }
+}
+
+/* Keyboard open: the room is the conversation's and the composer's. The card is back when it closes. */
+@container (max-height: 30rem) {
+  body:has([data-chat-screen], [data-reminder-top]) .corner {
     display: none;
   }
 }

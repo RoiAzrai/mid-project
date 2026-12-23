@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, startTransition, useEffect, useRef, useState } from "react";
 
@@ -160,7 +161,7 @@ type BriefTextProps = {
   brief: BriefView;
   /** The notes with a row on this page, which a source can link to. */
   noteIds: string[];
-  /** Set on another screen: every source links to its note on this patient page, in a new tab. */
+  /** Set on another screen: every source links to its note on this patient page. */
   notesPage?: string;
 };
 
@@ -171,7 +172,10 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
   const numbers = new Map(sources.map((source, at) => [source.noteId, at + 1]));
   const href = (noteId: string) =>
     notesPage || noteIds.includes(noteId) ? `${notesPage ?? ""}#note-${noteId}` : undefined;
-  const newTab = { target: notesPage && "_blank", rel: notesPage && "noopener" };
+  // Here a source is a jump within the page (the meeting list opens its row on "hashchange"); from another
+  // screen it is a navigation that keeps that screen's memory.
+  const Source = notesPage ? Link : "a";
+  const sourceProps = notesPage ? { prefetch: false } : {};
   return (
     <>
       <p className={styles.note}>
@@ -190,9 +194,9 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
                   const name = `מקור ${number}: רשומה מ-${source.day}`;
                   const link = href(source.noteId);
                   return link ? (
-                    <a key={source.noteId} href={link} {...newTab} className={styles.marker} aria-label={name}>
+                    <Source key={source.noteId} href={link} {...sourceProps} className={styles.marker} aria-label={name}>
                       {number}
-                    </a>
+                    </Source>
                   ) : (
                     <span key={source.noteId} className={styles.marker}>
                       <span aria-hidden="true">{number}</span>
@@ -211,9 +215,9 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
               return (
                 <li key={source.noteId}>
                   {link ? (
-                    <a href={link} {...newTab} className={styles.chip}>
+                    <Source href={link} {...sourceProps} className={styles.chip}>
                       {label}
-                    </a>
+                    </Source>
                   ) : (
                     <span className={styles.chip}>{label}</span>
                   )}

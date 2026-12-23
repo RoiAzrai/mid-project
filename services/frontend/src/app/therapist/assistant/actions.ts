@@ -4,17 +4,23 @@
 // token, a service URL or a response body.
 import { sendToAssistant } from "../../../lib/api/ai";
 import { ApiError } from "../../../lib/api/client";
-import { assistantErrorMessage, isSessionId, recentMessages, type AssistantAnswer, type ChatMessage } from "../../../lib/assistant";
-import { briefView, handbookSourceText } from "../../../lib/brief";
+import { getPatient } from "../../../lib/api/records";
+import { ASSISTANT_MESSAGES, assistantErrorMessage, isSessionId, recentMessages, type AssistantAnswer, type ChatMessage } from "../../../lib/assistant";
+import { BRIEF_MESSAGES, briefView, handbookSourceText, type BriefView } from "../../../lib/brief";
 import { getConfig } from "../../../lib/config";
-import { withSession } from "../../../lib/session";
+import { requireSession, withSession } from "../../../lib/session";
 import { isPatientId, isSlotId } from "../../../lib/therapist-text";
+import { createBriefAction } from "../patients/[id]/brief-actions";
 
-type Result = { ok: true; answer: AssistantAnswer } | { ok: false; message: string };
+/** Another therapist logged in on this browser since the conversation began: nothing is sent for them. */
+type Changed = { ok: false; changed: true; owner: string };
+type Result = { ok: true; answer: AssistantAnswer } | { ok: false; message: string } | Changed;
 
-/** `sessionId` is the browser's id for this conversation; one that is not valid is not sent. */
-export async function sendMessageAction(messages: ChatMessage[], sessionId?: string): Promise<Result> {
+/** `sessionId` is the browser's id for this conversation; one that is not valid is not sent. `owner` is the
+ * therapist the conversation belongs to. */
+export async function sendMessageAction(messages: ChatMessage[], sessionId?: string, owner?: string): Promise<Result> {
   return withSession("therapist", async (session): Promise<Result> => {
+    if (owner !== undefined && owner !== session.therapistId) return { ok: false, changed: true, owner: session.therapistId };
     const { ASSISTANT_MAX_MESSAGES, APP_TIME_ZONE } = getConfig();
     try {
       // Trimmed here too: what a browser sends is not trusted.
@@ -39,4 +45,23 @@ export async function sendMessageAction(messages: ChatMessage[], sessionId?: str
       throw error;
     }
   });
+}
+
+/** The brief button of the chat: the patient page's own creation, with the chat's own failure text (that
+ * page's text asks for a refresh, which would erase the conversation). It is never retried. `withName`: the
+ * reminder card asks, and it has no name; it is read once the brief is written, and may be missing. */
+export async function createChatBriefAction(patientId: string, owner: string, withName = false): Promise<{ ok: true; brief: BriefView; name?: string } | { ok: false; message: string } | Changed> {
+  const session = await requireSession("therapist");
+  if (owner !== session.therapistId) return { ok: false, changed: true, owner: session.therapistId };
+  const result = await createBriefAction(patientId);
+  if (result.ok && !withName) return result;
+  if (result.ok) {
+    try {
+      return { ...result, name: (await getPatient(session.token, patientId)).display_name };
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      return result; // the brief is saved: it is shown all the same
+    }
+  }
+  return { ok: false, message: result.message === BRIEF_MESSAGES.patientMissing ? result.message : ASSISTANT_MESSAGES.failed };
 }

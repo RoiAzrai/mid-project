@@ -150,13 +150,13 @@ describe("the badge in progress", () => {
 });
 
 describe("the thinking state", () => {
-  it("keeps its two text lines and swaps the dots for the medium spinner", () => {
-    const html = renderToStaticMarkup(<Thinking label="העוזר חושב" note="זה יכול להימשך עד שתי דקות." />);
-    expect(html).toContain("העוזר חושב");
-    expect(html).toContain("זה יכול להימשך עד שתי דקות.");
-    expect(html).toContain("md");
-    expect(html).toContain("aria-label=\"העוזר חושב. זה יכול להימשך עד שתי דקות.\"");
-    expect(read("../components/Thinking.module.css")).not.toContain(".dots");
+  // Decision 59: three dots again, and the only text is for a screen reader.
+  it("is three dots with a label for a screen reader, and no spinner", () => {
+    const html = renderToStaticMarkup(<Thinking label="העוזר חושב" />);
+    expect(html).toContain('<span class="visually-hidden">העוזר חושב</span>');
+    expect(html.match(/<i><\/i>/g)).toHaveLength(3);
+    expect(html).toContain('role="status"');
+    expect(read("../components/Thinking.tsx")).not.toContain("Spinner");
   });
 });
 

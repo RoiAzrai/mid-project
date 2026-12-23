@@ -57,11 +57,15 @@ export function startsGroup(turns: { role: ChatMessage["role"] }[], at: number):
 }
 
 export const ASSISTANT_MESSAGES = {
-  tagline: "העוזר האישי של הקליניקה",
   intro: "אפשר לשאול על הפגישות של היום, לבקש תקציר לפני פגישה או לחפש בנוהלי המרפאה.",
-  unsaved: "השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.",
+  /** In the header row; the full sentence is in the empty chat. */
+  unsavedShort: "השיחה לא נשמרת",
+  unsaved: "השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה.",
+  /** Read by a screen reader only, while the dots show. */
   thinking: "העוזר חושב",
-  slow: "זה יכול להימשך עד שתי דקות.",
+  newChat: "שיחה חדשה",
+  latest: "מעבר להודעה האחרונה",
+  switched: "ההתחברות השתנתה, ולכן השיחה נוקתה.",
   failed:
     'לא התקבלה תשובה מהעוזר. נסו לשלוח שוב. אם ביקשתם תקציר, ייתכן שהוא כבר נשמר: בדף המטופל/ת לחצו על "הצג תקציר אחרון" ובדקו את התאריך.',
 } as const;
@@ -78,3 +82,6 @@ export function assistantErrorMessage(kind: ApiErrorKind): string {
     "bad-response": failed,
   });
 }
+
+/** The line of a brief asked for with the button: it is also what the history holds of that turn. */
+export const briefReply = (name?: string) => (name ? `התקציר לפני הפגישה עם ${name}:` : "התקציר לפני הפגישה הבאה:");

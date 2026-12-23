@@ -88,12 +88,13 @@ describe("item 5: the booking week buttons", () => {
 });
 
 describe("item 6: a new chat answer", () => {
-  it("takes the focus and is scrolled to the top of the view", () => {
+  // Decision 59: the chat scrolls inside its window; the page is never scrolled.
+  it("takes the focus and scrolls the chat window to the end only when it was already there", () => {
     const source = read("./therapist/assistant/AssistantChat.tsx");
-    expect(source).toContain('turns[turns.length - 1]?.role !== "assistant"');
-    expect(source).toContain('latest.current?.scrollIntoView({ block: "start" })');
+    expect(source).not.toContain("scrollIntoView");
+    expect(source).toContain("latest.current?.focus({ preventScroll: true })");
+    expect(source).toContain("if (!conversation.scroll().atEnd) return;");
     expect(source).toContain('tabIndex={turn.role === "assistant" ? -1 : undefined}');
-    expect(read("./therapist/assistant/assistant.module.css")).toMatch(/\.assistant \{\s*scroll-margin-block-start: var\(--s4\)/);
   });
 });
 

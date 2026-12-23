@@ -68,6 +68,8 @@ export default async function TherapistHome() {
 
   return (
     <>
+      {/* The reminder card stands at the top of this screen (reminder.module.css). */}
+      <span hidden data-reminder-top />
       <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone}>
         {day && (
           <p className={styles.bounds}>
