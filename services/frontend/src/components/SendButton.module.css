@@ -1,16 +1,39 @@
-/* A round button as wide as it is tall: the Button's own var(--tap) is the floor. */
+/* The target is 44px; what is seen is the 29px square inside it, set toward the microphone beside it. */
 .send {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: flex-end;
   inline-size: var(--tap);
+  block-size: var(--tap);
   padding: 0;
-  border-radius: 50%;
+  padding-inline-end: var(--s1);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
 }
 
-/* The art is drawn for the other reading direction: flipped, it points to the inline end of this page. */
-.icon {
-  transform: scaleX(-1);
+.face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 29px;
+  block-size: 29px;
+  border-radius: var(--radius-badge);
+  background: var(--harbor);
+  color: var(--on-harbor);
 }
 
-.icon:dir(ltr) {
-  transform: none;
+.send:hover:not(:disabled) .face {
+  background: var(--harbor-deep);
+}
+
+.send:disabled {
+  cursor: default;
+}
+
+.send:disabled .face {
+  background: var(--stone);
+  opacity: 0.5;
 }

@@ -1,0 +1,234 @@
+// The therapist's conversation with Togepy, and the one request that may be running. It outlives the chat
+// screen (ConversationProvider holds it in the therapist layout) and lives in this tab's memory only: it is
+// clinical text, so it is never written to the browser's storage, a cookie or a server. No React here.
+import { ASSISTANT_MESSAGES, briefReply, MESSAGE_MAX_CHARS, newSessionId, recentMessages, type AssistantAnswer, type ChatMessage } from "../../../lib/assistant";
+import type { BriefView } from "../../../lib/brief";
+import { messageFor } from "../../../lib/messages.he";
+import { holdReload } from "../../../lib/version-reload";
+
+export type Turn = ChatMessage & { answer?: AssistantAnswer };
+/** `briefFor`: the patient whose brief is being written now. */
+export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null; briefFor?: string };
+/** `shown`: how many messages the chat screen has placed. More than that arrived while it was away. */
+export type ScrollPosition = { top: number; atEnd: boolean; shown?: number };
+
+/** `changed`: another therapist is logged in now; `owner` is that therapist. `expired`: nobody is. */
+type Refused = { ok: false; message: string } | { ok: false; changed: true; owner: string } | { ok: false; expired: true };
+
+type Deps = {
+  owner: string;
+  send: (messages: ChatMessage[], sessionId: string, owner: string) => Promise<{ ok: true; answer: AssistantAnswer } | Refused>;
+  brief: (patientId: string, owner: string, withName?: boolean) => Promise<{ ok: true; brief: BriefView; name?: string } | Refused>;
+  /** Whose session the server says this browser holds: this therapist's ("mine"), nobody's, or another
+   * therapist's. "unknown": no clear answer, so nothing is done. */
+  session: (owner: string) => Promise<"mine" | "none" | "other" | "unknown">;
+  /** True on the chat screen. Any other screen may hold typed text, so it is never left from here. */
+  onChat: () => boolean;
+  /** A full load: of /login, or of the chat for the therapist who is logged in now. */
+  leave: (to: "login" | "chat") => void;
+};
+
+export type Conversation = ReturnType<typeof createConversation>;
+
+/** How far from the last line still counts as being at the end, in pixels. */
+const NEAR_END = 80;
+export const isNearEnd = ({ scrollTop, scrollHeight, clientHeight }: { scrollTop: number; scrollHeight: number; clientHeight: number }) =>
+  scrollHeight - scrollTop - clientHeight <= NEAR_END;
+
+type Box = { scrollTop: number; scrollHeight: number; clientHeight: number; getBoundingClientRect: () => { top: number } };
+
+/** Where the chat window goes for something new: to the end, unless that would cut off the start of the new
+ * answer (a long one, or a brief); then it opens at the answer's start. */
+export function newestPosition(box: Box, answer: { getBoundingClientRect: () => { top: number } } | null) {
+  if (answer) {
+    const start = box.scrollTop + answer.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    if (start < box.scrollHeight - box.clientHeight) return { top: start, atEnd: false };
+  }
+  return { top: box.scrollHeight, atEnd: true };
+}
+
+const EMPTY: ConversationState = { turns: [], draft: "", waiting: false, error: null };
+const START: ScrollPosition = { top: 0, atEnd: true };
+
+const joined = (...parts: string[]) => parts.filter(Boolean).join(" ").slice(0, MESSAGE_MAX_CHARS);
+
+export function createConversation(deps: Deps) {
+  // null: another therapist is logged in, and the server's check does not say who. The next chat screen does.
+  let owner: string | null = deps.owner;
+  let state = EMPTY;
+  let scroll = START;
+  let sessionId: string | null = null;
+  // A request belongs to the generation it started in: after a clear its result is thrown away.
+  let generation = 0;
+  let running = false;
+  let closed = false;
+  let letGo = () => {};
+  const listeners = new Set<() => void>();
+
+  const set = (patch: Partial<ConversationState>) => {
+    state = { ...state, ...patch };
+    listeners.forEach((listener) => listener());
+  };
+
+  /** Everything the conversation holds. Listeners are not told: claim() calls this while a screen renders. */
+  function clear() {
+    generation += 1;
+    running = false;
+    sessionId = null;
+    scroll = START;
+    state = EMPTY;
+    letGo();
+  }
+
+  /** The session this belongs to is over: clear, and say why. The chat screen is loaded again in full. Another
+   * screen stays, for what is typed there, and the conversation waits, empty, for `next`. */
+  function end(to: "login" | "chat", error: string, next: string | null = owner) {
+    clear();
+    const load = deps.onChat();
+    // The owner stays on the chat screen: its page was rendered for the old one, and claim() would clear the notice.
+    if (load) closed = true;
+    else owner = next;
+    set({ error });
+    if (load) deps.leave(to);
+  }
+
+  function switched(next: string | null) {
+    if (!closed && next !== owner) end("chat", ASSISTANT_MESSAGES.switched, next);
+  }
+
+  let checking: Promise<boolean> | null = null;
+
+  /** Asks whose session this is. If it is no longer the owner's, nothing of the conversation may stay: true. One
+   * check at a time: who asks meanwhile gets the same answer. */
+  function check(): Promise<boolean> {
+    const asked = owner;
+    if (closed || asked === null) return Promise.resolve(false);
+    return (checking ??= deps
+      .session(asked)
+      .then((answer) => {
+        // The owner changed meanwhile: the answer was about someone else.
+        if (closed || asked !== owner) return false;
+        if (answer === "none") end("login", messageFor("expired"));
+        else if (answer === "other") switched(null);
+        else return false;
+        return true;
+      })
+      .finally(() => {
+        checking = null;
+      }));
+  }
+
+  /** One request at a time, for messages and briefs alike. `failed` puts the screen back. */
+  function run<Value extends object>(work: () => Promise<({ ok: true } & Value) | Refused>, done: (value: Value) => void, failed: (message: string) => void) {
+    const mine = generation;
+    const stale = () => closed || mine !== generation;
+    running = true;
+    // A new version of the app waits for the answer (version-reload.ts).
+    letGo = holdReload();
+    void work()
+      .then((result) => {
+        if (stale()) return;
+        if (result.ok) return done(result);
+        if ("changed" in result) return switched(result.owner);
+        if ("expired" in result) return end("login", messageFor("expired"));
+        failed(result.message);
+      })
+      .catch(async () => {
+        if (closed || (await check())) return;
+        if (!stale()) failed(ASSISTANT_MESSAGES.failed);
+      })
+      .finally(() => {
+        if (stale()) return;
+        running = false;
+        letGo();
+        set({ waiting: false, briefFor: undefined });
+      });
+  }
+
+  /** `keep` stays in the draft: a ready question does not replace what was typed. */
+  function send(content: string, max: number, keep = "", returnOnFailure = false) {
+    if (closed || running || !content) return;
+    const before = state.turns;
+    const asked: Turn[] = [...before, { role: "user", content }];
+    const id = (sessionId ??= newSessionId());
+    scroll = { ...scroll, atEnd: true };
+    set({ turns: asked, draft: keep, error: null, waiting: true });
+    run<{ answer: AssistantAnswer }>(
+      () => deps.send(recentMessages(asked, max), id, owner!),
+      ({ answer }) => set({ turns: [...asked, { role: "assistant", content: answer.reply, answer }] }),
+      (message) => {
+        // state.draft may hold a question from the home page that arrived while waiting.
+        const draft = !keep ? joined(content, state.draft) : returnOnFailure ? joined(state.draft, content) : state.draft;
+        set({ turns: before, draft, error: message });
+      },
+    );
+  }
+
+  return {
+    getState: () => state,
+    owner: () => owner ?? undefined,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    scroll: () => scroll,
+    saveScroll(next: ScrollPosition) {
+      scroll = next;
+    },
+    setDraft(next: string | ((draft: string) => string)) {
+      set({ draft: typeof next === "function" ? next(state.draft) : next });
+    },
+    send: (content: string, max: number, keep = "") => send(content, max, keep),
+    /** A question from the home page: it continues the conversation, and waits in the draft if one is pending. */
+    ask(content: string, max: number) {
+      if (closed || !content) return;
+      if (running) return set({ draft: joined(state.draft, content) });
+      send(content, max, state.draft, true);
+    },
+    /** The brief of a listed patient, shown as a message. The id comes from the list, never from a text. The
+     * reminder card gives no name: the server is asked for it. `shown` runs once the brief is in the chat, never
+     * after a failure. */
+    brief(patientId: string, name?: string, shown?: () => void) {
+      if (closed || running) return;
+      const before = state.turns;
+      scroll = { ...scroll, atEnd: true };
+      set({ error: null, waiting: true, briefFor: patientId });
+      run<{ brief: BriefView; name?: string }>(
+        () => (name ? deps.brief(patientId, owner!) : deps.brief(patientId, owner!, true)),
+        ({ brief, name: found }) => {
+          const reply = briefReply(name ?? found);
+          const answer: AssistantAnswer = { reply, patientId, brief, handbookSources: [], patients: [], missingSummaries: [] };
+          set({ turns: [...before, { role: "assistant", content: reply, answer }] });
+          shown?.();
+        },
+        (message) => set({ error: message }),
+      );
+    },
+    /** "שיחה חדשה". */
+    reset() {
+      clear();
+      set({});
+    },
+    /** The reminder's check: every minute, and when the tab is returned to. Asks only when there is something to
+     * clear; true when it cleared. */
+    verify(): Promise<boolean> {
+      if (state.turns.length === 0 && !state.draft && !state.waiting) return Promise.resolve(false);
+      return check();
+    },
+    /** The server says who is logged in now (the reminder's check). */
+    switched,
+    /** The chat screen says who is logged in: another therapist gets an empty conversation. */
+    claim(next: string) {
+      if (next === owner) return;
+      // After a check that found another therapist: already empty, and its notice is kept for them.
+      if (owner === null) return void (owner = next);
+      clear();
+      owner = next;
+    },
+    /** The therapist layout is gone (logout, expired session): clear, and take nothing more. */
+    close() {
+      clear();
+      closed = true;
+    },
+  };
+}

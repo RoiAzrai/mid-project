@@ -3,10 +3,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
-  gap: var(--s2);
-  padding: var(--s3);
+  padding: var(--s2);
   border: 1px solid var(--rule);
-  border-radius: var(--radius-card);
+  border-radius: 20px;
   background: var(--surface);
 }
 
@@ -26,25 +25,45 @@
   border-radius: var(--radius-control);
   background: transparent;
   font: inherit;
+  font-size: var(--text-md);
   line-height: var(--leading);
   text-align: start;
-  resize: vertical;
+  resize: none;
 }
 
-/* Inline end of the row. */
+/* 14px: quieter than what is typed, and still readable. */
+.area::placeholder {
+  color: var(--stone);
+  font-size: 0.875rem;
+}
+
+/* At the start side of this page: send, then the microphone. The two targets touch and do not overlap. */
 .actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--s2);
+  justify-content: flex-start;
+  gap: 0;
 }
 
-/* Round and as wide as tall: the Button's own var(--tap) is the floor. */
-.round {
+/* An outline icon and nothing around it, in a 44px target, set toward send. */
+.mic {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: flex-start;
   inline-size: var(--tap);
+  block-size: var(--tap);
   padding: 0;
-  border-radius: 50%;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--harbor);
+  cursor: pointer;
+}
+
+.mic:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 /* While dictating the field gives way to one row: cancel, the sound strip, the time, done. */

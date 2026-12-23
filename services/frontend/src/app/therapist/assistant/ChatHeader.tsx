@@ -1,19 +1,15 @@
-import { Logo } from "../../../components/Illustrations";
-import { ASSISTANT_MESSAGES } from "../../../lib/assistant";
+import { TogepySprout } from "../../../components/TogepySprout";
 import styles from "./assistant.module.css";
+import { NewChatButton, UnsavedNote } from "./NewChatButton";
 
-/** Who you are talking to: the round mark, the name, one line about it, and the small unsaved notice. */
+/** Who you are talking to, in one row: the round mark, the name, the short unsaved notice and "new chat". */
 export function ChatHeader() {
   return (
-    <>
-      <header className={styles.header}>
-        <Logo size={40} />
-        <div>
-          <h1>Togepy</h1>
-          <p className={styles.tagline}>{ASSISTANT_MESSAGES.tagline}</p>
-        </div>
-      </header>
-      <p className={styles.notice}>{ASSISTANT_MESSAGES.unsaved}</p>
-    </>
+    <header className={styles.header}>
+      <TogepySprout size={40} blink />
+      <h1>Togepy</h1>
+      <UnsavedNote />
+      <NewChatButton />
+    </header>
   );
 }

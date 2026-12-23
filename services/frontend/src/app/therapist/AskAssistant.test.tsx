@@ -43,7 +43,7 @@ beforeEach(() => {
 
 describe("the assistant box on the home page", () => {
   it("has a label for screen readers, and nothing points at a hint", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     const label = screen.nodes().find((n) => n.type === "label")!;
     expect(textOf(label)).toBe("Togepy, העוזר האישי");
     expect(label.props.htmlFor).toBe(area(screen).props.id);
@@ -51,30 +51,30 @@ describe("the assistant box on the home page", () => {
   });
 
   it("hands the message over and goes to the assistant, with the button", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "  שאלה על נועה  ");
     screen.click(SEND);
-    expect(store.get(KEY)).toBe("שאלה על נועה");
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ owner: "therapist-demo", text: "שאלה על נועה" });
     expect(push).toHaveBeenCalledWith("/therapist/assistant");
   });
 
   it("does the same on Enter", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "שאלה");
     expect(press(screen).preventDefault).toHaveBeenCalled();
-    expect(store.get(KEY)).toBe("שאלה");
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ owner: "therapist-demo", text: "שאלה" });
     expect(push).toHaveBeenCalledTimes(1);
   });
 
   it("never puts the message in the URL", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "נועה דמו, שינה");
     screen.click(SEND);
     expect(push.mock.calls).toEqual([["/therapist/assistant"]]);
   });
 
   it("keeps Shift+Enter as a new line and ignores IME composition", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "שאלה");
     expect(press(screen, { shiftKey: true }).preventDefault).not.toHaveBeenCalled();
     expect(press(screen, { nativeEvent: { isComposing: true } }).preventDefault).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ describe("the assistant box on the home page", () => {
   });
 
   it.each(["", "  \n "])("does nothing for an empty message (%j)", (text) => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, text);
     screen.click(SEND);
     press(screen);
@@ -93,7 +93,7 @@ describe("the assistant box on the home page", () => {
   });
 
   it("makes no request of its own", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "שאלה");
     screen.click(SEND);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ describe("the assistant box on the home page", () => {
         throw new Error("blocked");
       },
     });
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     type(screen, "שאלה");
     screen.click(SEND);
     expect(push).not.toHaveBeenCalled();
@@ -119,7 +119,7 @@ describe("the home page shows the ready questions", () => {
 
   // Named: replaces test_home_page_has_no_ready_questions_and_no_hint. The hint line stays removed.
   it("test_home_page_shows_ready_questions_and_no_hint", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     expect(group(screen)!.children.map(textOf)).toEqual(QUESTIONS);
     expect(screen.text()).not.toContain("לשליחה");
     expect(screen.nodes().some((n) => n.type === "code")).toBe(false);
@@ -130,9 +130,9 @@ describe("the home page shows the ready questions", () => {
   });
 
   it.each(QUESTIONS)("test_home_chip_hands_off_its_question_once: %s", (question) => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     screen.click(question);
-    expect(store.get(KEY)).toBe(question);
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ owner: "therapist-demo", text: question });
     expect(push).toHaveBeenCalledTimes(1);
     expect(push).toHaveBeenCalledWith("/therapist/assistant");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -140,7 +140,7 @@ describe("the home page shows the ready questions", () => {
 
   it("test_home_chip_shows_the_fixed_error_when_the_handoff_fails", () => {
     vi.stubGlobal("sessionStorage", { getItem: () => null, removeItem: () => {}, setItem: () => { throw new Error("full"); } });
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     screen.click(QUESTIONS[0]);
     expect(push).not.toHaveBeenCalled();
     expect(screen.nodes().filter((n) => n.props.role === "alert").map(textOf).join("")).toBe(HANDOFF_FAILED);
@@ -153,13 +153,13 @@ describe("the home page shows the ready questions", () => {
   });
 
   it("still has the one send button, which hands the text over", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     // The chips are buttons too, but only the send button has an accessible name of its own.
     expect(screen.nodes().filter((n) => n.type === "button" && n.props["aria-label"]).map((n) => n.props["aria-label"])).toEqual([SEND]);
   });
 
   it("has an icon-only round send button with a name and a title, the same one as the chat", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     const button = screen.nodes().find((n) => n.type === "button")!;
     expect([textOf(button), button.props["aria-label"], button.props.title]).toEqual(["", "שליחה", "שליחה"]);
     // The send button now lives in the shared Composer, which the home box and the chat both use.
@@ -176,7 +176,7 @@ describe("dictation and layout of the home box", () => {
   const supported = () => {
     vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
     FakeRecognition.instances = [];
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     screen.nodes(); // the first render queues the effect
     flushEffects();
     return screen;
@@ -184,7 +184,7 @@ describe("dictation and layout of the home box", () => {
   const box = (screen: Screen) => screen.nodes().find((n) => hasClass(n, "box"))!;
 
   it("test_home_composer_is_one_box_field_then_actions_then_divider_then_chips", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     const parts = box(screen).children.filter((c) => typeof c !== "string");
     expect(parts.map((part) => (part as { type: string }).type)).toEqual(["textarea", "div", "div"]);
     const [field, actions, footer] = parts as ReturnType<Screen["nodes"]>;
@@ -196,25 +196,25 @@ describe("dictation and layout of the home box", () => {
     const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.footer \{[^}]*border-block-start: 1px solid var\(--rule\)/);
     expect(css).toMatch(/\.area \{[^}]*inline-size: 100%[^}]*padding-inline: var\(--s2\)/);
-    expect(css).toMatch(/\.actions \{[^}]*justify-content: flex-end/);
+    expect(css).toMatch(/\.actions \{[^}]*justify-content: flex-start/);
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
   it("shows no microphone when the browser has no speech recognition", () => {
-    const screen = mount(<AskAssistant />);
+    const screen = mount(<AskAssistant owner="therapist-demo" />);
     screen.nodes();
     flushEffects();
     expect(screen.find(MIC)).toBeUndefined();
   });
 
-  it("test_home_mic_sits_before_send_in_the_actions_row", () => {
+  it("test_home_send_sits_before_the_mic_in_the_actions_row", () => {
     const screen = supported();
     const mic = screen.find(MIC)!;
     expect([mic.props["aria-label"], mic.props.title]).toEqual([MIC, MIC]);
     const actions = screen.nodes().find((n) => hasClass(n, "actions"))!;
-    expect(actions.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([MIC, SEND]);
+    expect(actions.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([SEND, MIC]);
     const css = readFileSync(new URL("../../components/Composer.module.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.round \{[^}]*inline-size: var\(--tap\)[^}]*border-radius: 50%/);
+    expect(css).toMatch(/\.mic \{[^}]*inline-size: var\(--tap\)[^}]*border: 0;[^}]*background: transparent;/);
   });
 
   it("test_recording_row_has_cancel_wave_timer_and_check", () => {
@@ -223,8 +223,10 @@ describe("dictation and layout of the home box", () => {
     expect(FakeRecognition.last().lang).toBe("he-IL");
     expect(area(screen)).toBeUndefined();
     const row = screen.nodes().find((n) => hasClass(n, "recording"))!;
-    const kinds = row.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"] ?? (hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?")));
-    expect(kinds).toEqual([CANCEL, "wave", "timer", "polite", FINISH]);
+    const kinds = row.children.map((c) => (typeof c === "string" ? c : hasClass(c, "wave") ? "wave" : hasClass(c, "timer") ? "timer" : c.props["aria-live"] ?? "?"));
+    expect(kinds).toEqual(["wave", "timer", "polite"]);
+    const buttons = screen.nodes().find((n) => hasClass(n, "actions"))!;
+    expect(buttons.children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([FINISH, CANCEL]);
     const wave = screen.nodes().find((n) => hasClass(n, "wave"))!;
     // The live strip is painted on a canvas that sits inside a layout-neutral wrapper, not 40 fixed elements.
     expect(wave.type).toBe("div");
@@ -292,7 +294,7 @@ describe("dictation and layout of the home box", () => {
     FakeRecognition.last().say("לא לשלוח");
     screen.click(QUESTION);
     expect(FakeRecognition.last().aborted).toBe(1);
-    expect(store.get(KEY)).toBe(QUESTION);
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ owner: "therapist-demo", text: QUESTION });
     expect(push).toHaveBeenCalledTimes(1);
   });
 

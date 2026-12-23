@@ -180,3 +180,9 @@ input::file-selector-button {
     animation: none !important;
   }
 }
+
+/* The chat screen fits the screen exactly (Shell.module.css): the body neither grows nor scrolls. */
+body:has([data-chat-screen]) {
+  min-block-size: 0;
+  overflow: hidden;
+}

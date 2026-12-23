@@ -68,6 +68,8 @@ export default async function TherapistHome() {
 
   return (
     <>
+      {/* The reminder card stands at the top of this screen (reminder.module.css). */}
+      <span hidden data-reminder-top />
       <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone}>
         {day && (
           <p className={styles.bounds}>
@@ -83,7 +85,7 @@ export default async function TherapistHome() {
       </Greeting>
 
       {next && <NextSessionCard {...next} />}
-      <AskAssistant />
+      <AskAssistant owner={session.therapistId} />
       {missing && <TasksCard {...missing} />}
 
       {day === null ? (

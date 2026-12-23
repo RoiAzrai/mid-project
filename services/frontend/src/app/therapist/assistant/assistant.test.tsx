@@ -3,13 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { startsGroup } from "../../../lib/assistant";
+import { ASSISTANT_MESSAGES, startsGroup } from "../../../lib/assistant";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { takeBriefRequest } from "../../../lib/reminder";
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
 import { FakeRecognition } from "../../../test/fake-recognition";
-import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
+import { flushEffects, mount, settle, strictRemount, textOf, unmount } from "../../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const patient = signToken(
@@ -17,11 +17,14 @@ const patient = signToken(
   TEST_TOKEN_SETTINGS,
 );
 let token = therapist;
-vi.mock("react", async (original) => ({
-  ...(await original<typeof import("react")>()),
-  ...(await import("../../../test/mini-react")).hooks,
-}));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
+vi.mock("react", async (original) => {
+  const actual = await original<typeof import("react")>();
+  const mini = await import("../../../test/mini-react");
+  mini.outside.useContext = actual.useContext; // the static renders of the page
+  return { ...actual, ...mini.hooks };
+});
+const cookies = vi.fn(async () => ({ get: () => (token ? { name: "tb_session", value: token } : undefined) }));
+vi.mock("next/headers", () => ({ cookies: () => cookies() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   redirect: (url: string) => {
@@ -33,8 +36,13 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+vi.mock("next/link", () => ({ default: (props: Record<string, unknown>) => <a {...props} /> }));
+
 const { AssistantChat } = await import("./AssistantChat");
-const { sendMessageAction } = await import("./actions");
+const { ConversationProvider } = await import("./ConversationProvider");
+const { NewChatButton, UnsavedNote } = await import("./NewChatButton");
+const { sendMessageAction, createChatBriefAction } = await import("./actions");
+const { GET: sessionRoute } = await import("../../session/route");
 const { default: Page } = await import("./page");
 
 const AI = "http://ai.test:8003/assistant/messages";
@@ -56,7 +64,15 @@ const BRIEF = {
 const SOURCE = { doc_id: "DOC-ID", title: "ביטולים", section: "ביטול מאוחר", version: "2.0" };
 const reply = (over: object = {}) => ({ reply: "REPLY-ONE", patient_id: null, brief: null, handbook_sources: [], ...over });
 
-const open = (maxMessages = 12) => mount(<AssistantChat maxMessages={maxMessages} />);
+const OWNER = "therapist-demo";
+// As on the screen: the provider is the therapist layout's, the "new chat" button the header's.
+const open = (maxMessages = 12, owner = OWNER) =>
+  mount(
+    <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
+      <NewChatButton />
+      <AssistantChat maxMessages={maxMessages} owner={owner} />
+    </ConversationProvider>,
+  );
 type Screen = ReturnType<typeof mount>;
 const input = (screen: Screen) => screen.nodes().find((n) => n.type === "textarea")!;
 const type = (screen: Screen, value: string) => (input(screen).props.onChange as (e: object) => void)({ target: { value } });
@@ -91,7 +107,7 @@ afterEach(() => {
 
 describe("who can use the assistant", () => {
   it("shows the chat to a therapist", async () => {
-    const html = renderToStaticMarkup(await Page());
+    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER} checkTimeoutMs={1000}>{await Page()}</ConversationProvider>);
     expect(html).toContain("<h1>Togepy</h1>");
     expect(html).toContain("<textarea");
     expect(html).not.toContain("ai.test");
@@ -106,13 +122,15 @@ describe("who can use the assistant", () => {
 
   it("test_assistant_action_rejects_patient_token", async () => {
     token = patient;
-    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login" });
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).resolves.toEqual({ ok: false, expired: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("401 sends the user to /login", async () => {
+  // Said, not redirected: a redirect would move the tab from whatever screen it shows by then.
+  it("a 401 is told to the chat, for a message and for a brief", async () => {
     answer({}, 401);
-    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login?error=expired" });
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).resolves.toEqual({ ok: false, expired: true });
+    await expect(createChatBriefAction("patient-1", OWNER)).resolves.toEqual({ ok: false, expired: true });
   });
 
   // Named: AI_URL and the token stay on the server, and nothing is kept in the browser.
@@ -176,8 +194,7 @@ describe("sending a message", () => {
     expect(screen.find(SEND)!.props.disabled).toBe(true);
     expect(screen.find(SEND)!.props["aria-busy"]).toBe(true);
     expect(input(screen).props.readOnly).toBe(true);
-    expect(statusText(screen)).toContain("העוזר חושב");
-    expect(statusText(screen)).toContain("זה יכול להימשך עד שתי דקות.");
+    expect(statusText(screen)).toBe("העוזר חושב");
     expect(textOf(messages(screen)[0])).toContain("שאלה");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
@@ -188,7 +205,7 @@ describe("sending a message", () => {
     expect(statusText(screen)).toBe("");
   });
 
-  it("shows an accessible thinking indicator that stops at the reply", async () => {
+  it("shows only dots and a screen-reader label while waiting, and they stop at the reply", async () => {
     let respond!: (response: Response) => void;
     fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
     const screen = open();
@@ -196,9 +213,11 @@ describe("sending a message", () => {
     screen.click(SEND);
     const status = screen.nodes().filter((n) => n.props.role === "status");
     expect(status).toHaveLength(1);
-    expect(status[0].props["aria-label"]).toBe("העוזר חושב. זה יכול להימשך עד שתי דקות.");
-    // The spinners are decoration only: the one in the thinking line and the one in the send button (the icons are svg, also hidden).
-    expect(screen.nodes().filter((n) => n.type !== "svg" && n.props["aria-hidden"] === "true")).toHaveLength(2);
+    const [label, dots] = status[0].children as ReturnType<Screen["nodes"]>;
+    expect([label.props.className, textOf(label)]).toEqual(["visually-hidden", "העוזר חושב"]);
+    expect(dots.props["aria-hidden"]).toBe("true");
+    expect(dots.children).toHaveLength(3);
+    expect(screen.text()).not.toContain("שתי דקות");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
     await done(screen);
@@ -206,10 +225,8 @@ describe("sending a message", () => {
   });
 
   it("stops the animation for prefers-reduced-motion and keeps the logical, RTL-safe styles", () => {
-    // The turning is the shared spinner's: with reduced motion its bars stand still (the dots are gone).
-    const spinner = readFileSync(new URL("../../../components/Spinner.module.css", import.meta.url), "utf8");
-    expect(spinner).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*animation: none/);
     const css = readFileSync(new URL("../../../components/Thinking.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*animation: none/);
     expect(css).not.toMatch(/\b(left|right)\b/);
   });
 
@@ -393,6 +410,7 @@ describe("a first message handed over from the home page", () => {
       removeItem: (k: string) => void store.delete(k),
     });
   });
+  const put = (text: string, owner = OWNER) => store.set(KEY, JSON.stringify({ owner, text }));
   /** Render, then run the mount effects as the browser does. */
   const arrive = (screen: Screen) => {
     screen.text();
@@ -401,7 +419,7 @@ describe("a first message handed over from the home page", () => {
 
   it("sends it once as the first message, shows the thinking indicator and clears it", async () => {
     answer(reply());
-    store.set(KEY, "  מה יש לי היום?  ");
+    put("  מה יש לי היום?  ");
     const screen = open();
     arrive(screen);
     expect(store.has(KEY)).toBe(false);
@@ -421,7 +439,7 @@ describe("a first message handed over from the home page", () => {
   });
 
   it("sends nothing for a blank handed-off message, and clears it", () => {
-    store.set(KEY, "   ");
+    put("   ");
     arrive(open());
     expect(fetchMock).not.toHaveBeenCalled();
     expect(store.has(KEY)).toBe(false);
@@ -430,7 +448,7 @@ describe("a first message handed over from the home page", () => {
   // A reload and the back button mount the screen again: nothing is left to send.
   it("does not send it again for a reload or the back button", async () => {
     answer(reply());
-    store.set(KEY, "שאלה");
+    put("שאלה");
     const first = open();
     arrive(first);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -444,9 +462,47 @@ describe("a first message handed over from the home page", () => {
   // React strict mode runs the effect twice on one screen: the second run must find nothing.
   it("is taken once: a second read, as in strict mode, gets nothing", async () => {
     const { takeHandoff } = await import("../../../lib/assistant-handoff");
+    put("שאלה");
+    expect(takeHandoff(OWNER)).toBe("שאלה");
+    expect(takeHandoff(OWNER)).toBeNull();
+  });
+
+  it("test_another_therapists_handed_off_message_is_never_shown_or_sent_and_the_chat_says_so", () => {
+    put("שאלה של א", "therapist-other");
+    const screen = open();
+    arrive(screen);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+    expect(screen.text()).not.toContain("שאלה של א");
+    expect(input(screen).props.value).toBe("");
+    expect(alertText(screen)).toBe(ASSISTANT_MESSAGES.switched);
+  });
+
+  it("drops text with no owner, as an older version of the app left it", () => {
     store.set(KEY, "שאלה");
-    expect(takeHandoff()).toBe("שאלה");
-    expect(takeHandoff()).toBeNull();
+    arrive(open());
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
+
+  it("test_a_message_sent_after_a_user_switch_does_not_vanish_silently", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    const old = open();
+    type(old, "שאלה");
+    old.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/therapist/assistant"));
+    expect(alertText(old)).toBe(ASSISTANT_MESSAGES.switched); // the old page, until the load
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect([...store.values()].join()).not.toContain("שאלה");
+    vi.stubGlobal("window", undefined);
+    const loaded = open(); // the full load
+    arrive(loaded);
+    expect(alertText(loaded)).toBe(ASSISTANT_MESSAGES.switched);
+    const again = open();
+    arrive(again);
+    expect(alertText(again)).toBe("");
   });
 
   it("keeps the message out of the URL and out of the page source", () => {
@@ -524,15 +580,15 @@ describe("a brief and handbook sources in a reply", () => {
     expect(screen.text()).not.toContain("DOC-ID");
   });
 
-  // A new tab: leaving the page would lose the conversation, which is not stored.
-  it("links each record source to the note on the patient's page, in a new tab", async () => {
+  // The conversation outlives the screen, so a link stays in the same tab.
+  it("links each record source to the note on the patient's page, in the same tab", async () => {
     answer(reply({ patient_id: "patient-1", brief: BRIEF }));
     const screen = open();
     await send(screen, "תקציר לנועה");
     const links = screen.nodes().filter((n) => n.type === "a" && String(n.props.href).includes("#note-"));
     // The number after the sentence, then the same source in the list under the brief.
-    const link = [`/therapist/patients/patient-1#note-${NOTE_ID}`, "_blank", "noopener"];
-    expect(links.map((a) => [a.props.href, a.props.target, a.props.rel])).toEqual([link, link]);
+    const link = [`/therapist/patients/patient-1#note-${NOTE_ID}`, undefined, false];
+    expect(links.map((a) => [a.props.href, a.props.target, a.props.prefetch])).toEqual([link, link]);
   });
 
   it.each([
@@ -543,7 +599,7 @@ describe("a brief and handbook sources in a reply", () => {
     const screen = open();
     await send(screen, "תקציר לנועה");
     const links = screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
-    expect(links.map((a) => [textOf(a), a.props.href, a.props.target])).toEqual([["לדף המטופל/ת", "/therapist/patients/patient-1", "_blank"]]);
+    expect(links.map((a) => [textOf(a), a.props.href, a.props.target])).toEqual([["לדף המטופל/ת", "/therapist/patients/patient-1", undefined]]);
     expect(screen.find(SAVE)).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -573,10 +629,12 @@ describe("next actions for the patients a reply is about", () => {
   const anchors = (screen: Screen) => screen.nodes().filter((n) => n.type === "a" && !String(n.props.href).includes("#note-"));
   // The buttons are icons: they are found by their accessible name.
   const nameOf = (a: ReturnType<Screen["nodes"]>[number]) => String(a.props["aria-label"] ?? textOf(a));
-  const shown = (screen: Screen) => anchors(screen).map((a) => [nameOf(a), a.props.href, a.props.target, a.props.rel]);
+  /** The page links and the brief buttons, in the order they are on the screen. */
+  const controls = (screen: Screen) => screen.nodes().filter((n) => (n.type === "a" && !String(n.props.href).includes("#note-")) || /^הכנת תקציר ל/.test(String(n.props["aria-label"])));
+  const shown = (screen: Screen) => controls(screen).map((a) => [nameOf(a), a.props.href, a.props.target]);
   const actions = (id: string, name: string) => [
-    [`לדף של ${name}`, `/therapist/patients/${id}`, "_blank", "noopener"],
-    [`הכנת תקציר ל${name}`, `/therapist/patients/${id}`, "_blank", "noopener"],
+    [`לדף של ${name}`, `/therapist/patients/${id}`, undefined],
+    [`הכנת תקציר ל${name}`, undefined, undefined],
   ];
   const click = (node: ReturnType<Screen["nodes"]>[number]) => (node.props.onClick as (() => void) | undefined)?.();
   const ask = async (over: object) => {
@@ -595,7 +653,7 @@ describe("next actions for the patients a reply is about", () => {
     });
   });
 
-  it("offers each patient's page and a brief, in a new tab, in the order given", async () => {
+  it("offers each patient's page and a brief, in the same tab, in the order given", async () => {
     const screen = await ask({ patients: [NOA, ITAI] });
     expect(shown(screen)).toEqual([...actions("patient-1", "נועה דמו"), ...actions("patient-2", "איתי דמו")]);
   });
@@ -615,12 +673,12 @@ describe("next actions for the patients a reply is about", () => {
       expect(hasClass(buttons, "patientActions")).toBe(true);
       expect(buttons.children).toHaveLength(2);
     }
-    for (const a of anchors(screen)) {
+    for (const a of controls(screen)) {
       expect(textOf(a)).toBe("");
       expect(a.props.title).toBe(a.props["aria-label"]); // the same words in the tooltip
       expect(within(a).some((n) => n.type === "svg" && n.props["aria-hidden"] === true)).toBe(true);
     }
-    expect(anchors(screen).map((a) => a.props["aria-label"])).toContain("לדף של מטופל5 דמו");
+    expect(controls(screen).map((a) => a.props["aria-label"])).toContain("לדף של מטופל5 דמו");
   });
 
   it("styles the rows with logical properties only", () => {
@@ -629,14 +687,17 @@ describe("next actions for the patients a reply is about", () => {
     expect(block).not.toMatch(/\b(left|right)\b/);
   });
 
-  it("asks the patient page for a brief only when the brief action is clicked", async () => {
+  it("writes a brief only when the brief button is clicked, and leaves the patient page no request", async () => {
     const screen = await ask({ patients: [NOA] });
-    const [page, prepare] = anchors(screen);
+    const [page] = controls(screen);
     click(page);
-    expect(takeBriefRequest("patient-1")).toBeNull();
-    click(prepare);
-    expect(takeBriefRequest("patient-1")).toBe("create");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    answer(BRIEF);
+    screen.click("הכנת תקציר לנועה דמו");
+    await vi.waitFor(() => expect(screen.text()).toContain("SENTENCE-ONE"));
+    expect(fetchMock.mock.calls[1][0]).toBe("http://ai.test:8003/patients/patient-1/brief");
+    expect(takeBriefRequest("patient-1")).toBeNull();
+    expect(messages(screen)).toHaveLength(3); // the question, the reply, the brief
   });
 
   it("offers nothing for the patient whose brief is attached to the reply", async () => {
@@ -767,15 +828,120 @@ const composerCss = () => readFileSync(new URL("../../../components/Composer.mod
 const assistantCss = () => readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
 
 describe("the chat header", () => {
-  // Named: the mark, the name as the h1, a tagline, and the unsaved notice as a small muted line.
-  it("test_header_has_the_round_mark_the_name_the_tagline_and_the_unsaved_notice", async () => {
-    const html = renderToStaticMarkup(await Page());
+  // Named: one compact row with the mark and the name as the h1; the notice appears once.
+  it("test_header_of_an_empty_chat_has_the_mark_and_the_name_and_one_notice", async () => {
+    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER} checkTimeoutMs={1000}>{await Page()}</ConversationProvider>);
     expect(html).toContain("<h1>Togepy</h1>");
-    expect(html).toContain("העוזר האישי של הקליניקה");
+    expect(html).not.toContain("העוזר האישי של הקליניקה");
     expect(html).toContain('width="40"');
+    expect(html).not.toContain(">השיחה לא נשמרת</p>"); // the empty chat says it in full instead
     expect(html.indexOf("<svg")).toBeLessThan(html.indexOf("<h1>"));
-    expect(html).toContain("השיחה לא נשמרת: יציאה מהמסך מוחקת אותה.");
+    expect(html).toContain("השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה.");
     expect(assistantCss()).toMatch(/\.notice \{[^}]*color: var\(--stone\);[^}]*font-size: var\(--text-sm\)/);
+  });
+});
+
+describe("room for the conversation", () => {
+  it("test_the_ready_questions_are_one_sideways_row_at_every_size", () => {
+    const always = assistantCss().split("@container")[0];
+    expect(always).toMatch(/\.chat \.questions \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/);
+    expect(always).toMatch(/\.chat \.questions > button \{[^}]*flex: none;/);
+  });
+
+  it("brings a chip reached by keyboard into view, and leaves a tapped one where it is", () => {
+    const group = open().nodes().find((n) => n.props.role === "group")!;
+    const moved = vi.fn();
+    const focus = (keyboard: boolean) =>
+      (group.props.onFocus as (event: unknown) => void)({ target: { matches: () => keyboard, scrollIntoView: moved } });
+    focus(false);
+    expect(moved).not.toHaveBeenCalled();
+    focus(true);
+    expect(moved).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  });
+
+  it("says when the conversation is deleted in the empty state only", async () => {
+    const full = "רענון הדף או יציאה מהמערכת מוחקים אותה";
+    answer(reply());
+    const screen = open();
+    expect(screen.nodes().map(textOf).join()).toContain(full);
+    await send(screen, "שאלה");
+    expect(screen.nodes().filter((n) => n.type === "section").map(textOf).join()).not.toContain(full);
+  });
+});
+
+describe("the notice appears once", () => {
+  const texts = (screen: Screen) => screen.nodes().filter((n) => n.type === "p").map(textOf).filter((t) => t.startsWith("השיחה לא נשמרת"));
+  it("in full in an empty chat, and only short once something was said", async () => {
+    answer(reply());
+    const screen = mount(
+      <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
+        <UnsavedNote />
+        <AssistantChat maxMessages={12} owner={OWNER} />
+      </ConversationProvider>,
+    );
+    expect(texts(screen)).toEqual(["השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה."]);
+    await send(screen, "שאלה");
+    expect(texts(screen)).toEqual(["השיחה לא נשמרת"]);
+    expect(readFileSync(new URL("./ChatHeader.tsx", import.meta.url), "utf8")).toContain("<UnsavedNote />");
+  });
+});
+
+describe("scrolling the chat window", () => {
+  const box = (over: object = {}) => ({ scrollTop: 500, scrollHeight: 800, clientHeight: 300, clientWidth: 350, ...over });
+  const scroller = (screen: Screen) => screen.nodes().find((n) => n.props.onScroll)!;
+  const scrolled = (screen: Screen, target: object) => (scroller(screen).props.onScroll as (e: object) => void)({ currentTarget: target });
+  const LATEST = "מעבר להודעה האחרונה";
+
+  it("shows the arrow after a scroll up, and not for a scroll the window's new size caused", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    scrolled(screen, box());
+    const smaller = box({ clientHeight: 150 });
+    scrolled(screen, smaller);
+    expect(screen.find(LATEST)).toBeUndefined();
+    expect(smaller.scrollTop).toBe(800); // back to the end
+    scrolled(screen, box({ clientHeight: 150, scrollTop: 100 }));
+    expect(screen.find(LATEST)).toBeDefined();
+  });
+
+  it("keeps what is positioned inside the window from stretching the page", () => {
+    expect(assistantCss()).toMatch(/\.scroller \{[^}]*position: relative;/);
+  });
+
+  it("keeps the arrow out of the window, beside the ready questions, so it covers nothing", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    scrolled(screen, box());
+    scrolled(screen, box({ scrollTop: 0 }));
+    const tray = screen.nodes().find((n) => String(n.props.className).includes("tray"))!;
+    expect(within(tray).some((n) => n.props["aria-label"] === LATEST)).toBe(true);
+    expect(assistantCss()).not.toMatch(/\.latest \{[^}]*position: absolute/);
+  });
+
+  it("lets a mouse wheel move the ready questions sideways, only when they overflow", () => {
+    const group = () => open().nodes().find((n) => n.props.role === "group")!;
+    const wheel = (row: object) => (group().props.onWheel as (e: object) => void)({ currentTarget: row, deltaY: 100, deltaMode: 0 });
+    const wide = { scrollWidth: 600, clientWidth: 300, scrollLeft: 0 };
+    wheel(wide);
+    expect(wide.scrollLeft).toBe(-100); // right to left: further along is negative
+    const fits = { scrollWidth: 300, clientWidth: 300, scrollLeft: 0 };
+    wheel(fits);
+    expect(fits.scrollLeft).toBe(0);
+    expect(assistantCss()).toMatch(/@media \(hover: none\) and \(pointer: coarse\) \{[^@]*scrollbar-width: none;/);
+  });
+
+  it("gives a brief the Togepy mark, also after another answer", async () => {
+    answer(reply({ patients: [{ patient_id: "patient-1", display_name: "נועה דמו" }] }));
+    const screen = open();
+    await send(screen, "מי הבא?");
+    answer(BRIEF);
+    screen.click("הכנת תקציר לנועה דמו");
+    await vi.waitFor(() => expect(messages(screen)).toHaveLength(3));
+    const brief = messages(screen).at(-1)!;
+    expect(within(brief).some((n) => String(n.props.className).includes("markSpace"))).toBe(false);
+    expect(within(brief).some((n) => n.type === "svg" && n.props.width === 40)).toBe(true);
   });
 });
 
@@ -881,7 +1047,7 @@ describe("the messages as bubbles", () => {
     expect(text).toContain(LABEL); // the caution box
     expect(text).not.toContain(SAVE); // the brief is only shown: nothing saves it as a summary
     for (const name of ["לדף המטופל/ת", "לדף של יוסי", "הכנת תקציר ליוסי"]) {
-      expect(inside.some((n) => n.type === "a" && (textOf(n) === name || n.props["aria-label"]?.toString().startsWith(name)))).toBe(true);
+      expect(inside.some((n) => (n.type === "a" || n.type === "button") && (textOf(n) === name || n.props["aria-label"]?.toString().startsWith(name)))).toBe(true);
     }
     // A bubble with a brief takes the full width.
     expect(hasClass(bubble, "wide")).toBe(true);
@@ -897,8 +1063,8 @@ describe("the messages as bubbles", () => {
 });
 
 describe("the composer", () => {
-  // Named: one row, a hidden label and a round send button.
-  it("test_composer_is_one_row_with_a_hidden_label_and_a_round_send_button", () => {
+  // Named: a hidden label and an icon-only send button.
+  it("test_composer_has_a_hidden_label_and_an_icon_only_send_button", () => {
     const screen = open();
     const area = input(screen);
     const label = screen.nodes().find((n) => n.type === "label")!;
@@ -913,23 +1079,24 @@ describe("the composer", () => {
     // The composer is the shared Composer now: a full-width field, then a row of buttons (decision 38(d) replaced).
     const composer = composerCss();
     expect(css).toMatch(/\.compose \{[^}]*margin-block-start/);
-    expect(composer).toMatch(/\.actions \{[^}]*display: flex[^}]*justify-content: flex-end/);
-    expect(sendCss()).toMatch(/\.send \{[^}]*border-radius: 50%/);
+    expect(composer).toMatch(/\.actions \{[^}]*display: flex[^}]*justify-content: flex-start/);
     expect(composer).toMatch(/\.area \{[^}]*inline-size: 100%[^}]*max-block-size/); // about five rows, then it scrolls
   });
 
-  it("points the send icon to the inline end, which is the left in right-to-left", () => {
-    expect(sendCss()).toMatch(/\.icon \{[^}]*transform: scaleX\(-1\)/);
+  it("draws send as an up arrow, which no reading direction flips", () => {
+    expect(readFileSync(new URL("../../../components/SendButton.tsx", import.meta.url), "utf8")).toContain('d="M12 19V5M5 12l7-7 7 7"');
+    expect(sendCss()).not.toContain("scaleX");
   });
 
-  it("shows a small spinner in the send button while waiting", async () => {
+  it("turns the send button off while waiting, with no spinner in it", async () => {
     let respond!: (response: Response) => void;
     fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
     const screen = open();
     expect(within(screen.find(SEND)!).some((n) => n.type === "i")).toBe(false);
     type(screen, "שאלה");
     screen.click(SEND);
-    expect(within(screen.find(SEND)!).filter((n) => n.type === "i")).toHaveLength(12);
+    expect(within(screen.find(SEND)!).some((n) => n.type === "i")).toBe(false);
+    expect(screen.find(SEND)!.props.disabled).toBe(true);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     respond(jsonResponse(reply()));
     await done(screen);
@@ -965,12 +1132,12 @@ describe("dictation in the chat", () => {
     return screen;
   };
 
-  it("test_chat_composer_is_a_full_width_field_then_the_mic_and_send_row", () => {
+  it("test_chat_composer_is_a_full_width_field_then_the_send_and_mic_row", () => {
     const screen = supported();
     const box = screen.nodes().find((n) => hasClass(n, "compose"))!;
     const parts = box.children.filter((c): c is ReturnType<Screen["nodes"]>[number] => typeof c !== "string");
     expect(parts.map((part) => part.type)).toEqual(["textarea", "div"]);
-    expect(parts[1].children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([MIC, SEND]);
+    expect(parts[1].children.map((c) => (typeof c === "string" ? c : c.props["aria-label"]))).toEqual([SEND, MIC]);
     expect(screen.nodes().find((n) => n.props.role === "group" && n.props["aria-label"] === "שאלות מוכנות")).toBeDefined(); // the chips are as before
   });
 
@@ -992,7 +1159,11 @@ describe("dictation in the chat", () => {
     screen.click(FINISH);
     expect(input(screen).props.value).toBe("שלום עולם");
     expect(fetchMock).not.toHaveBeenCalled(); // dictation never sends
+    // A tap right after the check is ignored (Composer.test): this one comes after the words were read.
+    const later = Date.now() + 600;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
     screen.click(SEND);
+    clock.mockRestore();
     await done(screen);
     expect(sent().messages).toEqual([{ role: "user", content: "שלום עולם" }]);
   });
@@ -1105,13 +1276,13 @@ describe("links for meetings without a summary", () => {
   ];
   const writeLinks = (screen: Screen) => screen.nodes().filter((n) => n.type === "a" && textOf(n) === "כתוב סיכום");
 
-  it("test_links_open_the_new_summary_page_of_each_meeting_in_a_new_tab", async () => {
+  it("test_links_open_the_new_summary_page_of_each_meeting_in_the_same_tab", async () => {
     answer(reply({ missing_summaries: ITEMS }));
     const screen = open();
     await send(screen, "כמה פגישות בלי סיכום?");
-    expect(writeLinks(screen).map((a) => [a.props.href, a.props.target, a.props.rel, a.props["aria-label"]])).toEqual([
-      ["/therapist/patients/patient-1/new?appointment=2026-12-07T07%3A00%3A00Z", "_blank", "noopener", "כתוב סיכום לדנה דמיונית, יום שני, 07.12, 09:00 (בלשונית חדשה)"],
-      ["/therapist/patients/patient-2/new?appointment=2026-12-08T08%3A00%3A00Z", "_blank", "noopener", "כתוב סיכום ליואב דמיוני, יום שלישי, 08.12, 10:00 (בלשונית חדשה)"],
+    expect(writeLinks(screen).map((a) => [a.props.href, a.props.target, a.props.prefetch, a.props["aria-label"]])).toEqual([
+      ["/therapist/patients/patient-1/new?appointment=2026-12-07T07%3A00%3A00Z", undefined, false, "כתוב סיכום לדנה דמיונית, יום שני, 07.12, 09:00"],
+      ["/therapist/patients/patient-2/new?appointment=2026-12-08T08%3A00%3A00Z", undefined, false, "כתוב סיכום ליואב דמיוני, יום שלישי, 08.12, 10:00"],
     ]);
     // A link, not a chat message: nothing more is sent, and there is no "write a summary" button.
     expect(screen.nodes().filter((n) => n.type === "button" && textOf(n) === "כתוב סיכום")).toEqual([]);
@@ -1180,4 +1351,226 @@ describe("the chat styles", () => {
       expect(css).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right)\s*:/m);
     }
   });
+});
+
+describe("a conversation that outlives the screen", () => {
+  const NOA = { patient_id: "patient-1", display_name: "נועה דמו" };
+  const BRIEF_BUTTON = "הכנת תקציר לנועה דמו";
+  const NEW_CHAT = "שיחה חדשה";
+  const withPatient = async () => {
+    answer(reply({ patients: [NOA] }));
+    const screen = open();
+    await send(screen, "מי הבא?");
+    return screen;
+  };
+
+  it("test_no_link_in_an_answer_opens_a_new_tab", async () => {
+    answer(
+      reply({
+        patient_id: "patient-1",
+        brief: BRIEF,
+        patients: [NOA, { patient_id: "patient-2", display_name: "איתי דמו" }],
+        missing_summaries: [{ patient_name: "נועה דמו", when: "יום ב", patient_id: "patient-1", slot_id: "2026-12-07T07:00:00Z" }],
+      }),
+    );
+    const screen = open();
+    await send(screen, "סיכום ותקציר");
+    const links = screen.nodes().filter((n) => n.type === "a");
+    expect(links.length).toBeGreaterThanOrEqual(5);
+    expect(links.filter((a) => a.props.target || a.props.prefetch !== false)).toEqual([]);
+  });
+
+  it("test_new_chat_looks_like_a_secondary_button_not_a_link", async () => {
+    const screen = await withPatient();
+    const classes = String(screen.find(NEW_CHAT)!.props.className);
+    expect(classes).toMatch(/secondary/);
+    expect(classes).not.toMatch(/quiet/);
+  });
+
+  it("test_the_room_of_a_missing_mark_is_as_wide_as_the_mark", () => {
+    expect(readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8")).toMatch(/\.markSpace \{[^}]*inline-size: 40px;/);
+  });
+
+  it("test_only_the_newest_reply_blinks", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "ראשונה");
+    await send(screen, "שנייה");
+    const blinking = messages(screen)
+      .filter((m) => m.props["data-role"] === "assistant")
+      .map((m) => within(m).some((n) => n.type === "svg" && /blink/.test(String(n.props.className))));
+    expect(blinking).toEqual([false, true]);
+  });
+
+  it("test_ready_questions_stay_visible_in_a_chat_with_messages", async () => {
+    answer(reply());
+    const screen = open();
+    await send(screen, "שאלה");
+    for (const question of READY_QUESTIONS) expect(screen.find(question)).toBeDefined();
+  });
+
+  it("offers a new chat only once there is something to clear, and it clears", async () => {
+    answer(reply());
+    const screen = open();
+    expect(screen.find(NEW_CHAT)).toBeUndefined();
+    await send(screen, "שאלה");
+    screen.click(NEW_CHAT);
+    expect(messages(screen)).toEqual([]);
+    expect(screen.find(NEW_CHAT)).toBeUndefined();
+  });
+
+  it("test_another_therapist_on_the_screen_sees_an_empty_conversation", async () => {
+    answer(reply());
+    // One provider all along: what is held in it has to go, not only what a new one would not have.
+    let owner = OWNER;
+    const Chat = () => <AssistantChat maxMessages={12} owner={owner} />;
+    const screen = mount(
+      <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
+        <Chat />
+      </ConversationProvider>,
+    );
+    await send(screen, "שאלה");
+    type(screen, "טיוטה");
+    expect(messages(screen)).toHaveLength(2);
+    owner = "therapist-other";
+    expect(messages(screen)).toEqual([]);
+    expect(input(screen).props.value).toBe("");
+  });
+
+  it("test_leaving_the_therapist_layout_closes_the_conversation_and_strict_mode_does_not", async () => {
+    answer(reply());
+    const screen = open();
+    screen.nodes();
+    flushEffects();
+    strictRemount();
+    await Promise.resolve();
+    await send(screen, "שאלה");
+    expect(messages(screen)).toHaveLength(2); // still open
+    unmount();
+    await Promise.resolve();
+    expect(messages(screen)).toEqual([]);
+    type(screen, "עוד");
+    screen.click(SEND);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_the_layout_gives_each_therapist_a_provider_of_their_own", async () => {
+    const { default: Layout } = await import("../layout");
+    const first = await Layout({ children: null });
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    const second = await Layout({ children: null });
+    expect([first, second].map((e) => [e.type, e.key, (e.props as { owner: string }).owner])).toEqual([
+      [ConversationProvider, OWNER, OWNER],
+      [ConversationProvider, "therapist-other", "therapist-other"],
+    ]);
+  });
+
+  it.each([
+    ["answers 500", async () => new Response(null, { status: 500 })],
+    ["never answers", (_: string, init: RequestInit) => new Promise<Response>((_yes, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)))],
+  ])("test_a_session_check_that_%s_is_not_a_logout_and_frees_the_lock", async (_, check) => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    fetchMock.mockImplementation(check);
+    cookies.mockImplementationOnce(async () => {
+      throw new Error("An unexpected response was received from the server.");
+    });
+    const screen = mount(
+      <ConversationProvider owner={OWNER} checkTimeoutMs={30}>
+        <NewChatButton />
+        <AssistantChat maxMessages={12} owner={OWNER} />
+      </ConversationProvider>,
+    );
+    await send(screen, "שאלה");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/session"]);
+    expect(replace).not.toHaveBeenCalled();
+    expect(alertText(screen)).toBe(FAILED);
+    expect(input(screen).props.value).toBe("שאלה");
+    expect(screen.find(SEND)!.props.disabled).toBeFalsy();
+  });
+
+  it("test_an_expired_session_goes_from_the_chat_to_login", async () => {
+    const screen = await withPatient();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    answer({}, 401);
+    type(screen, "עוד");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(messages(screen)).toEqual([]);
+  });
+
+  it("sends nothing for a therapist who is not the conversation's", async () => {
+    expect(await sendMessageAction([{ role: "user", content: "שאלה" }], undefined, "therapist-other")).toEqual({ ok: false, changed: true, owner: OWNER });
+    expect(await createChatBriefAction("patient-1", "therapist-other")).toEqual({ ok: false, changed: true, owner: OWNER });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["message", (screen: Screen) => (type(screen, "עוד"), screen.click(SEND))],
+    ["brief", (screen: Screen) => screen.click(BRIEF_BUTTON)],
+  ])("test_new_chat_is_disabled_while_a_%s_is_pending", async (_, start) => {
+    const screen = await withPatient();
+    expect(screen.find(NEW_CHAT)!.props.disabled).toBeFalsy();
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    start(screen);
+    expect(screen.find(NEW_CHAT)!.props.disabled).toBe(true);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    respond(jsonResponse(reply()));
+    await vi.waitFor(() => expect(screen.find(NEW_CHAT)!.props.disabled).toBeFalsy());
+  });
+
+  it("test_a_logout_in_another_tab_removes_the_conversation_at_the_next_message_and_loads_login", async () => {
+    const screen = await withPatient();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    token = "";
+    // As in the app: the proxy turns the action away, and the session route says why.
+    cookies.mockImplementationOnce(async () => {
+      throw new Error("An unexpected response was received from the server.");
+    });
+    fetchMock.mockImplementation(async (_, init) => sessionRoute(new Request("http://localhost/session", init)));
+    type(screen, "עוד שאלה");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(messages(screen)).toEqual([]);
+    expect(input(screen).props.value).toBe("");
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe("/session");
+  });
+
+  it("asks for a brief once for repeated clicks, with dots and the other buttons off", async () => {
+    const screen = await withPatient();
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const onClick = screen.find(BRIEF_BUTTON)!.props.onClick as () => void;
+    onClick();
+    onClick();
+    expect(screen.find(BRIEF_BUTTON)!.props.disabled).toBe(true);
+    expect(statusText(screen)).toBe("העוזר חושב");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    respond(jsonResponse(BRIEF));
+    await vi.waitFor(() => expect(screen.find(BRIEF_BUTTON)?.props.disabled ?? false).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.find(SAVE)).toBeUndefined();
+  });
+
+  it.each([502, 504])("shows the chat's own message when the brief fails with %i, never a refresh request", async (status) => {
+    const screen = await withPatient();
+    type(screen, "טיוטה");
+    answer({}, status);
+    screen.click(BRIEF_BUTTON);
+    await vi.waitFor(() => expect(alertText(screen)).toBe(FAILED));
+    expect(alertText(screen)).not.toContain("רעננו");
+    expect(messages(screen)).toHaveLength(2);
+    expect(input(screen).props.value).toBe("טיוטה");
+  });
+
+  it("shows the existing text for a patient without enough information", async () => {
+    const screen = await withPatient();
+    answer({ ...BRIEF, status: "not_enough_information", record_sentences: [], suggestions: [] });
+    screen.click(BRIEF_BUTTON);
+    await vi.waitFor(() => expect(screen.text()).toContain("אין מספיק מידע ברשומות"));
+  });
+
 });
