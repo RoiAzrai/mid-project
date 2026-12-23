@@ -13,7 +13,7 @@ export function NewChatButton() {
   const { turns, waiting } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
   if (turns.length === 0 && !waiting) return null;
   return (
-    <Button variant="secondary" className={styles.newChat} onClick={conversation.reset}>
+    <Button variant="secondary" className={styles.newChat} onClick={conversation.reset} disabled={waiting}>
       {ASSISTANT_MESSAGES.newChat}
     </Button>
   );

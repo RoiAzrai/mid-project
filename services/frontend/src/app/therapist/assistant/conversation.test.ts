@@ -42,9 +42,11 @@ function setup() {
   const rethrow = (error: unknown) => {
     if (error instanceof Redirect) throw error;
   };
-  const chat = createConversation({ owner: "therapist-a", send, brief, rethrow, onRedirect });
+  const signedOut = vi.fn(async () => false);
+  const leave = vi.fn();
+  const chat = createConversation({ owner: "therapist-a", send, brief, rethrow, onRedirect, signedOut, leave });
   made.push(chat);
-  return { chat, send, brief, sends, briefs, onRedirect };
+  return { chat, send, brief, sends, briefs, onRedirect, signedOut, leave };
 }
 const reply = async (d: { resolve: (v: unknown) => void }, text: string) => {
   d.resolve({ ok: true, answer: answer(text) });
@@ -238,6 +240,47 @@ describe("clearing", () => {
     await tick();
     expect(chat.getState()).toEqual(empty);
     expect(onRedirect).toHaveBeenCalledWith(redirect);
+  });
+});
+
+describe("a session that ended without a redirect (the proxy, or a logout in another tab)", () => {
+  it.each([
+    ["message", (chat: ReturnType<typeof createConversation>) => chat.send("עוד שאלה", 12), "sends"],
+    ["brief", (chat: ReturnType<typeof createConversation>) => chat.brief("patient-1", "נועה"), "briefs"],
+  ] as const)("test_a_failed_%s_with_no_session_clears_everything_and_leaves", async (_, start, list) => {
+    const s = setup();
+    s.chat.send("שאלה", 12);
+    await reply(s.sends[0], "תשובה");
+    s.chat.setDraft("טיוטה");
+    s.signedOut.mockResolvedValue(true);
+    start(s.chat);
+    s[list][s[list].length - 1].reject(new Error("unexpected response"));
+    await tick();
+    expect(s.chat.getState()).toEqual(empty);
+    expect(s.leave).toHaveBeenCalledTimes(1);
+    s.chat.send("אחרי", 12);
+    expect(s.chat.getState()).toEqual(empty);
+  });
+
+  it("keeps the conversation when the request failed and the session is still there", async () => {
+    const { chat, sends, leave, signedOut } = setup();
+    chat.send("שאלה", 12);
+    sends[0].reject(new Error("network"));
+    await tick();
+    expect(signedOut).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+    expect(chat.getState()).toMatchObject({ draft: "שאלה", waiting: false, error: ASSISTANT_MESSAGES.failed });
+  });
+
+  it("can be asked from outside, and asks nothing when there is nothing to clear", async () => {
+    const { chat, leave, signedOut } = setup();
+    signedOut.mockResolvedValue(true);
+    await chat.verify();
+    expect(signedOut).not.toHaveBeenCalled();
+    chat.setDraft("טיוטה");
+    await chat.verify();
+    expect(chat.getState()).toEqual(empty);
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 });
 

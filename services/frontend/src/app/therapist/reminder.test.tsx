@@ -108,7 +108,12 @@ const wait = async (minutes = 0) => {
 };
 /** A page load: mounts the card and lets the first check finish. */
 async function open() {
-  const screen = mount(<SessionReminder />);
+  // As in the therapist layout: the card reaches the conversation.
+  const screen = mount(
+    <ConversationProvider owner="therapist-demo">
+      <SessionReminder />
+    </ConversationProvider>,
+  );
   screen.nodes();
   flushEffects();
   await wait();
@@ -437,6 +442,24 @@ describe("the brief button on the chat screen", () => {
     return screen;
   }
   const turns = () => conversation.getState().turns;
+
+  it.each([
+    ["on the chat screen", "/therapist/assistant", 1],
+    ["on another screen, which may hold typed text", "/therapist/patients", 0],
+  ])("when the check fails with the session gone, %s", async (_, at, left) => {
+    pathname = at;
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url === "/session" ? new Response(null, { status: 401 }) : base(url, init)));
+    await openInChat();
+    conversation.setDraft("טיוטה");
+    refused = true;
+    await wait(1);
+    expect(replace).toHaveBeenCalledTimes(left);
+    expect(conversation.getState().draft).toBe(left ? "" : "טיוטה");
+    fetchMock.mockImplementation(base);
+  });
 
   it("is a button, not a link to a new tab", async () => {
     const screen = await openInChat();

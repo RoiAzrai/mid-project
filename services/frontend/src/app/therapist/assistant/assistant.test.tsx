@@ -23,7 +23,8 @@ vi.mock("react", async (original) => {
   mini.outside.useContext = actual.useContext; // the static renders of the page
   return { ...actual, ...mini.hooks };
 });
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ name: "tb_session", value: token }) }) }));
+const cookies = vi.fn(async () => ({ get: () => (token ? { name: "tb_session", value: token } : undefined) }));
+vi.mock("next/headers", () => ({ cookies: () => cookies() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   redirect: (url: string) => {
@@ -41,6 +42,7 @@ const { AssistantChat } = await import("./AssistantChat");
 const { ConversationProvider } = await import("./ConversationProvider");
 const { NewChatButton, UnsavedNote } = await import("./NewChatButton");
 const { sendMessageAction, createChatBriefAction } = await import("./actions");
+const { GET: sessionRoute } = await import("../../session/route");
 const { default: Page } = await import("./page");
 
 const AI = "http://ai.test:8003/assistant/messages";
@@ -1392,6 +1394,39 @@ describe("a conversation that outlives the screen", () => {
     expect(await sendMessageAction([{ role: "user", content: "שאלה" }], undefined, "therapist-other")).toEqual({ ok: false, changed: true, owner: OWNER });
     expect(await createChatBriefAction("patient-1", "therapist-other")).toEqual({ ok: false, changed: true, owner: OWNER });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["message", (screen: Screen) => (type(screen, "עוד"), screen.click(SEND))],
+    ["brief", (screen: Screen) => screen.click(BRIEF_BUTTON)],
+  ])("test_new_chat_is_disabled_while_a_%s_is_pending", async (_, start) => {
+    const screen = await withPatient();
+    expect(screen.find(NEW_CHAT)!.props.disabled).toBeFalsy();
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    start(screen);
+    expect(screen.find(NEW_CHAT)!.props.disabled).toBe(true);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    respond(jsonResponse(reply()));
+    await vi.waitFor(() => expect(screen.find(NEW_CHAT)!.props.disabled).toBeFalsy());
+  });
+
+  it("test_a_logout_in_another_tab_removes_the_conversation_at_the_next_message_and_loads_login", async () => {
+    const screen = await withPatient();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    token = "";
+    // As in the app: the proxy turns the action away, and the session route says why.
+    cookies.mockImplementationOnce(async () => {
+      throw new Error("An unexpected response was received from the server.");
+    });
+    fetchMock.mockImplementation(async () => sessionRoute());
+    type(screen, "עוד שאלה");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(messages(screen)).toEqual([]);
+    expect(input(screen).props.value).toBe("");
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe("/session");
   });
 
   it("asks for a brief once for repeated clicks, with dots and the other buttons off", async () => {

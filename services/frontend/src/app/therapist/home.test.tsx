@@ -215,6 +215,16 @@ describe("the therapist home", () => {
       expect(urls).toContain("http://appointments.test:8001/slots?from=2026-12-07T06:00:00Z");
     });
 
+    // A plain link loads the whole app again, and the conversation held in memory would be gone.
+    it("test_the_brief_card_moves_inside_the_app_and_never_reloads_it", async () => {
+      const { default: Link } = await import("next/link");
+      const { NextSessionCard } = await import("./NextSessionCard");
+      const tree = NextSessionCard({ patientId: "patient-1", name: "נועה דמו", day: "היום", time: "11:00", hasBrief: false });
+      const link = [tree.props.children].flat().find((child) => child.props.href);
+      expect(link.type).toBe(Link);
+      expect(link.props.href).toBe("/therapist/patients/patient-1");
+    });
+
     it("offers to show the brief when one is saved", async () => {
       withBrief([slot("2026-12-08T09:00:00Z")], true);
       expect(card(await render())).toContain(">הצגת התקציר</a>");

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/Button";
 import buttonStyles from "../../components/Button.module.css";
@@ -41,6 +41,10 @@ export function SessionReminder() {
   const [session, setSession] = useState<NextSession | null>(null);
   const [now, setNow] = useState(0);
   const inChat = usePathname() === "/therapist/assistant";
+  const conversation = useConversation();
+  /** For the check below, which is set up once. */
+  const onChat = useRef(inChat);
+  onChat.current = inChat;
   /** Appointments whose brief this card put in the chat. Held here, in the therapist layout: it outlives the
    * screens and "new chat", and a reload forgets it. */
   const [written, setWritten] = useState<string[]>([]);
@@ -62,7 +66,11 @@ export function SessionReminder() {
           setNow(Date.now());
         })
         // The request itself failed, which is also how an expired session looks: hide, and ask again.
-        .catch(() => setSession(null))
+        .catch(() => {
+          setSession(null);
+          // In the chat, patient text is on the screen. Elsewhere nothing is left: typed input could be lost.
+          if (onChat.current) void conversation.verify();
+        })
         .finally(() => {
           checking = false;
         });

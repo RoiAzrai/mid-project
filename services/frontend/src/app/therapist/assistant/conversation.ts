@@ -20,6 +20,10 @@ type Deps = {
   /** Throws a redirect on, as Next's unstable_rethrow does; returns for any other failure. */
   rethrow: (failure: unknown) => void;
   onRedirect: (redirect: unknown) => void;
+  /** True only when the server says this browser holds no therapist session. */
+  signedOut: () => Promise<boolean>;
+  /** A full load of /login. */
+  leave: () => void;
 };
 
 export type Conversation = ReturnType<typeof createConversation>;
@@ -73,6 +77,16 @@ export function createConversation(deps: Deps) {
     letGo();
   }
 
+  /** A request failed. If the session is gone, nothing may stay on the screen, and /login is loaded. */
+  async function leftSignedOut() {
+    if (!(await deps.signedOut()) || closed) return false;
+    clear();
+    closed = true;
+    set({});
+    deps.leave();
+    return true;
+  }
+
   /** One request at a time, for messages and briefs alike. `failed` puts the screen back. */
   function run<Value extends object>(work: () => Promise<({ ok: true } & Value) | Refused>, done: (value: Value) => void, failed: (message: string) => void) {
     const mine = generation;
@@ -91,7 +105,7 @@ export function createConversation(deps: Deps) {
         }
         failed(result.message);
       })
-      .catch((failure) => {
+      .catch(async (failure) => {
         if (closed) return;
         try {
           deps.rethrow(failure);
@@ -101,6 +115,7 @@ export function createConversation(deps: Deps) {
           set({});
           return deps.onRedirect(redirect);
         }
+        if (await leftSignedOut()) return;
         if (!stale()) failed(ASSISTANT_MESSAGES.failed);
       })
       .finally(() => {
@@ -173,6 +188,11 @@ export function createConversation(deps: Deps) {
     reset() {
       clear();
       set({});
+    },
+    /** A request of the layout failed (the reminder's check). Asks only when there is something to clear. */
+    async verify() {
+      if (closed || (state.turns.length === 0 && !state.draft && !state.waiting)) return;
+      await leftSignedOut();
     },
     /** The chat screen says who is logged in: another therapist gets an empty conversation. */
     claim(next: string) {

@@ -22,6 +22,16 @@ export function ConversationProvider({ owner, children }: { owner: string; child
         startTransition(() => {
           throw redirect;
         }),
+      // The proxy refuses an action with no session before it runs: no redirect arrives, so ask.
+      // A check that fails says nothing about the session: the conversation stays.
+      signedOut: async () => {
+        try {
+          return (await fetch("/session", { cache: "no-store" })).status === 401;
+        } catch {
+          return false;
+        }
+      },
+      leave: () => window.location.replace("/login"),
     }),
   );
   // React's strict mode runs the cleanup and the effect again at once: only a real unmount closes.
