@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signToken } from "../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../test/env";
-import { flushEffects, mount, textOf } from "../../test/mini-react";
+import { flushEffects, mount, textOf, unmount } from "../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 let token: string | undefined = therapist;
@@ -27,7 +27,9 @@ let pathname = "/therapist";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   usePathname: () => pathname,
-  unstable_rethrow: () => undefined,
+  unstable_rethrow: (error: unknown) => {
+    if (error instanceof Redirect) throw error;
+  },
   redirect,
 }));
 
@@ -35,6 +37,7 @@ const { SessionReminder } = await import("./SessionReminder");
 const { nextSessionAction } = await import("./reminder-actions");
 const { BriefSection } = await import("./patients/[id]/BriefSection");
 const { putBriefRequest, timeLeftText } = await import("../../lib/reminder");
+const { GET: sessionRoute } = await import("../session/route");
 const { ConversationProvider, useConversation } = await import("./assistant/ConversationProvider");
 
 /** 14:00 in Asia/Jerusalem. */
@@ -110,7 +113,7 @@ const wait = async (minutes = 0) => {
 async function open() {
   // As in the therapist layout: the card reaches the conversation.
   const screen = mount(
-    <ConversationProvider owner="therapist-demo">
+    <ConversationProvider owner="therapist-demo" checkTimeoutMs={1000}>
       <SessionReminder />
     </ConversationProvider>,
   );
@@ -425,13 +428,16 @@ describe("the brief button on the chat screen", () => {
     nameStatus = 200;
     slots = [slot(45)];
     const base = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (url, init) => (url.endsWith("/patients/patient-1") ? jsonResponse(PATIENT, nameStatus) : base(url, init)));
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url === "/session") return sessionRoute(new Request("http://localhost/session", init));
+      return url.endsWith("/patients/patient-1") ? jsonResponse(PATIENT, nameStatus) : base(url, init);
+    });
     return () => void fetchMock.mockImplementation(base);
   });
 
   async function openInChat() {
     const screen = mount(
-      <ConversationProvider owner="therapist-demo">
+      <ConversationProvider owner="therapist-demo" checkTimeoutMs={1000}>
         <Probe />
         <SessionReminder />
       </ConversationProvider>,
@@ -446,19 +452,152 @@ describe("the brief button on the chat screen", () => {
   it.each([
     ["on the chat screen", "/therapist/assistant", 1],
     ["on another screen, which may hold typed text", "/therapist/patients", 0],
-  ])("when the check fails with the session gone, %s", async (_, at, left) => {
+  ])("when the session is gone, the check clears, and leaves only the chat: %s", async (_, at, left) => {
     pathname = at;
     const replace = vi.fn();
-    vi.stubGlobal("window", { location: { replace } });
-    const base = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (url, init) => (url === "/session" ? new Response(null, { status: 401 }) : base(url, init)));
+    vi.stubGlobal("window", { location: { replace, pathname: at } });
     await openInChat();
     conversation.setDraft("טיוטה");
-    refused = true;
+    token = undefined;
+    refused = false;
     await wait(1);
     expect(replace).toHaveBeenCalledTimes(left);
-    expect(conversation.getState().draft).toBe(left ? "" : "טיוטה");
-    fetchMock.mockImplementation(base);
+    expect(conversation.getState().draft).toBe("");
+  });
+
+  it.each([
+    ["on the chat screen", "/therapist/assistant", 1],
+    ["on another screen, which may hold typed text", "/therapist/patients", 0],
+  ])("test_the_check_finds_another_therapist_and_clears_at_once: %s", async (_, at, left) => {
+    pathname = at;
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: at } });
+    const screen = await openInChat();
+    expect(card(screen)).toBeDefined();
+    conversation.setDraft("טיוטה של א");
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
+    fetchMock.mockClear();
+    await wait(1);
+    expect(conversation.getState().draft).toBe("");
+    expect(card(screen)).toBeUndefined();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/session"]); // nothing is read for the one who does not match
+    expect(replace.mock.calls).toEqual(left ? [["/therapist/assistant"]] : []);
+  });
+
+  it("test_on_another_screen_the_button_is_off_while_the_chat_writes_that_patients_brief", async () => {
+    const screen = await openInChat();
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (respond = resolve)));
+    screen.click(PREPARE);
+    pathname = "/therapist";
+    expect(screen.find(PREPARE)!.props.disabled).toBe(true);
+    expect(screen.nodes().some((n) => n.type === "a")).toBe(false);
+    slots = [slot(50, { patient_id: "patient-2" })];
+    await wait(1);
+    expect(prepare(screen).props.href).toBe("/therapist/patients/patient-2"); // another patient's is not held back
+    respond(jsonResponse({}, 500));
+    slots = [slot(45)];
+    await wait(1);
+    expect(prepare(screen).props.href).toBe("/therapist/patients/patient-1"); // it failed: free again
+  });
+
+  describe("when the tab is returned to", () => {
+    let replace: ReturnType<typeof vi.fn>;
+    let win: EventTarget;
+    let doc: EventTarget & { visibilityState: string };
+    beforeEach(() => {
+      replace = vi.fn();
+      win = Object.assign(new EventTarget(), { location: { replace, pathname: "/therapist/assistant" } });
+      doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("window", win);
+      vi.stubGlobal("document", doc);
+    });
+    const checks = () => fetchMock.mock.calls.filter(([url]) => url.includes("/slots")).length;
+    const EVENTS = [
+      ["visibilitychange", () => doc.dispatchEvent(new Event("visibilitychange"))],
+      ["focus", () => win.dispatchEvent(new Event("focus"))],
+    ] as const;
+
+    it.each(EVENTS)("test_another_therapist_is_found_at_once_on_%s", async (_, fire) => {
+      await openInChat();
+      conversation.setDraft("טיוטה של א");
+      token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
+      fire();
+      await wait();
+      expect(conversation.getState().draft).toBe("");
+      expect(replace.mock.calls).toEqual([["/therapist/assistant"]]);
+    });
+
+    const sessions = () => fetchMock.mock.calls.filter(([url]) => url === "/session");
+
+    it("test_the_check_does_not_wait_behind_a_pending_answer_and_that_answer_never_appears", async () => {
+      await openInChat();
+      let respond!: (response: Response) => void;
+      fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (respond = resolve)));
+      conversation.send("שאלה של א", 12);
+      token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
+      EVENTS[1][1]();
+      await wait();
+      expect(turns()).toEqual([]);
+      expect(replace.mock.calls).toEqual([["/therapist/assistant"]]);
+      const [url, init] = sessions()[0];
+      expect(url).toBe("/session"); // the owner is in a header, never in the URL
+      expect(init!.headers).toEqual({ "x-conversation-owner": "therapist-demo" });
+      respond(jsonResponse({ reply: "תשובה של א", patient_id: null, brief: null, handbook_sources: [] }));
+      await wait();
+      expect(turns()).toEqual([]);
+    });
+
+    it("test_the_check_runs_while_the_card_is_still_waiting_for_its_own_action", async () => {
+      await openInChat();
+      const routed = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((url, init) => (url.includes("/slots") ? new Promise<Response>(() => {}) : routed(url, init)));
+      await wait(1); // this minute's action never comes back
+      conversation.setDraft("טיוטה של א");
+      token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
+      EVENTS[1][1]();
+      await wait();
+      expect(conversation.getState().draft).toBe("");
+      fetchMock.mockImplementation(routed);
+    });
+
+    it.each([
+      ["a 500", async () => new Response(null, { status: 500 })],
+      ["a failure", async () => Promise.reject(new Error("timeout"))],
+    ])("keeps the conversation after %s from the check", async (_, answer) => {
+      await openInChat();
+      conversation.setDraft("טיוטה");
+      fetchMock.mockImplementationOnce(answer);
+      EVENTS[1][1]();
+      await wait();
+      expect(sessions()).toHaveLength(1);
+      expect(conversation.getState().draft).toBe("טיוטה");
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("asks once for both events together, not while one is waiting, and keeps one check a minute", async () => {
+      await openInChat();
+      fetchMock.mockClear();
+      for (const [, fire] of EVENTS) fire();
+      await wait();
+      expect(checks()).toBe(1);
+      await wait(1);
+      expect(checks()).toBe(2);
+    });
+
+    it("asks nothing while the tab is hidden, or after the card is gone", async () => {
+      await openInChat();
+      fetchMock.mockClear();
+      doc.visibilityState = "hidden";
+      for (const [, fire] of EVENTS) fire();
+      await wait();
+      expect(checks()).toBe(0);
+      doc.visibilityState = "visible";
+      unmount();
+      for (const [, fire] of EVENTS) fire();
+      await wait();
+      expect(checks()).toBe(0);
+    });
   });
 
   it("is a button, not a link to a new tab", async () => {

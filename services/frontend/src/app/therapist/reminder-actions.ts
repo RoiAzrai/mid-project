@@ -14,18 +14,22 @@ import { isPatientId } from "../../lib/therapist-text";
 import { formatClock, formatDayAndMonth, formatLongDate } from "../../lib/time";
 import { SESSION_COOKIE, settingsFrom, verifyToken } from "../../lib/tokens";
 
-type Result = { ok: true; session: NextSession | null } | { ok: false };
+/** `changed`: another therapist is logged in than the one who asks. */
+type Result = { ok: true; session: NextSession | null } | { ok: false; changed?: undefined } | { ok: false; changed: true; owner: string };
 
 const utcText = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** No card: there is no upcoming appointment, or the session is over. */
 const NONE: Result = { ok: true, session: null };
 
-/** The earliest booked appointment that starts within the reminder time. A started one is skipped. */
-export async function nextSessionAction(): Promise<Result> {
+/** The earliest booked appointment that starts within the reminder time. A started one is skipped. `owner` is
+ * the therapist this tab works for: for another one nothing is read. */
+export async function nextSessionAction(owner?: string): Promise<Result> {
   const config = getConfig();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token || verifyToken(token, settingsFrom(config))?.role !== "therapist") return NONE;
+  const visitor = verifyToken(token, settingsFrom(config));
+  if (!token || visitor?.role !== "therapist") return NONE;
+  if (owner !== undefined && owner !== visitor.therapistId) return { ok: false, changed: true, owner: visitor.therapistId };
   const { APP_TIME_ZONE: timeZone, REMINDER_MINUTES: windowMinutes } = config;
   const now = Date.now();
   try {

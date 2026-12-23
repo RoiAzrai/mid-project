@@ -15,7 +15,9 @@ let store = new Map<string, unknown[]>();
 let slots: unknown[] = [];
 let index = 0;
 let running: Promise<unknown>[] = [];
-let effects: (() => void)[] = [];
+type Effect = () => void | (() => void);
+let effects: Effect[] = [];
+let mounted: { effect: Effect; cleanup: void | (() => void) }[] = [];
 
 function useState<T>(initial: T) {
   const own = slots;
@@ -50,7 +52,7 @@ export const hooks = {
     return useState({ current: initial })[0];
   },
   // Runs on flushEffects(), once per place in the tree (the dependencies are not read).
-  useEffect(effect: () => void) {
+  useEffect(effect: Effect) {
     const [ran, setRan] = useState(false);
     if (ran) return;
     setRan(true);
@@ -70,7 +72,22 @@ export const hooks = {
 export function flushEffects() {
   const pending = effects;
   effects = [];
-  for (const effect of pending) effect();
+  for (const effect of pending) mounted.push({ effect, cleanup: effect() });
+}
+
+/** The tree is gone: every effect that ran is cleaned up. */
+export function unmount() {
+  const gone = mounted;
+  mounted = [];
+  for (const { cleanup } of gone) cleanup?.();
+}
+
+/** What strict mode does right after a mount: each cleanup, then each effect again, at once. */
+export function strictRemount() {
+  const again = mounted;
+  unmount();
+  effects = again.map(({ effect }) => effect);
+  flushEffects();
 }
 
 /** Wait for every transition a click started. */
@@ -111,6 +128,7 @@ export function mount(element: ReactNode) {
   store = new Map();
   running = [];
   effects = [];
+  mounted = [];
   const nodes = () => all(expand(element, "root"));
   const buttons = () => nodes().filter((n) => n.type === "button");
   /** The button with this accessible name: its aria-label, else its text. */

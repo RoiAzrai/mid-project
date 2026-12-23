@@ -18,7 +18,7 @@ import {
   startsGroup,
   type AssistantAnswer,
 } from "../../../lib/assistant";
-import { takeHandoff } from "../../../lib/assistant-handoff";
+import { takeHandoff, takeSwitched } from "../../../lib/assistant-handoff";
 import { SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { useSpeechInput } from "../../../lib/useSpeechInput";
@@ -37,6 +37,8 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
   // Before anything is read: another therapist never sees what was here.
   conversation.claim(owner);
   const { turns, draft, waiting, error } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
+  /** The chat was emptied for this therapist: said until something is asked. */
+  const [switched, setSwitched] = useState(false);
   /** Scrolled up, away from the last line. */
   const [away, setAway] = useState(false);
   /** The chat window: it scrolls, the page does not. */
@@ -108,7 +110,8 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
   // A message from the home page continues this conversation. Taking it clears it, so
   // a second mount (React strict mode), a reload or the back button finds nothing to send.
   useEffect(() => {
-    const first = takeHandoff();
+    const first = takeHandoff(owner);
+    if (takeSwitched()) setSwitched(true);
     if (first) conversation.ask(first.trim(), maxMessages);
   }, []);
 
@@ -137,6 +140,7 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
     conversation.send(content, maxMessages, keep);
   }
 
+  const notice = error ?? (switched && turns.length === 0 && !waiting ? ASSISTANT_MESSAGES.switched : null);
   const newestReply = turns.map((turn) => turn.role).lastIndexOf("assistant");
 
   return (
@@ -185,7 +189,7 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
           {waiting && <Thinking label={ASSISTANT_MESSAGES.thinking} />}
         </div>
       </div>
-      {error && <Alert tone="danger">{error}</Alert>}
+      {notice && <Alert tone="danger">{notice}</Alert>}
       {/* Always there, just above the input. The arrow stands beside them, so it covers no message. */}
       <div className={styles.tray}>
         <ReadyQuestions className={styles.questions} questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />

@@ -1,7 +1,8 @@
+import { unstable_doesMiddlewareMatch as covers } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 import { signToken } from "./lib/tokens";
 import { TEST_ENV, TEST_TOKEN_SETTINGS } from "./test/env";
 
@@ -81,6 +82,13 @@ describe("proxy: screens by role (permissions themselves are enforced by the ser
   it("sends a token signed with another secret to /login", () => {
     const other = signToken({ role: "therapist", therapistId: "x", displayName: "x", previousLoginAt: null }, { ...TEST_TOKEN_SETTINGS, secret: "o".repeat(32) });
     expect(location(visit("/therapist/schedule", other))).toBe("/login");
+  });
+
+  // The chat asks it who is still logged in: turned away to /login, it would answer 200 and never 401.
+  it("test_the_session_check_is_outside_the_proxy", () => {
+    expect(covers({ config, url: "/therapist/assistant" })).toBe(true);
+    expect(covers({ config, url: "/session" })).toBe(false);
+    expect(location(visit("/session"))).toBeNull();
   });
 
   it("does not treat /patients-like paths as the patient area", () => {

@@ -3,27 +3,29 @@
 // clinical text, so it is never written to the browser's storage, a cookie or a server. No React here.
 import { ASSISTANT_MESSAGES, briefReply, MESSAGE_MAX_CHARS, newSessionId, recentMessages, type AssistantAnswer, type ChatMessage } from "../../../lib/assistant";
 import type { BriefView } from "../../../lib/brief";
+import { messageFor } from "../../../lib/messages.he";
 import { holdReload } from "../../../lib/version-reload";
 
 export type Turn = ChatMessage & { answer?: AssistantAnswer };
-export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null };
+/** `briefFor`: the patient whose brief is being written now. */
+export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null; briefFor?: string };
 /** `shown`: how many messages the chat screen has placed. More than that arrived while it was away. */
 export type ScrollPosition = { top: number; atEnd: boolean; shown?: number };
 
-/** `changed`: another therapist is logged in now; `owner` is that therapist. */
-type Refused = { ok: false; message: string } | { ok: false; changed: true; owner: string };
+/** `changed`: another therapist is logged in now; `owner` is that therapist. `expired`: nobody is. */
+type Refused = { ok: false; message: string } | { ok: false; changed: true; owner: string } | { ok: false; expired: true };
 
 type Deps = {
   owner: string;
   send: (messages: ChatMessage[], sessionId: string, owner: string) => Promise<{ ok: true; answer: AssistantAnswer } | Refused>;
   brief: (patientId: string, owner: string, withName?: boolean) => Promise<{ ok: true; brief: BriefView; name?: string } | Refused>;
-  /** Throws a redirect on, as Next's unstable_rethrow does; returns for any other failure. */
-  rethrow: (failure: unknown) => void;
-  onRedirect: (redirect: unknown) => void;
-  /** True only when the server says this browser holds no therapist session. */
-  signedOut: () => Promise<boolean>;
-  /** A full load of /login. */
-  leave: () => void;
+  /** Whose session the server says this browser holds: this therapist's ("mine"), nobody's, or another
+   * therapist's. "unknown": no clear answer, so nothing is done. */
+  session: (owner: string) => Promise<"mine" | "none" | "other" | "unknown">;
+  /** True on the chat screen. Any other screen may hold typed text, so it is never left from here. */
+  onChat: () => boolean;
+  /** A full load: of /login, or of the chat for the therapist who is logged in now. */
+  leave: (to: "login" | "chat") => void;
 };
 
 export type Conversation = ReturnType<typeof createConversation>;
@@ -51,7 +53,8 @@ const START: ScrollPosition = { top: 0, atEnd: true };
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" ").slice(0, MESSAGE_MAX_CHARS);
 
 export function createConversation(deps: Deps) {
-  let owner = deps.owner;
+  // null: another therapist is logged in, and the server's check does not say who. The next chat screen does.
+  let owner: string | null = deps.owner;
   let state = EMPTY;
   let scroll = START;
   let sessionId: string | null = null;
@@ -77,14 +80,42 @@ export function createConversation(deps: Deps) {
     letGo();
   }
 
-  /** A request failed. If the session is gone, nothing may stay on the screen, and /login is loaded. */
-  async function leftSignedOut() {
-    if (!(await deps.signedOut()) || closed) return false;
+  /** The session this belongs to is over: clear, and say why. The chat screen is loaded again in full. Another
+   * screen stays, for what is typed there, and the conversation waits, empty, for `next`. */
+  function end(to: "login" | "chat", error: string, next: string | null = owner) {
     clear();
-    closed = true;
-    set({});
-    deps.leave();
-    return true;
+    const load = deps.onChat();
+    // The owner stays on the chat screen: its page was rendered for the old one, and claim() would clear the notice.
+    if (load) closed = true;
+    else owner = next;
+    set({ error });
+    if (load) deps.leave(to);
+  }
+
+  function switched(next: string | null) {
+    if (!closed && next !== owner) end("chat", ASSISTANT_MESSAGES.switched, next);
+  }
+
+  let checking: Promise<boolean> | null = null;
+
+  /** Asks whose session this is. If it is no longer the owner's, nothing of the conversation may stay: true. One
+   * check at a time: who asks meanwhile gets the same answer. */
+  function check(): Promise<boolean> {
+    const asked = owner;
+    if (closed || asked === null) return Promise.resolve(false);
+    return (checking ??= deps
+      .session(asked)
+      .then((answer) => {
+        // The owner changed meanwhile: the answer was about someone else.
+        if (closed || asked !== owner) return false;
+        if (answer === "none") end("login", messageFor("expired"));
+        else if (answer === "other") switched(null);
+        else return false;
+        return true;
+      })
+      .finally(() => {
+        checking = null;
+      }));
   }
 
   /** One request at a time, for messages and briefs alike. `failed` puts the screen back. */
@@ -98,31 +129,19 @@ export function createConversation(deps: Deps) {
       .then((result) => {
         if (stale()) return;
         if (result.ok) return done(result);
-        if ("changed" in result) {
-          clear();
-          owner = result.owner;
-          return set({ error: ASSISTANT_MESSAGES.switched });
-        }
+        if ("changed" in result) return switched(result.owner);
+        if ("expired" in result) return end("login", messageFor("expired"));
         failed(result.message);
       })
-      .catch(async (failure) => {
-        if (closed) return;
-        try {
-          deps.rethrow(failure);
-        } catch (redirect) {
-          // The session ended: nothing of it may stay, and the redirect to /login goes on.
-          clear();
-          set({});
-          return deps.onRedirect(redirect);
-        }
-        if (await leftSignedOut()) return;
+      .catch(async () => {
+        if (closed || (await check())) return;
         if (!stale()) failed(ASSISTANT_MESSAGES.failed);
       })
       .finally(() => {
         if (stale()) return;
         running = false;
         letGo();
-        set({ waiting: false });
+        set({ waiting: false, briefFor: undefined });
       });
   }
 
@@ -135,7 +154,7 @@ export function createConversation(deps: Deps) {
     scroll = { ...scroll, atEnd: true };
     set({ turns: asked, draft: keep, error: null, waiting: true });
     run<{ answer: AssistantAnswer }>(
-      () => deps.send(recentMessages(asked, max), id, owner),
+      () => deps.send(recentMessages(asked, max), id, owner!),
       ({ answer }) => set({ turns: [...asked, { role: "assistant", content: answer.reply, answer }] }),
       (message) => {
         // state.draft may hold a question from the home page that arrived while waiting.
@@ -147,6 +166,7 @@ export function createConversation(deps: Deps) {
 
   return {
     getState: () => state,
+    owner: () => owner ?? undefined,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -172,9 +192,9 @@ export function createConversation(deps: Deps) {
       if (closed || running) return;
       const before = state.turns;
       scroll = { ...scroll, atEnd: true };
-      set({ error: null, waiting: true });
+      set({ error: null, waiting: true, briefFor: patientId });
       run<{ brief: BriefView; name?: string }>(
-        () => (name ? deps.brief(patientId, owner) : deps.brief(patientId, owner, true)),
+        () => (name ? deps.brief(patientId, owner!) : deps.brief(patientId, owner!, true)),
         ({ brief, name: found }) => {
           const reply = briefReply(name ?? found);
           const answer: AssistantAnswer = { reply, patientId, brief, handbookSources: [], patients: [], missingSummaries: [] };
@@ -189,14 +209,19 @@ export function createConversation(deps: Deps) {
       clear();
       set({});
     },
-    /** A request of the layout failed (the reminder's check). Asks only when there is something to clear. */
-    async verify() {
-      if (closed || (state.turns.length === 0 && !state.draft && !state.waiting)) return;
-      await leftSignedOut();
+    /** The reminder's check: every minute, and when the tab is returned to. Asks only when there is something to
+     * clear; true when it cleared. */
+    verify(): Promise<boolean> {
+      if (state.turns.length === 0 && !state.draft && !state.waiting) return Promise.resolve(false);
+      return check();
     },
+    /** The server says who is logged in now (the reminder's check). */
+    switched,
     /** The chat screen says who is logged in: another therapist gets an empty conversation. */
     claim(next: string) {
       if (next === owner) return;
+      // After a check that found another therapist: already empty, and its notice is kept for them.
+      if (owner === null) return void (owner = next);
       clear();
       owner = next;
     },

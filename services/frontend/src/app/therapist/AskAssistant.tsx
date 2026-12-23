@@ -16,16 +16,16 @@ export const ASSISTANT_PATH = "/therapist/assistant";
 export const HANDOFF_FAILED = "לא הצלחנו להעביר את ההודעה לעוזר. אפשר לפתוח את העוזר מתפריט הניווט ולכתוב שם.";
 
 /** The home page sends nothing itself: the message goes to the assistant screen, which sends it. */
-export function AskAssistant() {
+export function AskAssistant({ owner }: { owner: string }) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
   const [failed, setFailed] = useState(false);
   const dictation = useSpeechInput({ setDraft, maxChars: MESSAGE_MAX_CHARS });
 
-  /** Opens the assistant screen, a new chat, with this as its first message. */
+  /** Opens the assistant screen, where this continues the conversation (or starts one). */
   function ask(content: string) {
     dictation.cancel();
-    if (!putHandoff(content)) return setFailed(true);
+    if (!putHandoff(content, owner)) return setFailed(true);
     router.push(ASSISTANT_PATH);
   }
 

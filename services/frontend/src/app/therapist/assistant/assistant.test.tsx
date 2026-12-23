@@ -3,13 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { startsGroup } from "../../../lib/assistant";
+import { ASSISTANT_MESSAGES, startsGroup } from "../../../lib/assistant";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
 import { takeBriefRequest } from "../../../lib/reminder";
 import { signToken } from "../../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../../test/env";
 import { FakeRecognition } from "../../../test/fake-recognition";
-import { flushEffects, mount, settle, textOf } from "../../../test/mini-react";
+import { flushEffects, mount, settle, strictRemount, textOf, unmount } from "../../../test/mini-react";
 
 const therapist = signToken({ role: "therapist", therapistId: "therapist-demo", displayName: "דנה דמו" }, TEST_TOKEN_SETTINGS);
 const patient = signToken(
@@ -68,7 +68,7 @@ const OWNER = "therapist-demo";
 // As on the screen: the provider is the therapist layout's, the "new chat" button the header's.
 const open = (maxMessages = 12, owner = OWNER) =>
   mount(
-    <ConversationProvider owner={OWNER}>
+    <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
       <NewChatButton />
       <AssistantChat maxMessages={maxMessages} owner={owner} />
     </ConversationProvider>,
@@ -107,7 +107,7 @@ afterEach(() => {
 
 describe("who can use the assistant", () => {
   it("shows the chat to a therapist", async () => {
-    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER}>{await Page()}</ConversationProvider>);
+    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER} checkTimeoutMs={1000}>{await Page()}</ConversationProvider>);
     expect(html).toContain("<h1>Togepy</h1>");
     expect(html).toContain("<textarea");
     expect(html).not.toContain("ai.test");
@@ -122,13 +122,15 @@ describe("who can use the assistant", () => {
 
   it("test_assistant_action_rejects_patient_token", async () => {
     token = patient;
-    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login" });
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).resolves.toEqual({ ok: false, expired: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("401 sends the user to /login", async () => {
+  // Said, not redirected: a redirect would move the tab from whatever screen it shows by then.
+  it("a 401 is told to the chat, for a message and for a brief", async () => {
     answer({}, 401);
-    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).rejects.toMatchObject({ url: "/login?error=expired" });
+    await expect(sendMessageAction([{ role: "user", content: "שאלה" }])).resolves.toEqual({ ok: false, expired: true });
+    await expect(createChatBriefAction("patient-1", OWNER)).resolves.toEqual({ ok: false, expired: true });
   });
 
   // Named: AI_URL and the token stay on the server, and nothing is kept in the browser.
@@ -408,6 +410,7 @@ describe("a first message handed over from the home page", () => {
       removeItem: (k: string) => void store.delete(k),
     });
   });
+  const put = (text: string, owner = OWNER) => store.set(KEY, JSON.stringify({ owner, text }));
   /** Render, then run the mount effects as the browser does. */
   const arrive = (screen: Screen) => {
     screen.text();
@@ -416,7 +419,7 @@ describe("a first message handed over from the home page", () => {
 
   it("sends it once as the first message, shows the thinking indicator and clears it", async () => {
     answer(reply());
-    store.set(KEY, "  מה יש לי היום?  ");
+    put("  מה יש לי היום?  ");
     const screen = open();
     arrive(screen);
     expect(store.has(KEY)).toBe(false);
@@ -436,7 +439,7 @@ describe("a first message handed over from the home page", () => {
   });
 
   it("sends nothing for a blank handed-off message, and clears it", () => {
-    store.set(KEY, "   ");
+    put("   ");
     arrive(open());
     expect(fetchMock).not.toHaveBeenCalled();
     expect(store.has(KEY)).toBe(false);
@@ -445,7 +448,7 @@ describe("a first message handed over from the home page", () => {
   // A reload and the back button mount the screen again: nothing is left to send.
   it("does not send it again for a reload or the back button", async () => {
     answer(reply());
-    store.set(KEY, "שאלה");
+    put("שאלה");
     const first = open();
     arrive(first);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -459,9 +462,47 @@ describe("a first message handed over from the home page", () => {
   // React strict mode runs the effect twice on one screen: the second run must find nothing.
   it("is taken once: a second read, as in strict mode, gets nothing", async () => {
     const { takeHandoff } = await import("../../../lib/assistant-handoff");
+    put("שאלה");
+    expect(takeHandoff(OWNER)).toBe("שאלה");
+    expect(takeHandoff(OWNER)).toBeNull();
+  });
+
+  it("test_another_therapists_handed_off_message_is_never_shown_or_sent_and_the_chat_says_so", () => {
+    put("שאלה של א", "therapist-other");
+    const screen = open();
+    arrive(screen);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+    expect(screen.text()).not.toContain("שאלה של א");
+    expect(input(screen).props.value).toBe("");
+    expect(alertText(screen)).toBe(ASSISTANT_MESSAGES.switched);
+  });
+
+  it("drops text with no owner, as an older version of the app left it", () => {
     store.set(KEY, "שאלה");
-    expect(takeHandoff()).toBe("שאלה");
-    expect(takeHandoff()).toBeNull();
+    arrive(open());
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
+
+  it("test_a_message_sent_after_a_user_switch_does_not_vanish_silently", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    const old = open();
+    type(old, "שאלה");
+    old.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/therapist/assistant"));
+    expect(alertText(old)).toBe(ASSISTANT_MESSAGES.switched); // the old page, until the load
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect([...store.values()].join()).not.toContain("שאלה");
+    vi.stubGlobal("window", undefined);
+    const loaded = open(); // the full load
+    arrive(loaded);
+    expect(alertText(loaded)).toBe(ASSISTANT_MESSAGES.switched);
+    const again = open();
+    arrive(again);
+    expect(alertText(again)).toBe("");
   });
 
   it("keeps the message out of the URL and out of the page source", () => {
@@ -789,7 +830,7 @@ const assistantCss = () => readFileSync(new URL("./assistant.module.css", import
 describe("the chat header", () => {
   // Named: one compact row with the mark and the name as the h1; the notice appears once.
   it("test_header_of_an_empty_chat_has_the_mark_and_the_name_and_one_notice", async () => {
-    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER}>{await Page()}</ConversationProvider>);
+    const html = renderToStaticMarkup(<ConversationProvider owner={OWNER} checkTimeoutMs={1000}>{await Page()}</ConversationProvider>);
     expect(html).toContain("<h1>Togepy</h1>");
     expect(html).not.toContain("העוזר האישי של הקליניקה");
     expect(html).toContain('width="40"');
@@ -833,7 +874,7 @@ describe("the notice appears once", () => {
   it("in full in an empty chat, and only short once something was said", async () => {
     answer(reply());
     const screen = mount(
-      <ConversationProvider owner={OWNER}>
+      <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
         <UnsavedNote />
         <AssistantChat maxMessages={12} owner={OWNER} />
       </ConversationProvider>,
@@ -1380,14 +1421,83 @@ describe("a conversation that outlives the screen", () => {
 
   it("test_another_therapist_on_the_screen_sees_an_empty_conversation", async () => {
     answer(reply());
-    const screen = open();
-    await send(screen, "שאלה");
-    const other = mount(
-      <ConversationProvider owner={OWNER}>
-        <AssistantChat maxMessages={12} owner="therapist-other" />
+    // One provider all along: what is held in it has to go, not only what a new one would not have.
+    let owner = OWNER;
+    const Chat = () => <AssistantChat maxMessages={12} owner={owner} />;
+    const screen = mount(
+      <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
+        <Chat />
       </ConversationProvider>,
     );
-    expect(messages(other)).toEqual([]);
+    await send(screen, "שאלה");
+    type(screen, "טיוטה");
+    expect(messages(screen)).toHaveLength(2);
+    owner = "therapist-other";
+    expect(messages(screen)).toEqual([]);
+    expect(input(screen).props.value).toBe("");
+  });
+
+  it("test_leaving_the_therapist_layout_closes_the_conversation_and_strict_mode_does_not", async () => {
+    answer(reply());
+    const screen = open();
+    screen.nodes();
+    flushEffects();
+    strictRemount();
+    await Promise.resolve();
+    await send(screen, "שאלה");
+    expect(messages(screen)).toHaveLength(2); // still open
+    unmount();
+    await Promise.resolve();
+    expect(messages(screen)).toEqual([]);
+    type(screen, "עוד");
+    screen.click(SEND);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_the_layout_gives_each_therapist_a_provider_of_their_own", async () => {
+    const { default: Layout } = await import("../layout");
+    const first = await Layout({ children: null });
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    const second = await Layout({ children: null });
+    expect([first, second].map((e) => [e.type, e.key, (e.props as { owner: string }).owner])).toEqual([
+      [ConversationProvider, OWNER, OWNER],
+      [ConversationProvider, "therapist-other", "therapist-other"],
+    ]);
+  });
+
+  it.each([
+    ["answers 500", async () => new Response(null, { status: 500 })],
+    ["never answers", (_: string, init: RequestInit) => new Promise<Response>((_yes, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)))],
+  ])("test_a_session_check_that_%s_is_not_a_logout_and_frees_the_lock", async (_, check) => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    fetchMock.mockImplementation(check);
+    cookies.mockImplementationOnce(async () => {
+      throw new Error("An unexpected response was received from the server.");
+    });
+    const screen = mount(
+      <ConversationProvider owner={OWNER} checkTimeoutMs={30}>
+        <NewChatButton />
+        <AssistantChat maxMessages={12} owner={OWNER} />
+      </ConversationProvider>,
+    );
+    await send(screen, "שאלה");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/session"]);
+    expect(replace).not.toHaveBeenCalled();
+    expect(alertText(screen)).toBe(FAILED);
+    expect(input(screen).props.value).toBe("שאלה");
+    expect(screen.find(SEND)!.props.disabled).toBeFalsy();
+  });
+
+  it("test_an_expired_session_goes_from_the_chat_to_login", async () => {
+    const screen = await withPatient();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    answer({}, 401);
+    type(screen, "עוד");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(messages(screen)).toEqual([]);
   });
 
   it("sends nothing for a therapist who is not the conversation's", async () => {
@@ -1414,13 +1524,13 @@ describe("a conversation that outlives the screen", () => {
   it("test_a_logout_in_another_tab_removes_the_conversation_at_the_next_message_and_loads_login", async () => {
     const screen = await withPatient();
     const replace = vi.fn();
-    vi.stubGlobal("window", { location: { replace } });
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
     token = "";
     // As in the app: the proxy turns the action away, and the session route says why.
     cookies.mockImplementationOnce(async () => {
       throw new Error("An unexpected response was received from the server.");
     });
-    fetchMock.mockImplementation(async () => sessionRoute());
+    fetchMock.mockImplementation(async (_, init) => sessionRoute(new Request("http://localhost/session", init)));
     type(screen, "עוד שאלה");
     screen.click(SEND);
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));

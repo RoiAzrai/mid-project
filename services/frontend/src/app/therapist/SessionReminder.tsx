@@ -17,7 +17,7 @@ import {
   type NextSession,
 } from "../../lib/reminder";
 import { msUntilNextMinute } from "../../lib/time";
-import { useConversation } from "./assistant/ConversationProvider";
+import { CHAT_PATH, useConversation } from "./assistant/ConversationProvider";
 import { nextSessionAction } from "./reminder-actions";
 import styles from "./reminder.module.css";
 
@@ -35,16 +35,15 @@ function ChatBriefButton({ patientId, onShown }: { patientId: string; onShown: (
 
 /**
  * A small card in the corner before the next appointment, on every therapist screen. It blocks
- * nothing and takes no focus. It checks on every new minute; a failed check shows nothing.
+ * nothing and takes no focus. It checks on every new minute and when the tab is returned to; a failed check shows
+ * nothing.
  */
 export function SessionReminder() {
   const [session, setSession] = useState<NextSession | null>(null);
   const [now, setNow] = useState(0);
-  const inChat = usePathname() === "/therapist/assistant";
+  const inChat = usePathname() === CHAT_PATH;
   const conversation = useConversation();
-  /** For the check below, which is set up once. */
-  const onChat = useRef(inChat);
-  onChat.current = inChat;
+  const briefFor = useSyncExternalStore(conversation.subscribe, () => conversation.getState().briefFor, () => undefined);
   /** Appointments whose brief this card put in the chat. Held here, in the therapist layout: it outlives the
    * screens and "new chat", and a reload forgets it. */
   const [written, setWritten] = useState<string[]>([]);
@@ -56,27 +55,49 @@ export function SessionReminder() {
     let checking = false;
     const check = () => {
       setNow(Date.now());
-      timer = setTimeout(check, msUntilNextMinute(Date.now()));
+      // Not behind the action below, which waits for a pending answer: another therapist is found at once.
+      void conversation.verify().then((cleared) => {
+        if (cleared) setSession(null);
+      });
       if (checking) return; // the last one still waits, behind a long request
       checking = true;
-      void nextSessionAction()
+      void nextSessionAction(conversation.owner())
         .then((result) => {
-          if (!result.ok) return;
+          if (!result.ok) {
+            if (!result.changed) return;
+            // Another therapist is logged in: the card and the conversation go at once.
+            setSession(null);
+            return conversation.switched(result.owner);
+          }
           setSession(result.session);
           setNow(Date.now());
         })
         // The request itself failed, which is also how an expired session looks: hide, and ask again.
-        .catch(() => {
-          setSession(null);
-          // In the chat, patient text is on the screen. Elsewhere nothing is left: typed input could be lost.
-          if (onChat.current) void conversation.verify();
-        })
+        .catch(() => setSession(null))
         .finally(() => {
           checking = false;
         });
     };
-    check();
-    return () => clearTimeout(timer);
+    const everyMinute = () => {
+      timer = setTimeout(everyMinute, msUntilNextMinute(Date.now()));
+      check();
+    };
+    everyMinute();
+    // Back on this tab: another therapist may have logged in meanwhile, so it does not wait for the minute.
+    const back = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    const listen = typeof window !== "undefined" && typeof document !== "undefined";
+    if (listen) {
+      document.addEventListener("visibilitychange", back);
+      window.addEventListener("focus", back);
+    }
+    return () => {
+      clearTimeout(timer);
+      if (!listen) return;
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
   }, []);
 
   const key = session && appointmentKey(session);
@@ -84,6 +105,8 @@ export function SessionReminder() {
   const phase = session && reminderPhase(session, choice, now);
   // More than an hour ahead, the hour alone does not say which day.
   const far = phase !== null && phase.minutes > 60;
+
+  const briefLabel = session?.briefToday ? "הצגת התקציר" : "הכנת תקציר";
 
   function choose(next: Choice) {
     saveChoice(session!, next);
@@ -124,6 +147,11 @@ export function SessionReminder() {
               </Button>
             ) : inChat && !session.briefToday ? (
               <ChatBriefButton patientId={session.patientId} onShown={() => setWritten((keys) => [...keys, key!])} />
+            ) : briefFor === session.patientId ? (
+              // The chat is writing this brief: another request would be a second model call.
+              <Button className={styles.open} data-short="תקציר" disabled>
+                {briefLabel}
+              </Button>
             ) : (
               <a
                 href={`/therapist/patients/${session.patientId}`}
@@ -133,7 +161,7 @@ export function SessionReminder() {
                 data-short="תקציר"
                 onClick={() => putBriefRequest(session.patientId, session.briefToday ? "show" : "create")}
               >
-                {session.briefToday ? "הצגת התקציר" : "הכנת תקציר"}
+                {briefLabel}
               </a>
             )}
             {phase.name === "early" && (

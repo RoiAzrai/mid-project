@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
 
 import { Alert } from "../../components/Alert";
 import { Field } from "../../components/Field";
 import { SubmitButton } from "../../components/SubmitButton";
+import { clearHandoff } from "../../lib/assistant-handoff";
 import { messageFor } from "../../lib/messages.he";
 import { login, type LoginState } from "./actions";
 import styles from "./login.module.css";
@@ -12,6 +13,7 @@ import styles from "./login.module.css";
 /** One form for every user. The server finds the role; there is nothing to choose here. */
 export function LoginForm() {
   const [state, action] = useActionState<LoginState, FormData>(login, {});
+  useEffect(clearHandoff, []);
   return (
     <form action={action} className={styles.form} aria-describedby={state.error ? "login-error" : undefined}>
       <Field

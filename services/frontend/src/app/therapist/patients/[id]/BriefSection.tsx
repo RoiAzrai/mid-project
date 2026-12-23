@@ -8,6 +8,7 @@ import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
+import { holdBrief } from "../../../../lib/brief-pending";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
@@ -65,7 +66,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
     run(async () => {
       // Closed first: if this fails, the older brief must not stay on the screen as if it were new.
       setOpen(false);
-      const result = await createBriefAction(patientId);
+      const result = await createBriefAction(patientId).finally(holdBrief(patientId));
       if (!result.ok) return setError({ message: result.message, creation: true });
       setCurrent(result.brief);
       setOpen(true);

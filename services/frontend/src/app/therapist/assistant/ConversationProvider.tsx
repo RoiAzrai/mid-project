@@ -2,36 +2,42 @@
 
 // Holds the conversation in the therapist layout, so it survives moving between therapist screens. Leaving
 // the layout (logout, an expired session, a full reload) drops it.
-import { unstable_rethrow } from "next/navigation";
-import { createContext, startTransition, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { putSwitched } from "../../../lib/assistant-handoff";
+import { holdBrief } from "../../../lib/brief-pending";
+import { SESSION_OWNER_HEADER } from "../../../lib/routes";
 import { createChatBriefAction, sendMessageAction } from "./actions";
 import { createConversation, type Conversation } from "./conversation";
 
+export const CHAT_PATH = "/therapist/assistant";
+
 const ConversationContext = createContext<Conversation | null>(null);
 
-export function ConversationProvider({ owner, children }: { owner: string; children: ReactNode }) {
+/** `checkTimeoutMs`: how long the session check may take. */
+export function ConversationProvider({ owner, checkTimeoutMs, children }: { owner: string; checkTimeoutMs: number; children: ReactNode }) {
   const [conversation] = useState(() =>
     createConversation({
       owner,
       send: sendMessageAction,
-      brief: createChatBriefAction,
-      rethrow: unstable_rethrow,
-      // A redirect to /login (401) has to reach Next's boundary.
-      onRedirect: (redirect) =>
-        startTransition(() => {
-          throw redirect;
-        }),
-      // The proxy refuses an action with no session before it runs: no redirect arrives, so ask.
-      // A check that fails says nothing about the session: the conversation stays.
-      signedOut: async () => {
+      brief: (patientId, who, withName) => createChatBriefAction(patientId, who, withName).finally(holdBrief(patientId)),
+      // A plain request, not a server action: it does not wait behind a pending answer. The proxy also refuses an
+      // action with no session before it runs, so a failed one asks here too.
+      // A check that fails or takes too long says nothing about the session: the conversation stays.
+      session: async (who) => {
         try {
-          return (await fetch("/session", { cache: "no-store" })).status === 401;
+          const headers = { [SESSION_OWNER_HEADER]: encodeURIComponent(who) };
+          const { status } = await fetch("/session", { cache: "no-store", headers, signal: AbortSignal.timeout(checkTimeoutMs) });
+          return status === 204 ? "mine" : status === 401 ? "none" : status === 403 ? "other" : "unknown";
         } catch {
-          return false;
+          return "unknown";
         }
       },
-      leave: () => window.location.replace("/login"),
+      onChat: () => window.location.pathname === CHAT_PATH,
+      leave: (to) => {
+        if (to === "chat") putSwitched(); // the page that loads says why the chat is empty
+        window.location.replace(to === "chat" ? CHAT_PATH : "/login");
+      },
     }),
   );
   // React's strict mode runs the cleanup and the effect again at once: only a real unmount closes.

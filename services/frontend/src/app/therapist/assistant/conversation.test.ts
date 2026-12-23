@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ASSISTANT_MESSAGES, type AssistantAnswer } from "../../../lib/assistant";
 import type { BriefView } from "../../../lib/brief";
+import { messageFor } from "../../../lib/messages.he";
 import { reloadHeld } from "../../../lib/version-reload";
 import { createConversation, isNearEnd, newestPosition } from "./conversation";
 
@@ -21,8 +22,6 @@ function deferred<T>() {
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-class Redirect extends Error {}
-
 // A test may leave a request pending: closing lets its hold on the reload go.
 const made: ReturnType<typeof createConversation>[] = [];
 afterEach(() => made.splice(0).forEach((chat) => chat.close()));
@@ -38,21 +37,19 @@ function setup() {
     briefs.push(deferred<any>());
     return briefs[briefs.length - 1].promise;
   });
-  const onRedirect = vi.fn();
-  const rethrow = (error: unknown) => {
-    if (error instanceof Redirect) throw error;
-  };
-  const signedOut = vi.fn(async () => false);
+  const onChat = vi.fn(() => true);
+  const session = vi.fn(async (_: string): Promise<"mine" | "none" | "other" | "unknown"> => "mine");
   const leave = vi.fn();
-  const chat = createConversation({ owner: "therapist-a", send, brief, rethrow, onRedirect, signedOut, leave });
+  const chat = createConversation({ owner: "therapist-a", send, brief, onChat, session, leave });
   made.push(chat);
-  return { chat, send, brief, sends, briefs, onRedirect, signedOut, leave };
+  return { chat, send, brief, sends, briefs, onChat, session, leave };
 }
 const reply = async (d: { resolve: (v: unknown) => void }, text: string) => {
   d.resolve({ ok: true, answer: answer(text) });
   await tick();
 };
 const contents = (chat: ReturnType<typeof createConversation>) => chat.getState().turns.map((turn) => turn.content);
+const EXPIRED = messageFor("expired");
 const empty = { turns: [], draft: "", waiting: false, error: null };
 
 describe("a message", () => {
@@ -150,9 +147,10 @@ describe("a brief asked for inside the chat", () => {
   it("is an assistant message with the brief and the patient id it was asked with", async () => {
     const { chat, briefs } = setup();
     chat.brief("patient-1", "נועה");
-    expect(chat.getState().waiting).toBe(true);
+    expect(chat.getState()).toMatchObject({ waiting: true, briefFor: "patient-1" });
     briefs[0].resolve({ ok: true, brief: BRIEF });
     await tick();
+    expect(chat.getState().briefFor).toBeUndefined();
     const [turn] = chat.getState().turns;
     expect(turn.role).toBe("assistant");
     expect(turn.content).toContain("נועה");
@@ -179,7 +177,7 @@ describe("a brief asked for inside the chat", () => {
 
 describe("clearing", () => {
   it("test_a_late_answer_after_logout_is_ignored", async () => {
-    const { chat, sends, send, onRedirect } = setup();
+    const { chat, sends, send, leave } = setup();
     chat.send("שאלה", 12);
     chat.close(); // the therapist layout is gone: logout, or an expired session
     expect(chat.getState()).toEqual(empty);
@@ -187,7 +185,7 @@ describe("clearing", () => {
     expect(chat.getState()).toEqual(empty);
     chat.send("עוד", 12);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(onRedirect).not.toHaveBeenCalled();
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it("test_a_late_answer_after_new_chat_is_ignored_and_does_not_free_the_new_lock", async () => {
@@ -222,24 +220,54 @@ describe("clearing", () => {
     expect(chat.getState().draft).toBe("טיוטה");
   });
 
-  it("test_the_server_saying_another_user_is_logged_in_clears_the_conversation", async () => {
-    const { chat, sends, send } = setup();
+  const OTHER = { ok: false, changed: true, owner: "therapist-b" };
+
+  it("test_the_server_saying_another_user_is_logged_in_clears_and_loads_the_chat_again", async () => {
+    const { chat, sends, send, leave } = setup();
     chat.send("שאלה של א", 12);
-    sends[0].resolve({ ok: false, changed: true, owner: "therapist-b" });
+    sends[0].resolve(OTHER);
+    await tick();
+    expect(leave.mock.calls).toEqual([["chat"]]);
+    chat.claim("therapist-a"); // the old page renders once more, for the old therapist
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+    chat.send("שאלה", 12); // until the load
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_a_switch_seen_from_another_screen_clears_and_leaves_that_screen_alone", async () => {
+    const { chat, sends, send, leave, onChat } = setup();
+    chat.send("שאלה של א", 12);
+    onChat.mockReturnValue(false);
+    sends[0].resolve(OTHER);
     await tick();
     expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
-    chat.send("שאלה", 12);
+    expect(leave).not.toHaveBeenCalled();
+    chat.send("שאלה של ב", 12);
     expect(send.mock.calls[1][2]).toBe("therapist-b");
   });
 
-  it("test_an_expired_session_clears_everything_and_goes_to_login", async () => {
-    const { chat, sends, onRedirect } = setup();
+  it("test_the_minute_check_clears_an_idle_chat_of_another_therapist_and_drops_a_late_answer", async () => {
+    const { chat, sends, leave } = setup();
+    chat.send("שאלה של א", 12);
+    chat.switched("therapist-a"); // the same one: nothing
+    expect(chat.getState().waiting).toBe(true);
+    chat.switched("therapist-b");
+    await reply(sends[0], "תשובה של א");
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+    expect(leave.mock.calls).toEqual([["chat"]]);
+  });
+
+  it.each([
+    ["the chat screen", true],
+    ["another screen, which may hold typed text", false],
+  ])("test_an_expired_session_clears_everything_and_goes_to_login_only_from_the_chat: on %s", async (_, inChat) => {
+    const { chat, sends, leave, onChat } = setup();
+    onChat.mockReturnValue(inChat);
     chat.send("שאלה", 12);
-    const redirect = new Redirect("/login");
-    sends[0].reject(redirect);
+    sends[0].resolve({ ok: false, expired: true });
     await tick();
-    expect(chat.getState()).toEqual(empty);
-    expect(onRedirect).toHaveBeenCalledWith(redirect);
+    expect(chat.getState()).toEqual({ ...empty, error: EXPIRED });
+    expect(leave.mock.calls).toEqual(inChat ? [["login"]] : []);
   });
 });
 
@@ -252,35 +280,101 @@ describe("a session that ended without a redirect (the proxy, or a logout in ano
     s.chat.send("שאלה", 12);
     await reply(s.sends[0], "תשובה");
     s.chat.setDraft("טיוטה");
-    s.signedOut.mockResolvedValue(true);
+    s.session.mockResolvedValue("none");
     start(s.chat);
     s[list][s[list].length - 1].reject(new Error("unexpected response"));
     await tick();
-    expect(s.chat.getState()).toEqual(empty);
-    expect(s.leave).toHaveBeenCalledTimes(1);
+    expect(s.chat.getState()).toEqual({ ...empty, error: EXPIRED });
+    expect(s.leave.mock.calls).toEqual([["login"]]);
     s.chat.send("אחרי", 12);
-    expect(s.chat.getState()).toEqual(empty);
+    expect(s.chat.getState()).toEqual({ ...empty, error: EXPIRED });
+  });
+
+  it("clears and stays when that is found out on another screen", async () => {
+    const { chat, sends, leave, session, onChat } = setup();
+    onChat.mockReturnValue(false);
+    session.mockResolvedValue("none");
+    chat.send("שאלה", 12);
+    sends[0].reject(new Error("unexpected response"));
+    await tick();
+    expect(chat.getState()).toEqual({ ...empty, error: EXPIRED });
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it("keeps the conversation when the request failed and the session is still there", async () => {
-    const { chat, sends, leave, signedOut } = setup();
+    const { chat, sends, leave, session } = setup();
     chat.send("שאלה", 12);
     sends[0].reject(new Error("network"));
     await tick();
-    expect(signedOut).toHaveBeenCalledTimes(1);
+    expect(session).toHaveBeenCalledTimes(1);
     expect(leave).not.toHaveBeenCalled();
     expect(chat.getState()).toMatchObject({ draft: "שאלה", waiting: false, error: ASSISTANT_MESSAGES.failed });
   });
 
   it("can be asked from outside, and asks nothing when there is nothing to clear", async () => {
-    const { chat, leave, signedOut } = setup();
-    signedOut.mockResolvedValue(true);
+    const { chat, leave, session } = setup();
+    session.mockResolvedValue("none");
     await chat.verify();
-    expect(signedOut).not.toHaveBeenCalled();
+    expect(session).not.toHaveBeenCalled();
     chat.setDraft("טיוטה");
     await chat.verify();
-    expect(chat.getState()).toEqual(empty);
+    expect(chat.getState()).toEqual({ ...empty, error: EXPIRED });
     expect(leave).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the server says another therapist is logged in, while an answer is pending", () => {
+  const pending = async (inChat: boolean) => {
+    const s = setup();
+    s.onChat.mockReturnValue(inChat);
+    s.chat.send("שאלה של א", 12);
+    s.session.mockResolvedValue("other");
+    expect(await s.chat.verify()).toBe(true);
+    return s;
+  };
+
+  it.each([
+    ["the chat screen", true, [["chat"]]],
+    ["another screen", false, []],
+  ])("test_it_clears_at_once_and_the_late_answer_never_appears: on %s", async (_, inChat, left) => {
+    const { chat, sends, leave, session } = await pending(inChat);
+    expect(session.mock.calls).toEqual([["therapist-a"]]);
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+    expect(leave.mock.calls).toEqual(left);
+    await reply(sends[0], "תשובה של א");
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+  });
+
+  it("keeps the notice for the next therapist's chat screen, and then works for them", async () => {
+    const { chat, send } = await pending(false);
+    expect(chat.owner()).toBeUndefined();
+    chat.claim("therapist-b");
+    expect(chat.getState().error).toBe(ASSISTANT_MESSAGES.switched);
+    chat.send("שאלה של ב", 12);
+    expect(send.mock.calls[1][2]).toBe("therapist-b");
+  });
+
+  it("does nothing on no clear answer", async () => {
+    const { chat, session, leave } = setup();
+    chat.send("שאלה", 12);
+    session.mockResolvedValue("unknown");
+    expect(await chat.verify()).toBe(false);
+    expect(chat.getState()).toMatchObject({ waiting: true });
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("asks once at a time, and ignores an answer about an owner who is gone", async () => {
+    const { chat, session } = setup();
+    chat.setDraft("טיוטה");
+    let answer!: (value: "other") => void;
+    session.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const first = chat.verify();
+    expect(chat.verify()).toBe(first);
+    chat.claim("therapist-b");
+    chat.setDraft("טיוטה של ב");
+    answer("other");
+    expect(await first).toBe(false);
+    expect(chat.getState().draft).toBe("טיוטה של ב");
   });
 });
 
