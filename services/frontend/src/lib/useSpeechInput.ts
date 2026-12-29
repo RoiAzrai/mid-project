@@ -4,6 +4,7 @@
 // ends without a final one, and only the check button puts the text in the field.
 import { useEffect, useRef, useState } from "react";
 
+import { withQuestionMark } from "./question-mark";
 import { holdReload } from "./version-reload";
 
 export const DICTATION_LANG = "he-IL";
@@ -44,9 +45,10 @@ export function recognitionOf(scope: object): RecognitionConstructor | undefined
   return found.SpeechRecognition ?? found.webkitSpeechRecognition;
 }
 
-/** What was heard goes after what is already typed, with one space, and never past the limit. */
+/** What was heard goes after what is already typed, with one space, and never past the limit.
+ * A question gets its question mark here: this is the whole dictation, from the microphone to the check. */
 export function appendDictation(draft: string, heard: string, maxChars: number): string {
-  const text = heard.trim();
+  const text = withQuestionMark(heard.trim());
   if (!text) return draft;
   const before = draft.trimEnd();
   return (before ? `${before} ${text}` : text).slice(0, maxChars);

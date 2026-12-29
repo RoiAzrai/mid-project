@@ -288,6 +288,18 @@ describe("dictation and layout of the home box", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("test_home_dictated_question_gets_a_question_mark_and_typed_text_does_not", () => {
+    const screen = supported();
+    type(screen, "מה קרה");
+    expect(area(screen).props.value).toBe("מה קרה");
+    type(screen, "");
+    screen.click(MIC);
+    FakeRecognition.last().say("מתי הפגישה הבאה");
+    screen.click(FINISH);
+    expect(area(screen).props.value).toBe("מתי הפגישה הבאה?");
+    expect(push).not.toHaveBeenCalled(); // dictation never sends
+  });
+
   it("test_chip_tap_stops_dictation_and_hands_off_only_the_question", () => {
     const screen = supported();
     screen.click(MIC);
