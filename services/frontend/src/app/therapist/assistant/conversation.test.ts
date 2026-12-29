@@ -378,6 +378,96 @@ describe("the server says another therapist is logged in, while an answer is pen
   });
 });
 
+describe("a reply that arrives after another therapist logged in on this browser", () => {
+  const replies = [
+    ["a message's answer", (s: ReturnType<typeof setup>) => s.chat.send("שאלה של א", 12), "sends", { ok: true, answer: answer("תשובה של א") }],
+    ["a message's error", (s: ReturnType<typeof setup>) => s.chat.send("שאלה של א", 12), "sends", { ok: false, message: "שגיאה של א" }],
+    ["a brief", (s: ReturnType<typeof setup>) => s.chat.brief("patient-1", "נועה"), "briefs", { ok: true, brief: BRIEF }],
+    ["a brief's error", (s: ReturnType<typeof setup>) => s.chat.brief("patient-1", "נועה"), "briefs", { ok: false, message: "שגיאה של א" }],
+  ] as const;
+  /** Everything the screen was ever given, not only what it holds at the end. */
+  const record = (chat: ReturnType<typeof createConversation>) => {
+    const states: string[] = [];
+    chat.subscribe(() => states.push(JSON.stringify(chat.getState())));
+    return states;
+  };
+
+  it.each(replies.flatMap(([name, start, list, result]) => (["other", "unknown"] as const).map((who) => [name, who, start, list, result] as const)))(
+    "test_%s_is_never_shown_and_the_chat_is_cleared_when_the_session_is_%s",
+    async (_, who, start, list, result) => {
+      const s = setup();
+      start(s);
+      s.chat.setDraft("טיוטה של א");
+      s.session.mockResolvedValue(who);
+      const states = record(s.chat);
+      s[list][0].resolve(result);
+      await tick();
+      expect(s.session.mock.calls).toEqual([["therapist-a"]]);
+      expect(s.chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+      expect(states).toEqual([JSON.stringify({ ...empty, error: ASSISTANT_MESSAGES.switched })]);
+      expect(s.leave.mock.calls).toEqual([["chat"]]);
+      expect(reloadHeld()).toBe(false);
+    },
+  );
+
+  it("test_a_reply_after_a_logout_is_never_shown_and_login_is_loaded", async () => {
+    const { chat, sends, session, leave } = setup();
+    chat.send("שאלה", 12);
+    session.mockResolvedValue("none");
+    await reply(sends[0], "תשובה");
+    expect(chat.getState()).toEqual({ ...empty, error: EXPIRED });
+    expect(leave.mock.calls).toEqual([["login"]]);
+  });
+
+  it("test_a_reply_waits_for_the_session_check_and_then_appears_for_its_own_therapist", async () => {
+    const { chat, sends, session } = setup();
+    const check = deferred<"mine">();
+    session.mockImplementation(() => check.promise);
+    chat.send("שאלה", 12);
+    await reply(sends[0], "תשובה");
+    expect(contents(chat)).toEqual(["שאלה"]);
+    expect(chat.getState().waiting).toBe(true);
+    check.resolve("mine");
+    await tick();
+    expect(contents(chat)).toEqual(["שאלה", "תשובה"]);
+    expect(chat.getState().waiting).toBe(false);
+  });
+
+  // The minute check asked before the switch: its "mine" says nothing about now.
+  it("test_a_reply_asks_again_and_does_not_trust_a_check_that_began_before_it", async () => {
+    const { chat, sends, session } = setup();
+    const early = deferred<"mine">();
+    chat.send("שאלה של א", 12);
+    session.mockImplementationOnce(() => early.promise).mockResolvedValue("other");
+    void chat.verify();
+    sends[0].resolve({ ok: true, answer: answer("תשובה של א") });
+    early.resolve("mine");
+    await tick();
+    expect(session).toHaveBeenCalledTimes(2);
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+  });
+
+  it("test_a_reply_is_dropped_when_the_screen_changes_hands_during_its_check", async () => {
+    const { chat, sends, session } = setup();
+    const check = deferred<"mine">();
+    session.mockImplementation(() => check.promise);
+    chat.send("שאלה של א", 12);
+    await reply(sends[0], "תשובה של א");
+    chat.claim("therapist-b");
+    check.resolve("mine");
+    await tick();
+    expect(chat.getState()).toEqual(empty);
+  });
+
+  // Dictation may hand over its text a moment after the chat was cleared, while the page still loads.
+  it("test_late_text_for_the_draft_is_dropped_once_the_chat_was_cleared", () => {
+    const { chat } = setup();
+    chat.switched("therapist-b");
+    chat.setDraft((draft) => `${draft}הכתבה של א`);
+    expect(chat.getState()).toEqual({ ...empty, error: ASSISTANT_MESSAGES.switched });
+  });
+});
+
 describe("the reload after a deploy", () => {
   it("test_waits_only_while_an_answer_is_pending", async () => {
     const { chat, sends } = setup();

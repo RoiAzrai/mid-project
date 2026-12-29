@@ -74,6 +74,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The page can be rendered again for another therapist without a full load: without a key of its own, the box
+// would keep the first one's draft and send it as the second one's.
+it("test_the_home_page_gives_each_therapist_a_question_box_of_their_own", async () => {
+  const { AskAssistant } = await import("./AskAssistant");
+  const keyOf = async () => (await pageModule.default()).props.children.find((child: { type?: unknown } | null) => child?.type === AskAssistant).key;
+  serve([]);
+  expect(await keyOf()).toBe("therapist-demo");
+  token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+  expect(await keyOf()).toBe("therapist-other");
+});
+
 describe("the therapist home", () => {
   it("asks for today's slots only, in Jerusalem time", async () => {
     serve([]);
