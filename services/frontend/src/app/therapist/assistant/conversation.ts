@@ -96,26 +96,27 @@ export function createConversation(deps: Deps) {
     if (!closed && next !== owner) end("chat", ASSISTANT_MESSAGES.switched, next);
   }
 
+  /** Asks whose session this is. If it is no longer the owner's, nothing of the conversation may stay: true.
+   * `strict`: no clear answer counts as another therapist. */
+  async function askSession(strict: boolean): Promise<boolean> {
+    const asked = owner;
+    if (closed || asked === null) return false;
+    const answer = await deps.session(asked);
+    // The owner changed meanwhile: the answer was about someone else.
+    if (closed || asked !== owner) return false;
+    if (answer === "none") end("login", messageFor("expired"));
+    else if (answer === "other" || (strict && answer === "unknown")) switched(null);
+    else return false;
+    return true;
+  }
+
   let checking: Promise<boolean> | null = null;
 
-  /** Asks whose session this is. If it is no longer the owner's, nothing of the conversation may stay: true. One
-   * check at a time: who asks meanwhile gets the same answer. */
+  /** One check at a time: who asks meanwhile gets the same answer. */
   function check(): Promise<boolean> {
-    const asked = owner;
-    if (closed || asked === null) return Promise.resolve(false);
-    return (checking ??= deps
-      .session(asked)
-      .then((answer) => {
-        // The owner changed meanwhile: the answer was about someone else.
-        if (closed || asked !== owner) return false;
-        if (answer === "none") end("login", messageFor("expired"));
-        else if (answer === "other") switched(null);
-        else return false;
-        return true;
-      })
-      .finally(() => {
-        checking = null;
-      }));
+    return (checking ??= askSession(false).finally(() => {
+      checking = null;
+    }));
   }
 
   /** One request at a time, for messages and briefs alike. `failed` puts the screen back. */
@@ -126,15 +127,19 @@ export function createConversation(deps: Deps) {
     // A new version of the app waits for the answer (version-reload.ts).
     letGo = holdReload();
     void work()
-      .then((result) => {
+      .then(async (result) => {
         if (stale()) return;
+        if (!result.ok && "changed" in result) return switched(result.owner);
+        if (!result.ok && "expired" in result) return end("login", messageFor("expired"));
+        // Another therapist may have logged in while this was on its way: no reply is shown before the server
+        // says the session is still the owner's. Not check(): one that began before the reply is too old.
+        if ((await askSession(true)) || stale()) return;
         if (result.ok) return done(result);
-        if ("changed" in result) return switched(result.owner);
-        if ("expired" in result) return end("login", messageFor("expired"));
         failed(result.message);
       })
       .catch(async () => {
-        if (closed || (await check())) return;
+        // No reply came, so there is none to hide: with no clear answer the question goes back to the draft.
+        if (closed || (await askSession(false))) return;
         if (!stale()) failed(ASSISTANT_MESSAGES.failed);
       })
       .finally(() => {
@@ -176,6 +181,7 @@ export function createConversation(deps: Deps) {
       scroll = next;
     },
     setDraft(next: string | ((draft: string) => string)) {
+      if (closed) return; // dictation of the session that is over may still hand over its text
       set({ draft: typeof next === "function" ? next(state.draft) : next });
     },
     send: (content: string, max: number, keep = "") => send(content, max, keep),

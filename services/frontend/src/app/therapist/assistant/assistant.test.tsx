@@ -87,6 +87,9 @@ const send = async (screen: Screen, text: string) => {
 };
 
 let fetchMock: ReturnType<typeof vi.fn>;
+// The chat's session check, apart from the calls to the services: the real route answers it.
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+let sessionMock: ReturnType<typeof vi.fn<Fetch>>;
 const answer = (body: unknown, status = 200) => fetchMock.mockImplementation(async () => jsonResponse(body, status));
 const body = (call = fetchMock.mock.calls.length - 1) =>
   JSON.parse(fetchMock.mock.calls[call][1].body) as { messages: { role: string; content: string }[]; session_id?: string };
@@ -97,7 +100,8 @@ beforeEach(() => {
   token = therapist;
   for (const [key, value] of Object.entries(TEST_ENV)) vi.stubEnv(key, value);
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  sessionMock = vi.fn<Fetch>(async (_, init) => sessionRoute(new Request("http://localhost/session", init)));
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => (url === "/session" ? sessionMock : (fetchMock as unknown as Fetch))(url, init));
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -1483,7 +1487,7 @@ describe("a conversation that outlives the screen", () => {
   ])("test_a_session_check_that_%s_is_not_a_logout_and_frees_the_lock", async (_, check) => {
     const replace = vi.fn();
     vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
-    fetchMock.mockImplementation(check);
+    sessionMock.mockImplementation(check);
     cookies.mockImplementationOnce(async () => {
       throw new Error("An unexpected response was received from the server.");
     });
@@ -1494,11 +1498,40 @@ describe("a conversation that outlives the screen", () => {
       </ConversationProvider>,
     );
     await send(screen, "שאלה");
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/session"]);
+    expect(sessionMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     expect(alertText(screen)).toBe(FAILED);
     expect(input(screen).props.value).toBe("שאלה");
     expect(screen.find(SEND)!.props.disabled).toBeFalsy();
+  });
+
+  // The real action, session route and screen: only the AI service is fake, and it answers late.
+  it("test_a_late_answer_never_reaches_the_screen_after_another_therapist_logged_in", async () => {
+    const screen = open();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace, pathname: "/therapist/assistant" } });
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+    type(screen, "שאלה של א");
+    screen.click(SEND);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    respond(jsonResponse(reply()));
+    await done(screen);
+    expect(screen.text()).not.toContain("REPLY-ONE");
+    expect(messages(screen)).toEqual([]);
+    expect(alertText(screen)).toBe(ASSISTANT_MESSAGES.switched);
+    expect(replace).toHaveBeenCalledWith("/therapist/assistant");
+  });
+
+  // The page can be rendered again for another therapist without a full load: a key of their own drops what
+  // the old screen still runs (dictation), so its text cannot land in the next therapist's draft.
+  it("test_the_page_gives_each_therapist_a_chat_screen_of_their_own", async () => {
+    const keyOf = async () => (await Page()).props.children.find((child: { type: unknown }) => child.type === AssistantChat).key;
+    expect(await keyOf()).toBe(OWNER);
+    token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
+    expect(await keyOf()).toBe("therapist-other");
   });
 
   it("test_an_expired_session_goes_from_the_chat_to_login", async () => {
@@ -1542,13 +1575,12 @@ describe("a conversation that outlives the screen", () => {
     cookies.mockImplementationOnce(async () => {
       throw new Error("An unexpected response was received from the server.");
     });
-    fetchMock.mockImplementation(async (_, init) => sessionRoute(new Request("http://localhost/session", init)));
     type(screen, "עוד שאלה");
     screen.click(SEND);
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
     expect(messages(screen)).toEqual([]);
     expect(input(screen).props.value).toBe("");
-    expect(fetchMock.mock.calls.at(-1)![0]).toBe("/session");
+    expect(sessionMock).toHaveBeenCalled();
   });
 
   it("asks for a brief once for repeated clicks, with dots and the other buttons off", async () => {

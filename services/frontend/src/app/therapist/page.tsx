@@ -85,7 +85,7 @@ export default async function TherapistHome() {
       </Greeting>
 
       {next && <NextSessionCard {...next} />}
-      <AskAssistant owner={session.therapistId} />
+      <AskAssistant key={session.therapistId} owner={session.therapistId} />
       {missing && <TasksCard {...missing} />}
 
       {day === null ? (

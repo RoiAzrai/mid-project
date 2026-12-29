@@ -16,7 +16,7 @@ export default async function Page() {
   return (
     <>
       <ChatHeader />
-      <AssistantChat maxMessages={getConfig().ASSISTANT_MAX_MESSAGES} owner={session.therapistId} />
+      <AssistantChat key={session.therapistId} maxMessages={getConfig().ASSISTANT_MAX_MESSAGES} owner={session.therapistId} />
     </>
   );
 }
