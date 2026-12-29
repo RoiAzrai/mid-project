@@ -235,33 +235,6 @@
   container-type: size; /* the empty chat asks how short the window is */
 }
 
-/* A thin cream bar. `width` is what a scrollbar takes; it names no side. */
-.scroller::-webkit-scrollbar {
-  width: 4px;
-}
-
-.scroller::-webkit-scrollbar-button {
-  display: none;
-}
-
-.scroller::-webkit-scrollbar-track {
-  margin-block: var(--s3); /* clear of the round corners */
-  background: transparent;
-}
-
-.scroller::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-pill);
-  background: var(--rule);
-}
-
-/* Firefox has no exact width. Given to the others, these would replace the 4px above. */
-@supports not selector(::-webkit-scrollbar) {
-  .scroller {
-    scrollbar-width: thin;
-    scrollbar-color: var(--rule) transparent;
-  }
-}
-
 /* The ready questions, and beside them the way back to the latest message. */
 .tray {
   display: flex;
@@ -312,7 +285,7 @@ section.chat {
 }
 
 /* The ready questions are always one row that scrolls sideways: a chip cut at the edge shows there are more.
-   A swipe, the thin bar and Tab all reach every one. */
+   A swipe, the thin bar (globals.css) and Tab all reach every one. */
 .chat .questions {
   flex: 1 1 0;
   min-inline-size: 0;
@@ -329,22 +302,6 @@ section.chat {
 /* Inside the chip, or the sideways scroll would cut the ring. */
 .chat .questions > button:focus-visible {
   outline-offset: calc(-1 * var(--s1));
-}
-
-.chat .questions::-webkit-scrollbar {
-  height: 4px;
-}
-
-.chat .questions::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-pill);
-  background: var(--rule);
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .chat .questions {
-    scrollbar-width: thin;
-    scrollbar-color: var(--rule) transparent;
-  }
 }
 
 /* A finger swipes the row and needs no bar; a mouse has the bar and the wheel. */

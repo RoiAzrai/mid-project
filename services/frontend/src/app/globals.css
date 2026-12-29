@@ -181,6 +181,37 @@ input::file-selector-button {
   }
 }
 
+/* One scrollbar for the whole app: thin, cream, no arrows. `width` and `height` are what a bar takes; they
+   name no side. A touch screen keeps its own bar, which is out of sight until a swipe. */
+@media not all and (hover: none) and (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  ::-webkit-scrollbar-track {
+    margin-block: var(--s3); /* clear of the round corners */
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-pill);
+    background: var(--rule);
+  }
+
+  /* Firefox has no exact width. Given to the others, these would replace the 4px above. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--rule) transparent;
+    }
+  }
+}
+
 /* The chat screen fits the screen exactly (Shell.module.css): the body neither grows nor scrolls. */
 body:has([data-chat-screen]) {
   min-block-size: 0;
