@@ -75,6 +75,25 @@ Only after the instructor approves. Run from the repo root.
 
 The logins live on the `users` volume: they survive a deploy and a rollback, and are deleted with the instance.
 
+## Fill the demo therapist around today
+
+After `seed-demo` (step 9), and again whenever the calendar has run empty. On the instance, in an SSM session, with the app running and a release that holds `seed_demo_data.py`:
+
+```bash
+cd /opt/therabrief
+sudo docker compose exec records /app/.venv/bin/python seed_demo_data.py            # dry run: reads only, shows what it would add
+sudo docker compose exec records /app/.venv/bin/python seed_demo_data.py --apply    # keep the ids it prints
+```
+
+For `therapist-demo` and the five patients of `seed-demo`, Sunday to Thursday, Israel time:
+
+- today and the next 13 days: every hour from 08:00 to 16:00 is published and booked, except one free slot a day;
+- the 14 days before today: up to 4 meetings a day, about 80% of them with an approved Hebrew summary and homework, not published to the patient. No drafts: a draft exists only for a recording, with both consents.
+
+It only adds: an existing slot or note is never changed (a free published slot may be booked), and running it again, also after an error, adds only what is missing. Two limits of a later run: at most 4 meetings a day get a summary, though each day filled ahead has 8, and there are 10 summary texts per patient. So a second fill two weeks later leaves most past meetings without a summary; the output gives the number. A seeded summary that was deleted in the app can come back on the next run. It creates no patient, login, recording or consent, and calls no model. The summaries get their vectors when a brief is next created for that patient (a few embedding calls); a brief saved earlier stays as it was until then.
+
+**Undo.** There is no undo command. In the app: a summary can be deleted, and a future appointment cancelled. A past meeting cannot be removed there. To remove everything, `deploy/wipe-demo-data.sh` from your computer deletes **all** the demo data, not only what this script added; then repeat step 9 (with `-- --start-date <a coming Sunday>`: it refuses a start in the past). That makes new patients with new logins; the old patient logins and the vectors in Postgres stay behind, unused.
+
 ## Session recordings (M7) on a running setup
 
 From the repo root on your computer, each first as a dry run and then with `DRY_RUN=0`:
