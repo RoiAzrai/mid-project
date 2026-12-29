@@ -322,3 +322,73 @@ describe("test_dictation_respects_the_max_length", () => {
     expect(appendDictation("", "x".repeat(50), 10)).toHaveLength(10);
   });
 });
+
+describe("the question mark after dictation", () => {
+  /** As the hook does it: each commit goes into the draft. */
+  const dictate = (draft: string, talk: (dictation: ReturnType<typeof make>) => void) => {
+    const dictation = make();
+    dictation.start();
+    talk(dictation);
+    dictation.confirm();
+    return committed.reduce((text, heard) => appendDictation(text, heard, 100), draft);
+  };
+
+  it("test_the_mark_comes_once_at_the_end_of_all_the_turns", () => {
+    expect(
+      dictate("", () => {
+        FakeRecognition.last().say("מתי הפגישה", false);
+        FakeRecognition.last().say("מתי הפגישה");
+        FakeRecognition.last().endTurn();
+        FakeRecognition.last().say("הבאה שלי");
+      }),
+    ).toBe("מתי הפגישה הבאה שלי?");
+  });
+
+  it("test_an_interim_only_question_gets_the_mark", () => {
+    expect(dictate("", () => FakeRecognition.last().say("מה שלומך", false))).toBe("מה שלומך?");
+  });
+
+  it("test_a_final_result_that_comes_twice_does_not_double_the_mark", () => {
+    const text = dictate("", () => {
+      FakeRecognition.last().say("מה שלומך");
+      FakeRecognition.last().say("מה שלומך");
+    });
+    expect(text.match(/\?/g)).toHaveLength(1);
+    expect(text.endsWith("?")).toBe(true);
+  });
+
+  it("test_a_later_turn_that_starts_with_an_opener_is_not_a_question", () => {
+    expect(
+      dictate("", () => {
+        FakeRecognition.last().say("אני לא יודע");
+        FakeRecognition.last().endTurn();
+        FakeRecognition.last().say("מה לעשות");
+      }),
+    ).toBe("אני לא יודע מה לעשות");
+  });
+
+  it("test_only_the_dictated_text_is_checked_and_typed_text_is_kept", () => {
+    expect(appendDictation("שלום", "מתי הפגישה", 100)).toBe("שלום מתי הפגישה?");
+    expect(appendDictation("מה קרה", "אתמול בערב", 100)).toBe("מה קרה אתמול בערב");
+    expect(appendDictation("מה שלומך?", "מתי הפגישה", 100)).toBe("מה שלומך? מתי הפגישה?");
+  });
+
+  // Accepted misses: the rule sees one dictation, not what is already in the box.
+  it("test_known_miss_the_text_before_the_dictation_is_not_looked_at", () => {
+    expect(appendDictation("אני לא יודע", "מתי הפגישה", 100)).toBe("אני לא יודע מתי הפגישה?");
+    expect(appendDictation(appendDictation("", "מה קרה", 100), "אתמול בערב", 100)).toBe("מה קרה? אתמול בערב");
+  });
+
+  it("test_nothing_heard_or_a_cancel_adds_no_mark", () => {
+    expect(appendDictation("מה קרה", " ", 100)).toBe("מה קרה");
+    expect(dictate("מה קרה", (dictation) => {
+      FakeRecognition.last().say("מתי הפגישה");
+      dictation.cancel();
+    })).toBe("מה קרה");
+  });
+
+  it("test_the_mark_never_goes_past_the_limit", () => {
+    expect(appendDictation("", "מה קרה", 7)).toBe("מה קרה?");
+    expect(appendDictation("", "מה קרה", 6)).toBe("מה קרה");
+  });
+});

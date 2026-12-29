@@ -1168,6 +1168,18 @@ describe("dictation in the chat", () => {
     expect(sent().messages).toEqual([{ role: "user", content: "שלום עולם" }]);
   });
 
+  it("test_chat_dictated_question_gets_a_question_mark_and_typed_text_does_not", () => {
+    const screen = supported();
+    type(screen, "מה קרה");
+    expect(input(screen).props.value).toBe("מה קרה");
+    type(screen, "");
+    screen.click(MIC);
+    FakeRecognition.last().say("מתי הפגישה הבאה");
+    screen.click(FINISH);
+    expect(input(screen).props.value).toBe("מתי הפגישה הבאה?");
+    expect(fetchMock).not.toHaveBeenCalled(); // dictation never sends
+  });
+
   it("test_chat_x_discards", () => {
     const screen = supported();
     type(screen, "שלום");
