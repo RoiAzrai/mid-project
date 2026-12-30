@@ -62,13 +62,16 @@ export function SessionReminder() {
       if (checking) return; // the last one still waits, behind a long request
       checking = true;
       void nextSessionAction(conversation.owner())
-        .then((result) => {
+        .then(async (result) => {
           if (!result.ok) {
             if (!result.changed) return;
             // Another therapist is logged in: the card and the conversation go at once.
             setSession(null);
             return conversation.switched(result.owner);
           }
+          // Another therapist may have logged in while this was on its way: as in the chat, nothing of a reply
+          // is shown before the server says the session is still the owner's.
+          if (result.session && !(await conversation.confirm())) return setSession(null);
           setSession(result.session);
           setNow(Date.now());
         })
