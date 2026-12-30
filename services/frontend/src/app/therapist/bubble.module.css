@@ -127,7 +127,8 @@
   container-type: size; /* the chat's styles ask how short it is */
 }
 
-.window:focus {
+.window:focus,
+.window .chat > section:focus {
   outline: none;
 }
 
@@ -161,7 +162,7 @@
   cursor: pointer;
 }
 
-/* "New chat" is smaller here, so the unsaved notice beside it is read whole. */
+/* "New chat" is smaller here, in the narrow header of the window. */
 .header button:not(.down) {
   padding-inline: var(--s3);
   font-size: var(--text-sm);

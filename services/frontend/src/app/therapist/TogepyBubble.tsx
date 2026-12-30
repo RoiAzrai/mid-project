@@ -6,11 +6,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { TogepySprout } from "../../components/TogepySprout";
-import { patientQuestions, READY_QUESTIONS } from "../../lib/ready-questions";
+import { PATIENT_LABELS, patientQuestions, READY_LABELS, READY_QUESTIONS } from "../../lib/ready-questions";
 import { followVisibleArea } from "../../lib/viewport";
 import { AssistantChat } from "./assistant/AssistantChat";
 import { CHAT_PATH, useConversation } from "./assistant/ConversationProvider";
-import { NewChatButton, UnsavedNote } from "./assistant/NewChatButton";
+import { NewChatButton } from "./assistant/NewChatButton";
 import styles from "./bubble.module.css";
 import { useCurrentPatient } from "./CurrentPatient";
 import { ReminderCard, reminderText, useReminder } from "./SessionReminder";
@@ -162,7 +162,9 @@ export function TogepyBubble({ owner, maxMessages }: { owner: string; maxMessage
                 owner={owner}
                 floating
                 questions={about ? patientQuestions(about) : READY_QUESTIONS}
+                labels={about ? PATIENT_LABELS : READY_LABELS}
                 about={about ? { name: about, onRemove } : undefined}
+                page={patient.open}
               />
             </ChatWindow>
           )}
@@ -241,7 +243,6 @@ function ChatWindow({ panel, patient, reminder, onClose, children }: { panel: Re
           <header className={styles.header}>
             <TogepySprout size={32} blink />
             <h2 id={TITLE_ID}>Togepy</h2>
-            <UnsavedNote />
             <NewChatButton />
             <button type="button" className={styles.down} aria-label="סגירת הצ'אט" title="סגירת הצ'אט" onClick={onClose}>
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

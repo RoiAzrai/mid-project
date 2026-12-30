@@ -40,7 +40,8 @@ vi.mock("next/link", () => ({ default: (props: Record<string, unknown>) => <a {.
 
 const { AssistantChat } = await import("./AssistantChat");
 const { ConversationProvider } = await import("./ConversationProvider");
-const { NewChatButton, UnsavedNote } = await import("./NewChatButton");
+const { ChatHeader } = await import("./ChatHeader");
+const { NewChatButton } = await import("./NewChatButton");
 const { sendMessageAction, createChatBriefAction } = await import("./actions");
 const { GET: sessionRoute } = await import("../../session/route");
 const { default: Page } = await import("./page");
@@ -797,24 +798,22 @@ const composerCss = () => readFileSync(new URL("../../../components/Composer.mod
 const assistantCss = () => readFileSync(new URL("./assistant.module.css", import.meta.url), "utf8");
 
 describe("the chat header", () => {
-  // Named: one compact row with the mark and the name as the h1; the notice appears once.
-  it("test_header_of_an_empty_chat_has_the_mark_and_the_name_and_one_notice", async () => {
+  // Named: one compact row with the mark and the name as the h1.
+  it("test_header_of_an_empty_chat_has_the_mark_and_the_name_and_no_notice", async () => {
     const html = renderToStaticMarkup(<ConversationProvider owner={OWNER} checkTimeoutMs={1000}>{await Page()}</ConversationProvider>);
     expect(html).toContain("<h1>Togepy</h1>");
     expect(html).not.toContain("העוזר האישי של הקליניקה");
     expect(html).toContain('width="40"');
-    expect(html).not.toContain(">השיחה לא נשמרת</p>"); // the empty chat says it in full instead
+    expect(html).not.toContain("השיחה לא נשמרת");
     expect(html.indexOf("<svg")).toBeLessThan(html.indexOf("<h1>"));
-    expect(html).toContain("השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה.");
-    expect(assistantCss()).toMatch(/\.notice \{[^}]*color: var\(--stone\);[^}]*font-size: var\(--text-sm\)/);
   });
 });
 
 describe("room for the conversation", () => {
-  it("test_the_ready_questions_are_one_sideways_row_at_every_size", () => {
+  it("test_on_the_chat_page_the_ready_questions_are_one_sideways_row", () => {
     const always = assistantCss().split("@container")[0];
-    expect(always).toMatch(/\.chat \.questions \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/);
-    expect(always).toMatch(/\.chat \.questions > button \{[^}]*flex: none;/);
+    expect(always).toMatch(/\.chat\[data-chat-screen\] \.questions \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/);
+    expect(always).toMatch(/\.chat\[data-chat-screen\] \.questions > button \{[^}]*flex: none;/);
   });
 
   it("brings a chip reached by keyboard into view, and leaves a tapped one where it is", () => {
@@ -827,31 +826,21 @@ describe("room for the conversation", () => {
     focus(true);
     expect(moved).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   });
-
-  it("says when the conversation is deleted in the empty state only", async () => {
-    const full = "רענון הדף או יציאה מהמערכת מוחקים אותה";
-    answer(reply());
-    const screen = open();
-    expect(screen.nodes().map(textOf).join()).toContain(full);
-    await send(screen, "שאלה");
-    expect(screen.nodes().filter((n) => n.type === "section").map(textOf).join()).not.toContain(full);
-  });
 });
 
-describe("the notice appears once", () => {
-  const texts = (screen: Screen) => screen.nodes().filter((n) => n.type === "p").map(textOf).filter((t) => t.startsWith("השיחה לא נשמרת"));
-  it("in full in an empty chat, and only short once something was said", async () => {
+describe("no deletion notice", () => {
+  it("test_neither_the_header_nor_the_chat_says_it_also_once_something_was_said", async () => {
     answer(reply());
     const screen = mount(
       <ConversationProvider owner={OWNER} checkTimeoutMs={1000}>
-        <UnsavedNote />
+        <ChatHeader />
         <AssistantChat maxMessages={12} owner={OWNER} />
       </ConversationProvider>,
     );
-    expect(texts(screen)).toEqual(["השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה."]);
+    expect(screen.text()).not.toContain("השיחה לא נשמרת");
     await send(screen, "שאלה");
-    expect(texts(screen)).toEqual(["השיחה לא נשמרת"]);
-    expect(readFileSync(new URL("./ChatHeader.tsx", import.meta.url), "utf8")).toContain("<UnsavedNote />");
+    expect(screen.text()).not.toContain("השיחה לא נשמרת");
+    expect(screen.find("שיחה חדשה")).toBeDefined();
   });
 });
 

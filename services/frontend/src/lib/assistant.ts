@@ -59,8 +59,6 @@ export function startsGroup(turns: { role: ChatMessage["role"] }[], at: number):
 export const ASSISTANT_MESSAGES = {
   intro: "אפשר לשאול על הפגישות של היום, לבקש תקציר לפני פגישה או לחפש בנוהלי המרפאה.",
   /** In the header row; the full sentence is in the empty chat. */
-  unsavedShort: "השיחה לא נשמרת",
-  unsaved: "השיחה לא נשמרת: רענון הדף או יציאה מהמערכת מוחקים אותה.",
   /** Read by a screen reader only, while the dots show. */
   thinking: "העוזר חושב",
   newChat: "שיחה חדשה",

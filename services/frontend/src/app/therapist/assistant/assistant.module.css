@@ -11,22 +11,6 @@
   font-size: var(--text-lg);
 }
 
-.notice {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--stone);
-  font-size: var(--text-sm);
-}
-
-/* When it is deleted, said once, above the introduction of an empty chat. */
-.unsaved {
-  color: var(--stone);
-  font-size: var(--text-sm);
-  text-align: center;
-}
-
 /* The conversation: bubbles, the therapist's at the start, Togepy's at the end. */
 .turns {
   /* Togepy's tail corner: no spacing token is 6px (--s1 is 4, --s2 is 8), so it is a named value of its own. */
@@ -301,7 +285,7 @@
   margin-inline-start: auto;
 }
 
-/* Less side padding than other buttons: at 375px the unsaved notice beside it stays whole. */
+/* Less side padding than other buttons, in the one row of the header. */
 .header .newChat {
   padding-inline: var(--s3);
 }
@@ -322,35 +306,44 @@ section.chat {
   margin-block-end: var(--s2);
 }
 
-/* The ready questions are always one row that scrolls sideways: a chip cut at the edge shows there are more.
-   A swipe, the thin bar (globals.css) and Tab all reach every one. */
+/* The ready questions wrap onto rows (ReadyQuestions.module.css). */
 .chat .questions {
   flex: 1 1 0;
   min-inline-size: 0;
+}
+
+/* On the chat page they are one row that scrolls sideways: a chip cut at the edge shows there are more.
+   A swipe, the thin bar (globals.css) and Tab all reach every one. */
+.chat[data-chat-screen] .questions {
   flex-wrap: nowrap;
   overflow-x: auto;
   overscroll-behavior: contain;
 }
 
-.chat .questions > button {
+.chat[data-chat-screen] .questions > button {
   flex: none;
   max-inline-size: none;
 }
 
 /* Inside the chip, or the sideways scroll would cut the ring. */
-.chat .questions > button:focus-visible {
+.chat[data-chat-screen] .questions > button:focus-visible {
   outline-offset: calc(-1 * var(--s1));
 }
 
 /* A finger swipes the row and needs no bar; a mouse has the bar and the wheel. */
 @media (hover: none) and (pointer: coarse) {
-  .chat .questions {
+  .chat[data-chat-screen] .questions {
     scrollbar-width: none;
   }
 
-  .chat .questions::-webkit-scrollbar {
+  .chat[data-chat-screen] .questions::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* The arrow stays at the end also when it is alone. */
+.latest {
+  margin-inline-start: auto;
 }
 
 /* A short window: the words of the empty chat, without the picture above them. */
@@ -379,8 +372,10 @@ section.chat {
   }
 }
 
-/* Keyboard open on a small phone: the chip and the conversation need the room of the ready questions. */
+/* Keyboard open on a small phone: the conversation needs the room of the ready questions, in the window also
+   without the patient chip, as they take rows there. */
 @container (max-height: 26rem) {
+  .chat:not([data-chat-screen]) .questions,
   .chat:has(> .about) .questions {
     display: none;
   }

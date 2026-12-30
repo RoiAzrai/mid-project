@@ -12,4 +12,5 @@
   border-radius: var(--radius-pill);
   font-weight: 600;
   text-align: start;
+  overflow-wrap: anywhere;
 }

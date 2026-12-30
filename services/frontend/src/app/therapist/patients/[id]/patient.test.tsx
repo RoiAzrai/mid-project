@@ -543,3 +543,25 @@ describe("the new note page", () => {
     await expect(renderNew()).rejects.toMatchObject({ url: "/login?error=expired" });
   });
 });
+
+describe("the parts that reset with the patient", () => {
+  type Element = { key: string | null; props: { children?: unknown } };
+  /** Every list of siblings in the page's elements, as their keys. */
+  const keys = (node: unknown, found: string[][] = []) => {
+    if (Array.isArray(node)) {
+      found.push(node.flatMap((child) => ((child as Element | null)?.key ? [(child as Element).key!] : [])));
+      for (const child of node) keys(child, found);
+    } else if (node && typeof node === "object" && "props" in node) keys((node as Element).props.children, found);
+    return found;
+  };
+
+  it("test_siblings_have_distinct_keys_and_each_key_names_the_patient", async () => {
+    serve([note(), file("audio"), file("pdf")]);
+    const lists = keys(await Page({ params: Promise.resolve({ id: "patient-1" }) }));
+    for (const list of lists) expect(new Set(list).size).toBe(list.length);
+    const all = lists.flat();
+    // CurrentPatient, BriefSection, UpcomingCard, Meetings, PatientNotes and Recordings.
+    expect(all).toHaveLength(6);
+    for (const key of all) expect(key).toContain("patient-1");
+  });
+});

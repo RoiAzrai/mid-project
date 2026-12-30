@@ -8,7 +8,7 @@ import { patientQuestions, READY_QUESTIONS } from "../../lib/ready-questions";
 import { signToken } from "../../lib/tokens";
 import { jsonResponse, Redirect, TEST_ENV, TEST_TOKEN_SETTINGS } from "../../test/env";
 import { FakeRecognition } from "../../test/fake-recognition";
-import { flushEffects, mount, textOf, unmount } from "../../test/mini-react";
+import { flushEffects, mount, textOf, unmount, type Node } from "../../test/mini-react";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 const MINUTE = 60_000;
@@ -136,6 +136,8 @@ const press = async (screen: Screen) => {
   await run(screen);
 };
 const escape = (over: object = {}) => page.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape", ...over }));
+/** The full question of a chip: its tooltip where the label on it is shorter. */
+const questionOf = (chip: Node | string) => String((chip as Node).props.title ?? textOf(chip));
 const css = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 
 describe("the bubble", () => {
@@ -336,7 +338,7 @@ describe("on a patient page", () => {
     const screen = await open({});
     await press(screen);
     expect(textOf(win(screen)!)).toContain(`המטופל/ת בדף: ${NAME}`);
-    const chips = screen.nodes().filter((n) => n.props["aria-label"] === "שאלות מוכנות").flatMap((n) => n.children).map(textOf);
+    const chips = screen.nodes().filter((n) => n.props["aria-label"] === "שאלות מוכנות").flatMap((n) => n.children).map(questionOf);
     expect(chips).toEqual(patientQuestions(NAME));
     expect(chips.every((question) => question.includes(NAME))).toBe(true);
   });
@@ -384,12 +386,12 @@ describe("the patient chip above the input", () => {
   it("does not add it twice, and not to a ready question", async () => {
     const screen = await open({});
     await press(screen);
-    await type(screen, `מה שלום ${NAME}?`);
+    screen.click("סיכומים חסרים");
+    await wait();
     answers[0](reply("בסדר"));
     await wait();
-    screen.click(patientQuestions(NAME)[2]);
-    await wait();
-    expect(asked).toEqual([`מה שלום ${NAME}?`, patientQuestions(NAME)[2]]);
+    await type(screen, `מה שלום ${NAME}?`);
+    expect(asked).toEqual([patientQuestions(NAME)[2], `מה שלום ${NAME}?`]);
   });
 
   it("the X takes the name off the question, the header and the ready questions, for this visit", async () => {
@@ -562,5 +564,170 @@ describe("two therapists on one browser", () => {
     expect(bubble(screen)).toBeDefined();
     expect(win(screen)).toBeUndefined();
     expect(screen.text()).not.toContain("של א");
+  });
+});
+
+describe("the ready questions in the window", () => {
+  const chips = (screen: Screen) => screen.nodes().filter((n) => n.props["aria-label"] === "שאלות מוכנות").flatMap((n) => n.children).map(questionOf);
+  const goTo = async (screen: Screen, next: typeof here) => {
+    here = next;
+    await run(screen);
+  };
+  const ask = async (screen: Screen, text: string) => {
+    (input(screen)!.props.onChange as (event: object) => void)({ target: { value: text } });
+    screen.click("שליחת ההודעה");
+    await wait();
+  };
+  const answered = async (response = reply("תשובה")) => {
+    answers.at(-1)!(response);
+    await wait();
+  };
+  const SECOND = { id: "patient-2", name: OTHER, owner: A };
+
+  it("test_wraps_in_the_window_and_stays_one_row_on_the_chat_page", () => {
+    const style = css("./assistant/assistant.module.css");
+    // Every rule that makes the sideways row is for the chat page only.
+    for (const rule of style.match(/[^{}]*\.questions[^{}]*\{[^}]*(nowrap|overflow-x|flex: none|max-inline-size: none)[^}]*\}/g)!) expect(rule).toContain("[data-chat-screen]");
+    const wrapped = css("../../components/ReadyQuestions.module.css");
+    expect(wrapped).toMatch(/\.list \{[^}]*flex-wrap: wrap;[^}]*gap: var\(--s2\)/);
+    expect(wrapped).toMatch(/\.chip \{[^}]*max-inline-size: 100%;/);
+    expect(wrapped).toMatch(/\.chip \{[^}]*overflow-wrap: anywhere;/);
+  });
+
+  it("test_a_short_window_has_no_ready_questions_with_or_without_the_patient_chip", () => {
+    const short = css("./assistant/assistant.module.css").split("@container (max-height: 26rem)")[1];
+    expect(short).toMatch(/\.chat:not\(\[data-chat-screen\]\) \.questions[^{]*\{\s*display: none;/);
+  });
+
+  it.each([
+    ["typed", async (screen: Screen) => ask(screen, "שאלה")],
+    ["by chip", async (screen: Screen) => (screen.click(READY_QUESTIONS[0]), wait())],
+  ])("test_hidden_after_the_first_question_%s_also_after_closing", async (_, send) => {
+    const screen = await open();
+    await press(screen);
+    expect(chips(screen)).toEqual(READY_QUESTIONS);
+    await send(screen);
+    expect(chips(screen)).toEqual([]);
+    await answered();
+    await press(screen);
+    await press(screen);
+    expect(chips(screen)).toEqual([]);
+  });
+
+  it("test_back_when_the_conversation_is_empty_again", async () => {
+    const screen = await open();
+    await press(screen);
+    await ask(screen, "שאלה");
+    await answered(jsonResponse({}, 500));
+    await wait(1);
+    expect(chips(screen)).toEqual(READY_QUESTIONS);
+    await ask(screen, "שאלה");
+    await answered();
+    conversation.reset();
+    await run(screen);
+    expect(chips(screen)).toEqual(READY_QUESTIONS);
+  });
+
+  it("test_a_later_failed_question_leaves_them_hidden", async () => {
+    const screen = await open();
+    await press(screen);
+    await ask(screen, "שאלה");
+    await answered();
+    await ask(screen, "עוד שאלה");
+    await answered(jsonResponse({}, 500));
+    await wait(1);
+    expect(chips(screen)).toEqual([]);
+  });
+
+  it("test_back_on_another_patient_page_until_the_next_question", async () => {
+    const screen = await open({});
+    await press(screen);
+    await ask(screen, "שאלה");
+    await answered();
+    expect(chips(screen)).toEqual([]);
+    await goTo(screen, SECOND);
+    expect(chips(screen)).toEqual(patientQuestions(OTHER));
+    await ask(screen, "עוד שאלה");
+    expect(chips(screen)).toEqual([]);
+  });
+
+  it("test_not_back_for_the_x_the_home_page_or_the_same_patient", async () => {
+    const screen = await open({});
+    await press(screen);
+    await ask(screen, "שאלה");
+    await answered();
+    screen.click(`הסרת ${NAME} מהשאלה`);
+    await run(screen);
+    expect(chips(screen)).toEqual([]);
+    await goTo(screen, null);
+    expect(chips(screen)).toEqual([]);
+    await goTo(screen, { id: "patient-1-again", name: NAME, owner: A });
+    expect(chips(screen)).toEqual([]);
+  });
+
+  it("test_no_empty_row_is_left_above_the_input", () => {
+    expect(css("./assistant/AssistantChat.tsx")).toMatch(/\{\(chips \|\| arrow\) && \(\s*<div className=\{styles\.tray\}>/);
+  });
+});
+
+describe("short labels on the ready questions", () => {
+  const chips = (screen: Screen) => screen.nodes().find((n) => n.props["aria-label"] === "שאלות מוכנות")!.children as Node[];
+  const PATIENT_LABELS = ["תקציר לפגישה", "סקירה כללית", "סיכומים חסרים", "מקורות תיעוד"];
+  const sets = [
+    ["general", false, ["מה היום שלי?", "מי המטופל הבא?", "סיכומים לאישור", "נוהל ביטול"], () => READY_QUESTIONS],
+    ["patient", true, PATIENT_LABELS, () => patientQuestions(NAME)],
+  ] as const;
+
+  it.each(sets)("test_%s_chips_are_named_by_the_label_and_described_by_the_full_question", async (_, onPatient, labels, questions) => {
+    const screen = await open(onPatient ? {} : undefined);
+    await press(screen);
+    expect(chips(screen).map(textOf)).toEqual(labels);
+    // No aria-label: the accessible name is the text on the chip, and the title is then its description.
+    expect(chips(screen).filter((chip) => "aria-label" in chip.props && chip.props["aria-label"] !== undefined)).toEqual([]);
+    expect(chips(screen).map((chip) => chip.props.title)).toEqual(questions());
+  });
+
+  const each = sets.flatMap(([set, onPatient, labels, questions]) => labels.map((label, at) => [set, label, onPatient, at, questions] as const));
+  it.each(each)("test_%s_label_%s_sends_the_full_question", async (_, label, onPatient, at, questions) => {
+    const screen = await open(onPatient ? {} : undefined);
+    await press(screen);
+    (chips(screen).find((chip) => textOf(chip) === label)!.props.onClick as () => void)();
+    await wait();
+    expect(asked).toEqual([questions()[at]]);
+    expect(conversation.getState().turns[0].content).toBe(questions()[at]);
+  });
+
+  it("test_the_name_that_is_sent_is_the_patient_on_screen", async () => {
+    const screen = await open({});
+    await press(screen);
+    here = { id: "patient-2", name: OTHER, owner: A };
+    await run(screen);
+    (chips(screen)[1].props.onClick as () => void)();
+    await wait();
+    expect(asked).toEqual([patientQuestions(OTHER)[1]]);
+    expect(asked[0]).not.toContain(NAME);
+  });
+
+  it("test_the_window_header_has_no_unsaved_notice", async () => {
+    const screen = await open();
+    await press(screen);
+    screen.click(READY_QUESTIONS[0]);
+    await wait();
+    answers[0](reply("תשובה"));
+    await wait();
+    expect(textOf(win(screen)!)).not.toContain("השיחה לא נשמרת");
+  });
+});
+
+describe("focus after a ready question", () => {
+  it("test_a_tapped_chip_leaves_the_focus_in_the_window", async () => {
+    const screen = await open();
+    await press(screen);
+    const section = screen.nodes().find((n) => n.type === "section" && n.props["aria-label"] === "שיחה עם Togepy")!;
+    expect(section.props.tabIndex).toBe(-1); // it can take the focus, and Tab does not stop on it
+    const focus = vi.fn();
+    (section.props.ref as { current: unknown }).current = { focus, contains: () => true };
+    screen.click(READY_QUESTIONS[0]);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 });

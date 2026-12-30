@@ -18,10 +18,3 @@ export function NewChatButton() {
     </Button>
   );
 }
-
-/** The short notice, in the header once something was said. An empty chat says it in full itself. */
-export function UnsavedNote() {
-  const conversation = useConversation();
-  const { turns } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
-  return turns.length === 0 ? null : <p className={styles.notice}>{ASSISTANT_MESSAGES.unsavedShort}</p>;
-}

@@ -83,7 +83,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       </section>
       {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
       {/* Keyed by patient: another patient's card starts closed. */}
-      <UpcomingCard key={id} meetings={loaded.upcoming} />
+      <UpcomingCard key={`upcoming-${id}`} meetings={loaded.upcoming} />
       <section aria-labelledby="meetings-title">
         <h2 id="meetings-title" className={styles.head}>
           <span>פגישות וסיכומים</span>
@@ -98,7 +98,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             סיכומים וקבצים שאינם משויכים לפגישה
           </h2>
           {loaded.legacyNotes.length > 0 && <PatientNotes key={id} patientId={id} notes={loaded.legacyNotes} />}
-          {loaded.legacySessions.length > 0 && <Recordings key={id} patientId={id} sessions={loaded.legacySessions} refreshMs={refreshSeconds * 1000} />}
+          {loaded.legacySessions.length > 0 && <Recordings key={`recordings-${id}`} patientId={id} sessions={loaded.legacySessions} refreshMs={refreshSeconds * 1000} />}
         </section>
       )}
     </div>

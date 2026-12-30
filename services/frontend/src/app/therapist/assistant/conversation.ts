@@ -7,8 +7,9 @@ import { messageFor } from "../../../lib/messages.he";
 import { holdReload } from "../../../lib/version-reload";
 
 export type Turn = ChatMessage & { answer?: AssistantAnswer };
-/** `briefFor`: the patient whose brief is being written now. */
-export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null; briefFor?: string };
+/** `briefFor`: the patient whose brief is being written now. `askedOn`: not there until a question is sent; then whose
+ * page was open when the last one was (null: no patient's). */
+export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null; briefFor?: string; askedOn?: string | null };
 /** `turn`: the message to open at, once. `shown`: how many messages the chat screen has placed. More than that arrived while it was away. */
 export type ScrollPosition = { top: number; atEnd: boolean; shown?: number; turn?: number };
 
@@ -190,19 +191,20 @@ export function createConversation(deps: Deps) {
       });
   }
 
-  /** `keep` stays in the draft: a ready question does not replace what was typed. */
-  function send(content: string, max: number, keep = "") {
+  /** `keep` stays in the draft: a ready question does not replace what was typed. `page`: whose page is open. */
+  function send(content: string, max: number, keep = "", page: string | null = null) {
     if (closed || running || !content) return;
     const before = state.turns;
+    const askedBefore = state.askedOn;
     const asked: Turn[] = [...before, { role: "user", content }];
     const id = (sessionId ??= newSessionId());
     scroll = { ...scroll, atEnd: true };
-    set({ turns: asked, draft: keep, error: null, waiting: true });
+    set({ turns: asked, draft: keep, error: null, waiting: true, askedOn: page });
     run<{ answer: AssistantAnswer }>(
       () => deps.send(recentMessages(asked, max), id, owner!),
       ({ answer }) => set({ turns: [...asked, { role: "assistant", content: answer.reply, answer }] }),
       // What was typed is never replaced by a ready question that failed.
-      (message) => set({ turns: before, draft: keep ? state.draft : joined(content, state.draft), error: message }),
+      (message) => set({ turns: before, draft: keep ? state.draft : joined(content, state.draft), error: message, askedOn: askedBefore }),
     );
   }
 
