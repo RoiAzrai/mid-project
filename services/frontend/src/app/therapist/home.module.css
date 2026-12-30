@@ -175,6 +175,7 @@
   gap: var(--s2);
   min-block-size: var(--tap);
   padding-block: var(--s2);
+  padding-inline: var(--s3); /* the date stays clear of the list's scrollbar, and the highlight is even on both sides */
   border-block-start: 1px solid var(--rule);
   color: var(--ink);
   font-weight: 700;
