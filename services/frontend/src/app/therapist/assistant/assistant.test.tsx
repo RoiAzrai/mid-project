@@ -627,6 +627,41 @@ describe("a brief and handbook sources in a reply", () => {
   });
 });
 
+describe("dates in a text Togepy wrote", () => {
+  const DATED = {
+    ...BRIEF,
+    record_sentences: [{ ...BRIEF.record_sentences[0], text: "נקבע יעד ל-2026-12-30" }],
+    suggestions: [{ ...BRIEF.suggestions[0], text: "לבדוק שוב ב-2027-01-05" }],
+  };
+
+  it("test_a_brief_in_the_chat_shows_no_iso_date", async () => {
+    answer(reply({ patient_id: "patient-1", brief: DATED }));
+    const screen = open();
+    await send(screen, "תקציר לנועה");
+    expect(screen.text()).toContain("נקבע יעד ל-30/12/2026");
+    expect(screen.text()).toContain("לבדוק שוב ב-05/01/2027");
+    expect(screen.text()).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("test_a_reply_shows_no_iso_date_and_the_therapists_own_text_stays_as_typed", async () => {
+    answer(reply({ reply: "הפגישה ב-2026-12-30 בשעה 09:00" }));
+    const screen = open();
+    await send(screen, "מה יש ב-2026-12-30?");
+    expect(messages(screen).map(textOf)).toEqual([
+      expect.stringContaining("מה יש ב-2026-12-30?"),
+      expect.stringContaining("הפגישה ב-30/12/2026 בשעה 09:00"),
+    ]);
+  });
+
+  it("test_the_history_sent_to_the_server_keeps_the_original_date", async () => {
+    answer(reply({ reply: "הפגישה ב-2026-12-30" }));
+    const screen = open();
+    await send(screen, "מתי?");
+    await send(screen, "תודה");
+    expect(sent().messages[1]).toEqual({ role: "assistant", content: "הפגישה ב-2026-12-30" });
+  });
+});
+
 describe("next actions for the patients a reply is about", () => {
   const NOA = { patient_id: "patient-1", display_name: "נועה דמו" };
   const ITAI = { patient_id: "patient-2", display_name: "איתי דמו" };

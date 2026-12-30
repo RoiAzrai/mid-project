@@ -98,3 +98,12 @@ export function formatDateAndClock(date: Date, timeZone: string): string {
 export function msUntilNextMinute(nowMs: number): number {
   return MINUTE_MS - (nowMs % MINUTE_MS);
 }
+
+// No lookbehind: an older Safari cannot parse it. What stands before the date is kept as the first group. A
+// Hebrew prefix may be joined with a hyphen ("ב-2026-12-30"); an id, a file name, a link or a timestamp is no date.
+const ISO_DATE_IN_TEXT = /(^|[^\w/.-]|(?:^|[^\w-])-)(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w/]|[-.:]\w)/g;
+
+/** A text Togepy wrote, for the screen only: "2026-12-30" in it is shown as "30/12/2026". */
+export function withLocalDates(text: string): string {
+  return text.replace(ISO_DATE_IN_TEXT, "$1$4/$3/$2");
+}

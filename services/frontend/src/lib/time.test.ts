@@ -7,6 +7,7 @@ import {
   formatLongDate,
   msUntilNextMinute,
   weekAhead,
+  withLocalDates,
   zonedToIso,
 } from "./time";
 
@@ -97,5 +98,33 @@ describe("greeting date and clock (S1)", () => {
     expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 30))).toBe(30_000);
     expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 0))).toBe(60_000);
     expect(msUntilNextMinute(Date.UTC(2026, 11, 6, 7, 41, 59, 999))).toBe(1);
+  });
+});
+
+describe("withLocalDates: ISO dates inside a text Togepy wrote", () => {
+  it.each([
+    ["הפגישה ב-2026-12-30.", "הפגישה ב-30/12/2026."],
+    ["2026-12-30", "30/12/2026"],
+    ["(2026-12-01, 2026-12-02)", "(01/12/2026, 02/12/2026)"],
+    ["2026-12-01,2026-12-02", "01/12/2026,02/12/2026"],
+    ["מ-2026-12-01 עד 2026-12-30", "מ-01/12/2026 עד 30/12/2026"],
+    ["ביום 2026-12-30 09:00", "ביום 30/12/2026 09:00"],
+  ])("shows %s as %s", (text, shown) => {
+    expect(withLocalDates(text)).toBe(shown);
+  });
+
+  it.each([
+    ["a full timestamp or slot id", "2026-12-30T09:00:00Z"],
+    ["a note id", "20261201T090000000000Z-0123456789abcdef"],
+    ["an id that holds a date", "slot-2026-12-30"],
+    ["an id that starts with a date", "2026-12-30-ab12"],
+    ["a file name", "report_2026-12-30.pdf 2026-12-30.pdf"],
+    ["a link", "https://example.com/2026-12-30/a"],
+    ["a longer number", "12026-12-30 2026-12-301"],
+    ["what is not a date", "2026-13-01 2026-12-32 2026-00-10"],
+    ["a time", "09:00-10:00"],
+    ["a date already in this form", "30/12/2026"],
+  ])("leaves %s as it is", (_, text) => {
+    expect(withLocalDates(text)).toBe(text);
   });
 });
