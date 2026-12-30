@@ -67,6 +67,8 @@ let saved: object | null = null;
 let slotsStatus = 200;
 let briefStatus = 200;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  // The browser's session check: the real route answers it.
+  if (url === "/session") return sessionRoute(new Request("http://localhost/session", init));
   if (url.includes("/slots")) return jsonResponse(slots, slotsStatus);
   if (init?.method === "POST") return jsonResponse(brief(inMinutes(0)));
   if (briefStatus !== 200) return jsonResponse({}, briefStatus);
@@ -181,6 +183,44 @@ describe("when the card shows", () => {
     expect(screen.nodes().some((n) => n.props.role === "status" && textOf(n).includes("14:45"))).toBe(true);
     expect(card(screen)!.props["aria-label"]).toBe("תזכורת לפני פגישה");
     expect(screen.nodes().some((n) => n.props.autoFocus || n.props.role === "dialog")).toBe(false);
+  });
+});
+
+// A reply that was on its way while the login changed: it was read for the therapist before.
+describe("a reply that arrives late", () => {
+  const other = () => signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
+
+  /** A page load whose appointment answer is still on its way. */
+  async function openPending() {
+    slots = [slot(45)];
+    let respond!: () => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (respond = () => resolve(jsonResponse(slots)))));
+    const screen = await open();
+    return { screen, respond };
+  }
+
+  it.each([
+    ["another therapist logged in", () => (token = other())],
+    ["the session ended", () => (token = undefined)],
+  ])("test_a_late_reminder_is_never_shown_after_%s", async (_, change) => {
+    const { screen, respond } = await openPending();
+    change();
+    respond();
+    await wait();
+    expect(card(screen)).toBeUndefined();
+    expect(screen.text()).toBe("");
+  });
+
+  it("test_a_late_reminder_is_not_shown_without_a_clear_answer_about_the_session", async () => {
+    const { screen, respond } = await openPending();
+    const routed = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url === "/session" ? new Response(null, { status: 500 }) : routed(url, init)));
+    respond();
+    await wait();
+    expect(screen.text()).toBe("");
+    fetchMock.mockImplementation(routed);
+    await wait(1); // the next minute asks again
+    expect(card(screen)).toBeDefined();
   });
 });
 
@@ -533,6 +573,7 @@ describe("the brief button on the chat screen", () => {
     it("test_the_check_does_not_wait_behind_a_pending_answer_and_that_answer_never_appears", async () => {
       await openInChat();
       let respond!: (response: Response) => void;
+      fetchMock.mockClear(); // the load's own session check
       fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (respond = resolve)));
       conversation.send("שאלה של א", 12);
       token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS, NOW);
@@ -567,10 +608,11 @@ describe("the brief button on the chat screen", () => {
     ])("keeps the conversation after %s from the check", async (_, answer) => {
       await openInChat();
       conversation.setDraft("טיוטה");
+      fetchMock.mockClear();
       fetchMock.mockImplementationOnce(answer);
       EVENTS[1][1]();
       await wait();
-      expect(sessions()).toHaveLength(1);
+      expect(sessions()).toHaveLength(2); // the check, and the one after the card's own reply
       expect(conversation.getState().draft).toBe("טיוטה");
       expect(replace).not.toHaveBeenCalled();
     });

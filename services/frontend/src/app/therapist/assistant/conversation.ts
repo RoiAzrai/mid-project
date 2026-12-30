@@ -96,17 +96,25 @@ export function createConversation(deps: Deps) {
     if (!closed && next !== owner) end("chat", ASSISTANT_MESSAGES.switched, next);
   }
 
-  /** Asks whose session this is. If it is no longer the owner's, nothing of the conversation may stay: true.
-   * `strict`: no clear answer counts as another therapist. */
-  async function askSession(strict: boolean): Promise<boolean> {
+  /** Asks whose session this is, and clears if it is nobody's or another therapist's. null: there is no owner
+   * to ask about. */
+  async function sessionNow() {
     const asked = owner;
-    if (closed || asked === null) return false;
+    if (closed || asked === null) return null;
     const answer = await deps.session(asked);
     // The owner changed meanwhile: the answer was about someone else.
-    if (closed || asked !== owner) return false;
+    if (closed || asked !== owner) return null;
     if (answer === "none") end("login", messageFor("expired"));
-    else if (answer === "other" || (strict && answer === "unknown")) switched(null);
-    else return false;
+    else if (answer === "other") switched(null);
+    return answer;
+  }
+
+  /** As sessionNow. True when nothing of the conversation may stay. `strict`: no clear answer counts as another
+   * therapist. */
+  async function askSession(strict: boolean): Promise<boolean> {
+    const answer = await sessionNow();
+    if (strict && answer === "unknown") switched(null);
+    else if (answer !== "none" && answer !== "other") return false;
     return true;
   }
 
@@ -221,6 +229,9 @@ export function createConversation(deps: Deps) {
       if (state.turns.length === 0 && !state.draft && !state.waiting) return Promise.resolve(false);
       return check();
     },
+    /** For a reply that is not part of the conversation (the reminder card): true only when the server says the
+     * session is still the owner's. No clear answer: the reply is not shown, and the conversation stays. */
+    confirm: async () => (await sessionNow()) === "mine",
     /** The server says who is logged in now (the reminder's check). */
     switched,
     /** The chat screen says who is logged in: another therapist gets an empty conversation. */
