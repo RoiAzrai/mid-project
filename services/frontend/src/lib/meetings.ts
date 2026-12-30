@@ -6,7 +6,7 @@ import { sessionViews, type SessionView } from "./recordings";
 import { noteViews, type NoteView } from "./therapist-text";
 import { formatClock, formatDayAndMonth } from "./time";
 
-export type UpcomingMeeting = { slotId: string; when: string };
+export type UpcomingMeeting = { slotId: string; date: string; time: string };
 
 /** One meeting that already started. `session` holds its consent and its recording; `notes` the written summaries linked to it. */
 export type MeetingView = {
@@ -31,7 +31,9 @@ type Input = { slots: Slot[]; notes: Note[]; consents: Consents; patientId: stri
 
 /** Booked meetings of this patient only. Started ones, newest first; upcoming ones, soonest first. */
 export function patientMeetings({ slots, notes, consents, patientId, timeZone, now }: Input): PatientMeetings {
-  const when = (iso: string) => `${formatDayAndMonth(new Date(iso), timeZone)}, ${formatClock(new Date(iso), timeZone)}`;
+  const day = (iso: string) => formatDayAndMonth(new Date(iso), timeZone);
+  const clock = (iso: string) => formatClock(new Date(iso), timeZone);
+  const when = (iso: string) => `${day(iso)}, ${clock(iso)}`;
   const own = slots.filter((slot) => slot.status === "booked" && slot.patient_id === patientId);
   const started = own.filter((slot) => Date.parse(slot.start_time) <= now.getTime());
   const startedIds = new Set(started.map((slot) => slot.slot_id));
@@ -57,7 +59,7 @@ export function patientMeetings({ slots, notes, consents, patientId, timeZone, n
     upcoming: own
       .filter((slot) => !startedIds.has(slot.slot_id))
       .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time))
-      .map((slot) => ({ slotId: slot.slot_id, when: when(slot.start_time) })),
+      .map((slot) => ({ slotId: slot.slot_id, date: day(slot.start_time), time: clock(slot.start_time) })),
     meetings,
     legacyNotes: written.filter((note) => !note.appointmentId || !startedIds.has(note.appointmentId)),
     // A booked meeting to come has a row in sessionViews too: it is not a leftover unless it holds a recording.

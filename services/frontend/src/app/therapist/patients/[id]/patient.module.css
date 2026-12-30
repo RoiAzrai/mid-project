@@ -48,6 +48,7 @@
   padding: var(--s6);
   border-radius: var(--radius-panel);
   background: var(--peach-tint);
+  margin-block-end: var(--s5);
 }
 
 .briefMain {
@@ -544,16 +545,13 @@ a.marker:hover {
   margin-block-start: 0;
 }
 
-/* The meetings to come: read only, one line each. */
-.upcoming {
-  display: grid;
-  gap: var(--s2);
-  margin: var(--s3) 0 0;
-  padding: var(--s4) var(--s5);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  list-style: none;
+/* The meetings to come, in the shared card: exactly five rows are seen, and more scroll. The rows are read only. */
+ul.upcomingList {
+  max-block-size: calc(5 * var(--tap));
+}
+
+.upcomingRow {
+  block-size: var(--tap);
 }
 
 /* A group of its own at the bottom: what is not linked to a meeting. */
