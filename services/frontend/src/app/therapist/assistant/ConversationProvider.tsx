@@ -6,11 +6,35 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 
 import { putSwitched } from "../../../lib/assistant-handoff";
 import { holdBrief } from "../../../lib/brief-pending";
-import { SESSION_OWNER_HEADER } from "../../../lib/routes";
+import { HOME, SESSION_OWNER_HEADER } from "../../../lib/routes";
 import { createChatBriefAction, sendMessageAction } from "./actions";
 import { createConversation, type Conversation } from "./conversation";
 
 export const CHAT_PATH = "/therapist/assistant";
+
+const onChat = () => window.location.pathname === CHAT_PATH;
+
+/** Whose session the server says this browser holds.
+ * A plain request, not a server action: it does not wait behind a pending answer. The proxy also refuses an
+ * action with no session before it runs, so a failed one asks here too.
+ * A check that fails or takes too long says nothing about the session: "unknown", and nothing is done. */
+export async function askSession(owner: string, timeoutMs: number): Promise<"mine" | "none" | "other" | "unknown"> {
+  try {
+    const headers = { [SESSION_OWNER_HEADER]: encodeURIComponent(owner) };
+    const { status } = await fetch("/session", { cache: "no-store", headers, signal: AbortSignal.timeout(timeoutMs) });
+    return status === 204 ? "mine" : status === 401 ? "none" : status === 403 ? "other" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** A full load, so nothing of the last therapist stays in memory. Never the same patient page again: "home" is
+ * the chat for a tab that is on it, which says why it is empty, else the home page. */
+export function leave(to: "login" | "chat" | "home"): void {
+  const chat = to === "chat" || (to === "home" && onChat());
+  if (chat) putSwitched(); // the page that loads says why the chat is empty
+  window.location.replace(chat ? CHAT_PATH : to === "home" ? HOME.therapist : "/login");
+}
 
 const ConversationContext = createContext<Conversation | null>(null);
 
@@ -21,23 +45,9 @@ export function ConversationProvider({ owner, checkTimeoutMs, children }: { owne
       owner,
       send: sendMessageAction,
       brief: (patientId, who, withName) => createChatBriefAction(patientId, who, withName).finally(holdBrief(patientId)),
-      // A plain request, not a server action: it does not wait behind a pending answer. The proxy also refuses an
-      // action with no session before it runs, so a failed one asks here too.
-      // A check that fails or takes too long says nothing about the session: the conversation stays.
-      session: async (who) => {
-        try {
-          const headers = { [SESSION_OWNER_HEADER]: encodeURIComponent(who) };
-          const { status } = await fetch("/session", { cache: "no-store", headers, signal: AbortSignal.timeout(checkTimeoutMs) });
-          return status === 204 ? "mine" : status === 401 ? "none" : status === 403 ? "other" : "unknown";
-        } catch {
-          return "unknown";
-        }
-      },
-      onChat: () => window.location.pathname === CHAT_PATH,
-      leave: (to) => {
-        if (to === "chat") putSwitched(); // the page that loads says why the chat is empty
-        window.location.replace(to === "chat" ? CHAT_PATH : "/login");
-      },
+      session: (who) => askSession(who, checkTimeoutMs),
+      onChat,
+      leave,
     }),
   );
   // React's strict mode runs the cleanup and the effect again at once: only a real unmount closes.
