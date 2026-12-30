@@ -21,6 +21,7 @@ import {
 import { takeHandoff, takeSwitched } from "../../../lib/assistant-handoff";
 import { SUGGESTION_LABEL } from "../../../lib/brief";
 import { READY_QUESTIONS } from "../../../lib/ready-questions";
+import { withLocalDates } from "../../../lib/time";
 import { useSpeechInput } from "../../../lib/useSpeechInput";
 import { followVisualViewport } from "../../../lib/viewport";
 import { BriefText } from "../patients/[id]/BriefSection";
@@ -176,7 +177,7 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
                         <span className="visually-hidden">{mine ? "אני" : "Togepy"}</span>
                         {/* Plain text only: a reply is never read as HTML. */}
                         <p dir="auto" className={shared.text}>
-                          {turn.content}
+                          {mine ? turn.content : withLocalDates(turn.content)}
                         </p>
                         {turn.answer && <Attached answer={turn.answer} waiting={waiting} onBrief={conversation.brief} />}
                       </div>

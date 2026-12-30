@@ -11,6 +11,7 @@ import { EmptyState } from "../../../../components/EmptyState";
 import { holdBrief } from "../../../../lib/brief-pending";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
+import { withLocalDates } from "../../../../lib/time";
 import { createBriefAction, deleteBriefAction } from "./brief-actions";
 import styles from "./patient.module.css";
 
@@ -189,7 +190,7 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
             {brief.sentences.map((sentence, at) => (
               <Fragment key={at}>
                 {at > 0 && " "}
-                {sentence.text}
+                {withLocalDates(sentence.text)}
                 {sentence.sources.map((source) => {
                   const number = numbers.get(source.noteId);
                   const name = `מקור ${number}: רשומה מ-${source.day}`;
@@ -235,7 +236,7 @@ export function BriefText({ brief, noteIds, notesPage }: BriefTextProps) {
             {brief.suggestions.map((suggestion, at) => (
               <li key={at} className={styles.item}>
                 <p dir="auto" className={styles.text}>
-                  {suggestion.text}
+                  {withLocalDates(suggestion.text)}
                 </p>
                 <div className={styles.sources}>
                   {suggestion.sources.map((source, index) => (
