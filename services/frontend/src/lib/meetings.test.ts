@@ -101,7 +101,7 @@ describe("patientMeetings", () => {
     const { upcoming, meetings } = group([slot(later), slot(FUTURE), slot(A), slot("2026-12-22T08:00:00Z", { status: "cancelled" }), slot("2026-12-23T08:00:00Z", { patient_id: "patient-2" })], []);
     expect(upcoming.map((m) => m.slotId)).toEqual([FUTURE, later]);
     expect(meetings.map((m) => m.slotId)).toEqual([A]);
-    expect(upcoming[0].when).toBe("יום שני, 21 בדצמבר, 10:00");
+    expect(upcoming[0]).toEqual({ slotId: FUTURE, date: "יום שני, 21 בדצמבר", time: "10:00" });
   });
 
   it("test_R5_every_started_meeting_is_listed_newest_first_with_its_state_and_linked_notes", () => {

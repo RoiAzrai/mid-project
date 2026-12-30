@@ -70,3 +70,21 @@ describe("the link of one meeting", () => {
     expect(tasksHref("p-1", "2026-12-06T08:00:00Z")).toBe("/therapist/patients/p-1/new?appointment=2026-12-06T08%3A00%3A00Z");
   });
 });
+
+// Pinned before the card's shell moved to CollapsibleCard: its elements, order, ids and labels must stay.
+describe("the tasks card, unchanged", () => {
+  const shape = (node: { type: string; props: Record<string, unknown>; children: unknown[] } | string): string =>
+    typeof node === "string"
+      ? node
+      : `<${node.type}${["id", "aria-labelledby", "aria-controls", "aria-expanded", "aria-label", "aria-hidden", "hidden", "tabIndex"]
+          .filter((name) => node.props[name] !== undefined)
+          .map((name) => ` ${name}=${String(node.props[name])}`)
+          .join("")}>${node.children.map((child) => shape(child as never)).join("")}</>`;
+
+  it("test_the_tasks_card_keeps_its_markup", () => {
+    const screen = mount(<TasksCard items={items(1)} />);
+    expect(shape(screen.nodes()[0])).toBe(
+      "<section aria-labelledby=tasks-title><h2 id=tasks-title><button aria-controls=tasks-list aria-expanded=false><span>משימות</><span aria-hidden=true>1</><span>(1 פתוחות)</><svg aria-hidden=true><path></></></></><ul id=tasks-list aria-label=פגישות ללא סיכום hidden=true><li><a><bdi>מטופל 1</><span><bdi>יום שני, 7 בדצמבר, 09:00</></></></></></>",
+    );
+  });
+});

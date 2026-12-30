@@ -1,6 +1,5 @@
 // One patient: the pre-session brief, the meetings to come, every meeting that started with its summary, and what is not linked to a meeting. Clinical text: never logged, never cached, never in the URL or metadata.
 import { Alert } from "../../../../components/Alert";
-import { EmptyState } from "../../../../components/EmptyState";
 import { Sprout } from "../../../../components/Illustrations";
 import { listSlots } from "../../../../lib/api/appointments";
 import { ApiError } from "../../../../lib/api/client";
@@ -17,6 +16,7 @@ import styles from "./patient.module.css";
 import { PatientTitle } from "./PatientTitle";
 import { Recordings } from "./Recordings";
 import { PatientNotes } from "./TherapistNoteList";
+import { UpcomingCard } from "./UpcomingCard";
 
 export const dynamic = "force-dynamic";
 
@@ -81,21 +81,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </div>
         <Sprout className={styles.sprout} />
       </section>
-      <section aria-labelledby="upcoming-title">
-        <h2 id="upcoming-title" className={styles.head}>
-          פגישות עתידיות
-        </h2>
-        {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
-        {loaded.upcoming.length === 0 ? (
-          <EmptyState>אין פגישות עתידיות</EmptyState>
-        ) : (
-          <ul className={styles.upcoming} aria-labelledby="upcoming-title">
-            {loaded.upcoming.map((meeting) => (
-              <li key={meeting.slotId}>{meeting.when}</li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {loaded.slotsFailed && <Alert tone="danger">לא הצלחנו לטעון את הפגישות. נסו שוב בעוד רגע.</Alert>}
+      {/* Keyed by patient: another patient's card starts closed. */}
+      <UpcomingCard key={id} meetings={loaded.upcoming} />
       <section aria-labelledby="meetings-title">
         <h2 id="meetings-title" className={styles.head}>
           <span>פגישות וסיכומים</span>
