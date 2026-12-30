@@ -1,11 +1,14 @@
 /* The floating Togepy. The page is right to left, so its bottom-left corner is the inline end. The room it needs is
    --bubble-room (globals.css); Shell.module.css keeps it free at the end and the side of the page.
-   --d is the round button's diameter: the tail, the corner it comes out of and the gap above it are sized from it. */
+   --d is the round button's diameter. The tail starts where the panel's corner ends, so --tail-corner and half of
+   --tail-width are half of --d: that puts its tip over the button's middle. */
 .bubble,
 .beside,
 .window {
   --d: 60px;
   --edge: var(--s4);
+  --tail-width: 36px;
+  --tail-corner: 12px;
   --edge-end: calc(var(--edge) + var(--safe-end));
   --edge-below: calc(var(--edge) + env(safe-area-inset-bottom, 0px));
 }
@@ -44,28 +47,35 @@
 }
 
 /* What Togepy says: a panel above the avatar, its side in line with the avatar's, and a tail that comes out of the
-   panel's bottom corner and ends just above the avatar's middle, without touching it. The shadow follows both as
-   one shape. */
+   panel's bottom corner and ends just above the avatar's middle, without touching it. The panel's line runs around
+   the tail, and the shadow follows both as one shape. */
 .beside,
 .window {
-  --panel-room: calc(var(--edge-below) + var(--d) * 1.34);
+  /* The tail is half as tall as it is wide, and its tip is 4px above the button. */
+  --panel-room: calc(var(--edge-below) + var(--d) + var(--tail-width) / 2 + 3px);
   filter: drop-shadow(var(--shadow));
-  transform-origin: calc(var(--d) / 2) calc(100% + var(--d) * 0.84); /* the avatar's middle */
+  transform-origin: calc(var(--d) / 2) calc(100% + var(--panel-room) - var(--edge-below) - var(--d) / 2); /* the avatar's middle */
 }
 
 .tail {
   position: absolute;
-  inset-block-start: calc(100% - 1px); /* no seam, and over the panel's own line */
-  inset-inline-end: calc(var(--d) * 0.156);
-  inline-size: calc(var(--d) * 0.6875);
-  block-size: calc(var(--d) * 0.28125);
+  inset-block-start: calc(100% - 1px); /* over the panel's line, on a whole pixel */
+  inset-inline-end: var(--tail-corner);
+  inline-size: var(--tail-width);
+  block-size: calc(var(--tail-width) / 2);
+  overflow: visible; /* it covers the panel's line across its mouth */
   fill: var(--surface);
+  stroke-width: 1px;
   pointer-events: none;
 }
 
 .beside > aside {
-  border-end-end-radius: calc(var(--d) * 0.156);
+  border-end-end-radius: var(--tail-corner);
   box-shadow: none;
+}
+
+.beside > .tail {
+  stroke: var(--peach); /* the card's line */
 }
 
 .beside {
@@ -100,7 +110,8 @@
 }
 
 .window > .tail {
-  block-size: clamp(0px, calc(var(--d) * 0.28125 - var(--covered)), var(--d) * 0.28125);
+  block-size: clamp(0px, calc(var(--tail-width) / 2 - var(--covered)), var(--tail-width) / 2);
+  stroke: var(--rule); /* the panel's line */
 }
 
 .panel {
@@ -111,7 +122,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--radius-card);
   /* The tail's corner; round like the others once a keyboard covers the avatar. */
-  border-end-end-radius: max(var(--d) * 0.156, min(var(--radius-card), var(--covered)));
+  border-end-end-radius: max(var(--tail-corner), min(var(--radius-card), var(--covered)));
   background: var(--surface);
   container-type: size; /* the chat's styles ask how short it is */
 }
@@ -193,16 +204,9 @@
   border-radius: 0;
 }
 
-/* A phone: the sizes follow its width, the window has the same margin on three sides, and the page behind is
+/* A phone: the window has the same margin on three sides, and the page behind is
    slightly dimmed. */
 @media (max-width: 40rem) {
-  .bubble,
-  .beside,
-  .window {
-    --d: 21vw;
-    --edge: 5vw;
-  }
-
   .backdrop {
     display: block;
     position: fixed;

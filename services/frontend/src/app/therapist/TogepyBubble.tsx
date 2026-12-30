@@ -47,12 +47,17 @@ function goBack(box: HTMLElement | null): () => void {
   return away;
 }
 
-/** The tail of the speech bubble, from the panel's rounded bottom corner down to Togepy: the same on both sides,
- * filled like the panel, with no line. */
+/** The tail of the speech bubble, from the panel's rounded bottom corner down to Togepy: the same on both sides.
+ * The first path is the panel's background, and covers its line across the mouth; the second, left open, carries
+ * that line down around the tail. Its short ends lie on the panel's line, so the two meet in a whole corner. */
 function Tail() {
   return (
-    <svg className={styles.tail} data-tail="" viewBox="0 0 110 45" aria-hidden="true" focusable="false">
-      <path d="M0 0C30 0 43 23 51 41Q55 49 59 41C67 23 80 0 110 0Z" />
+    <svg className={styles.tail} data-tail="" viewBox="0 0 140 70" aria-hidden="true" focusable="false">
+      {/* Half a pixel down (70 units are 18px), to the middle of the panel's line. */}
+      <g transform="translate(0 1.944)">
+        <path d="M0 0L1 -4H139L140 0L79 61Q70 70 61 61Z" stroke="none" />
+        <path d="M-3 0H0L61 61Q70 70 79 61L140 0H143" fill="none" vectorEffect="non-scaling-stroke" />
+      </g>
     </svg>
   );
 }
