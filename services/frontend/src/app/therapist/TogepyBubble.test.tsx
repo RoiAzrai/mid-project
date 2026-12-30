@@ -203,34 +203,52 @@ describe("opening and closing", () => {
     expect(style.slice(style.indexOf("@media (max-width: 40rem)"))).toMatch(/\.backdrop \{[^}]*display: block;/);
   });
 
-  it("the window and the reminder end in the symmetric tail, filled like them and with no line", async () => {
+  it("the window and the reminder end in the tail: an open path, 36px wide, with no line across its mouth", async () => {
     slots = [slot(30)];
     const screen = await open();
     const tails = () => screen.nodes().filter((n) => n.props["data-tail"] !== undefined);
     expect(tails()).toHaveLength(1); // the reminder's
-    expect(tails()[0].props.viewBox).toBe("0 0 110 45");
+    expect(tails()[0].props.viewBox).toBe("0 0 140 70");
     await press(screen);
     expect(tails()).toHaveLength(1); // the window's; the reminder inside it has none
-    expect(css("./TogepyBubble.tsx")).toContain("M0 0C30 0 43 23 51 41Q55 49 59 41C67 23 80 0 110 0Z");
-    expect(css("./bubble.module.css")).not.toMatch(/stroke/);
-  });
-
-  it("sizes the tail, the corner and the gap from the button's diameter, and puts the tip over its middle", () => {
+    const source = css("./TogepyBubble.tsx");
+    // The line: open, so the mouth has none. It runs a little along the panel's on each side, for a whole corner.
+    expect(source).toContain('d="M-3 0H0L61 61Q70 70 79 61L140 0H143"');
+    expect(source).toContain('vectorEffect="non-scaling-stroke"');
     const style = css("./bubble.module.css");
-    expect(style).toContain("inset-inline-end: calc(var(--d) * 0.156);");
-    expect(style).toContain("inline-size: calc(var(--d) * 0.6875);");
-    expect(style).toContain("block-size: calc(var(--d) * 0.28125);"); // 45 / 110 of the width
-    expect(style).toContain("--panel-room: calc(var(--edge-below) + var(--d) * 1.34);");
-    expect(style).toContain("border-end-end-radius: calc(var(--d) * 0.156);");
+    expect(style).toContain("--tail-width: 36px;");
+    expect(style).toContain("inline-size: var(--tail-width);");
+    expect(style).toContain("block-size: calc(var(--tail-width) / 2);"); // 70 / 140
   });
 
-  it("is 60px on a wide screen, and 0.21 of a phone's width with 0.05 of it as the margin", () => {
+  it("draws the tail's line as the panel's own: the same color and width", () => {
+    const style = css("./bubble.module.css");
+    expect(style).toMatch(/\.tail \{[^}]*stroke-width: 1px;/);
+    expect(style).toMatch(/\.window > \.tail \{[^}]*stroke: var\(--rule\);/);
+    expect(style).toMatch(/\.panel \{[^}]*border: 1px solid var\(--rule\);/);
+    expect(style).toMatch(/\.beside > \.tail \{[^}]*stroke: var\(--peach\);/);
+    expect(css("./reminder.module.css")).toMatch(/\.card \{[^}]*border: 1px solid var\(--peach\);/);
+    expect(style).toMatch(/\.tail \{[^}]*inset-block-start: calc\(100% - 1px\);/); // on a whole pixel, as the browser draws the box
+    expect(css("./TogepyBubble.tsx")).toContain('<g transform="translate(0 1.944)">'); // 0.5px down: the middle of the line
+  });
+
+  it("starts the tail where the 12px corner ends, so its tip is over the button's middle and 4px above it", () => {
+    const style = css("./bubble.module.css");
+    expect(style).toContain("--tail-corner: 12px;"); // 12 + 36 / 2 = 60 / 2
+    expect(style).toContain("inset-inline-end: var(--tail-corner);");
+    expect(style).toContain("border-end-end-radius: var(--tail-corner);");
+    expect(style).toContain("--panel-room: calc(var(--edge-below) + var(--d) + var(--tail-width) / 2 + 3px);");
+  });
+
+  it("is 60px with a 16px margin on every screen, and the page keeps the same room for it", () => {
     const style = css("./bubble.module.css");
     const phone = style.slice(style.indexOf("@media (max-width: 40rem)"));
     expect(style).toContain("--d: 60px;");
-    expect(phone).toContain("--d: 21vw;");
-    expect(phone).toContain("--edge: 5vw;");
-    expect(css("../globals.css")).toContain("--bubble-room: calc(26vw + var(--s2));");
+    expect(style).toContain("--edge: var(--s4);");
+    expect(phone).not.toMatch(/--d:|--edge:/);
+    expect(phone).toContain("inline-size: calc(100vw - 2 * var(--edge) - var(--safe-end));");
+    expect(css("../globals.css")).toContain("--bubble-room: 5.5rem;");
+    expect(css("../globals.css").match(/--bubble-room:/g)).toHaveLength(1);
   });
 
   it("the avatar on the bubble blinks as the one in the chat does", async () => {
