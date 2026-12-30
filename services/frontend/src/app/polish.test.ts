@@ -44,12 +44,10 @@ describe("the assistant's next actions", () => {
 });
 
 describe("the ready questions", () => {
-  // Owner decision 12-12-2026 reverses 38(c): the same chips show on the home page and in the chat.
-  it("are one shared component, used in the chat and on the home page", () => {
+  it("are one shared component, in the chat page and in the floating window", () => {
     expect(read("./therapist/assistant/AssistantChat.tsx")).toContain("<ReadyQuestions");
     expect(read("./therapist/assistant/AssistantChat.tsx")).not.toContain("READY_QUESTIONS.map");
-    expect(read("./therapist/AskAssistant.tsx")).toContain("<ReadyQuestions");
-    expect(read("./therapist/AskAssistant.tsx")).toContain("questions={READY_QUESTIONS}");
+    expect(read("./therapist/TogepyBubble.tsx")).toContain("<AssistantChat");
   });
 });
 

@@ -403,8 +403,7 @@ describe("Enter sends the message", () => {
   });
 });
 
-describe("a first message handed over from the home page", () => {
-  const KEY = "tb_assistant_first_message";
+describe("after another therapist logged in", () => {
   let store: Map<string, string>;
   beforeEach(() => {
     store = new Map();
@@ -414,80 +413,11 @@ describe("a first message handed over from the home page", () => {
       removeItem: (k: string) => void store.delete(k),
     });
   });
-  const put = (text: string, owner = OWNER) => store.set(KEY, JSON.stringify({ owner, text }));
   /** Render, then run the mount effects as the browser does. */
   const arrive = (screen: Screen) => {
     screen.text();
     flushEffects();
   };
-
-  it("sends it once as the first message, shows the thinking indicator and clears it", async () => {
-    answer(reply());
-    put("  מה יש לי היום?  ");
-    const screen = open();
-    arrive(screen);
-    expect(store.has(KEY)).toBe(false);
-    expect(statusText(screen)).toContain("העוזר חושב");
-    await done(screen);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(sent()).toEqual({ messages: [{ role: "user", content: "מה יש לי היום?" }] });
-    expect(messages(screen).map((m) => m.props["data-role"])).toEqual(["user", "assistant"]);
-    // The conversation goes on from there.
-    await send(screen, "ועוד שאלה");
-    expect(sent().messages.map((m) => m.content)).toEqual(["מה יש לי היום?", "REPLY-ONE", "ועוד שאלה"]);
-  });
-
-  it("sends nothing when there is no handed-off message", () => {
-    arrive(open());
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("sends nothing for a blank handed-off message, and clears it", () => {
-    put("   ");
-    arrive(open());
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(store.has(KEY)).toBe(false);
-  });
-
-  // A reload and the back button mount the screen again: nothing is left to send.
-  it("does not send it again for a reload or the back button", async () => {
-    answer(reply());
-    put("שאלה");
-    const first = open();
-    arrive(first);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    await done(first);
-    const reloaded = open();
-    arrive(reloaded);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(messages(reloaded)).toEqual([]);
-  });
-
-  // React strict mode runs the effect twice on one screen: the second run must find nothing.
-  it("is taken once: a second read, as in strict mode, gets nothing", async () => {
-    const { takeHandoff } = await import("../../../lib/assistant-handoff");
-    put("שאלה");
-    expect(takeHandoff(OWNER)).toBe("שאלה");
-    expect(takeHandoff(OWNER)).toBeNull();
-  });
-
-  it("test_another_therapists_handed_off_message_is_never_shown_or_sent_and_the_chat_says_so", () => {
-    put("שאלה של א", "therapist-other");
-    const screen = open();
-    arrive(screen);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(store.size).toBe(0);
-    expect(screen.text()).not.toContain("שאלה של א");
-    expect(input(screen).props.value).toBe("");
-    expect(alertText(screen)).toBe(ASSISTANT_MESSAGES.switched);
-  });
-
-  it("drops text with no owner, as an older version of the app left it", () => {
-    store.set(KEY, "שאלה");
-    arrive(open());
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(store.size).toBe(0);
-  });
 
   it("test_a_message_sent_after_a_user_switch_does_not_vanish_silently", async () => {
     const replace = vi.fn();
@@ -510,7 +440,7 @@ describe("a first message handed over from the home page", () => {
   });
 
   it("keeps the message out of the URL and out of the page source", () => {
-    for (const name of ["./AssistantChat.tsx", "./page.tsx", "../AskAssistant.tsx"]) {
+    for (const name of ["./AssistantChat.tsx", "./page.tsx", "../TogepyBubble.tsx"]) {
       const source = readFileSync(new URL(name, import.meta.url), "utf8");
       expect(source).not.toMatch(/searchParams|useSearchParams|\?q=|localStorage|document\.cookie/);
     }

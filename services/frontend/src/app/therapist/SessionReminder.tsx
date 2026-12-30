@@ -1,67 +1,69 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+// The reminder before the next appointment: the check that finds it, and its card. TogepyBubble puts the card beside
+// the bubble, in the open window, or at the top of the chat page.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/Button";
-import buttonStyles from "../../components/Button.module.css";
-import {
-  appointmentKey,
-  putBriefRequest,
-  readChoice,
-  reminderPhase,
-  saveChoice,
-  SECOND_REMINDER_MINUTES,
-  timeLeftText,
-  type Choice,
-  type NextSession,
-} from "../../lib/reminder";
+import { useBriefPending } from "../../lib/brief-pending";
+import { appointmentKey, readChoice, reminderPhase, saveChoice, SNOOZE_MINUTES, snoozeFrom, timeLeftText, type Choice, type NextSession } from "../../lib/reminder";
 import { msUntilNextMinute } from "../../lib/time";
-import { CHAT_PATH, useConversation } from "./assistant/ConversationProvider";
+import { useConversation } from "./assistant/ConversationProvider";
 import { nextSessionAction } from "./reminder-actions";
 import styles from "./reminder.module.css";
 
-/** On the chat screen the brief is written into the conversation, under its one lock: nothing is left, and no
- * tab is opened. Other screens may hold unsaved input, so there the patient page opens in a new tab. */
-function ChatBriefButton({ patientId, onShown }: { patientId: string; onShown: () => void }) {
-  const conversation = useConversation();
-  const { waiting } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
-  return (
-    <Button className={styles.open} data-short="תקציר" disabled={waiting} onClick={() => conversation.brief(patientId, undefined, onShown)}>
-      הכנת תקציר
-    </Button>
-  );
-}
+export type Reminder = {
+  session: NextSession;
+  minutes: number;
+  canSnooze: boolean;
+  /** A brief from today exists: it is shown, and none is written. */
+  saved: boolean;
+  onWritten: () => void;
+  /** Another session is in progress: only the dot, until the therapist asks for the card. */
+  quiet: boolean;
+  /** This showing of the card: another one after a snooze. */
+  key: string;
+  choose: (next: Choice) => void;
+};
 
 /**
- * A small card in the corner before the next appointment, on every therapist screen. It blocks
- * nothing and takes no focus. It checks on every new minute and when the tab is returned to; a failed check shows
- * nothing.
+ * The appointment to remind about now, or null. It checks on every new minute and when the tab is returned to; a
+ * failed check shows nothing. `owner`: the therapist these screens were rendered for. `holdsName`: a patient's name
+ * is shown apart from the conversation, so the session is checked for it too.
  */
-export function SessionReminder() {
+export function useReminder(owner: string, holdsName: boolean): Reminder | null {
   const [session, setSession] = useState<NextSession | null>(null);
   const [now, setNow] = useState(0);
-  const inChat = usePathname() === CHAT_PATH;
   const conversation = useConversation();
-  const briefFor = useSyncExternalStore(conversation.subscribe, () => conversation.getState().briefFor, () => undefined);
-  /** Appointments whose brief this card put in the chat. Held here, in the therapist layout: it outlives the
-   * screens and "new chat", and a reload forgets it. */
-  const [written, setWritten] = useState<string[]>([]);
   /** The last choice made here, for a browser that refuses storage. */
   const [chosen, setChosen] = useState<{ key: string; choice: Choice } | null>(null);
+  /** Patients whose brief the card had written: saved, also before the next check says so, and after "new chat".
+   * Held here and not in the card, which moves into the window when it opens. */
+  const [written, setWritten] = useState<{ patientId: string; at: number } | null>(null);
+  /** When the check began whose answer is shown: what was written later it does not know. */
+  const [asked, setAsked] = useState(0);
+  /** When the server last said the session is still the owner's. A snooze and the quiet time are over only by this
+   * clock, so a hidden name never comes back before a check. */
+  const [confirmed, setConfirmed] = useState(0);
+  const checkNow = useRef(() => {});
+  const held = useRef(false);
+  held.current = holdsName || session !== null;
+  const snooze = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let checking = false;
     const check = () => {
-      setNow(Date.now());
+      const began = Date.now();
+      setNow(began);
+      void conversation.recover(owner);
       // Not behind the action below, which waits for a pending answer: another therapist is found at once.
-      void conversation.verify().then((cleared) => {
+      void conversation.verify(held.current).then((cleared) => {
         if (cleared) setSession(null);
       });
       if (checking) return; // the last one still waits, behind a long request
       checking = true;
-      void nextSessionAction(conversation.owner())
+      void nextSessionAction(owner)
         .then(async (result) => {
           if (!result.ok) {
             if (!result.changed) return;
@@ -73,7 +75,9 @@ export function SessionReminder() {
           // is shown before the server says the session is still the owner's.
           if (result.session && !(await conversation.confirm())) return setSession(null);
           setSession(result.session);
+          setAsked(began);
           setNow(Date.now());
+          setConfirmed(Date.now());
         })
         // The request itself failed, which is also how an expired session looks: hide, and ask again.
         .catch(() => setSession(null))
@@ -81,6 +85,7 @@ export function SessionReminder() {
           checking = false;
         });
     };
+    checkNow.current = check;
     const everyMinute = () => {
       timer = setTimeout(everyMinute, msUntilNextMinute(Date.now()));
       check();
@@ -97,89 +102,101 @@ export function SessionReminder() {
     }
     return () => {
       clearTimeout(timer);
+      clearTimeout(snooze.current);
       if (!listen) return;
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
     };
   }, []);
 
-  const key = session && appointmentKey(session);
-  const choice = session && (readChoice(session) ?? (chosen?.key === key ? chosen.choice : null));
-  const phase = session && reminderPhase(session, choice, now);
-  // More than an hour ahead, the hour alone does not say which day.
-  const far = phase !== null && phase.minutes > 60;
+  // A brief of this patient was written, here or on their page: ask again, so none is written twice.
+  const pending = useBriefPending(session?.patientId ?? "");
+  const waited = useRef(false);
+  useEffect(() => {
+    if (waited.current && !pending) checkNow.current();
+    waited.current = pending;
+  }, [pending]);
 
-  const briefLabel = session?.briefToday ? "הצגת התקציר" : "הכנת תקציר";
+  if (!session) return null;
+  const key = appointmentKey(session);
+  const choice = readChoice(session) ?? (chosen?.key === key ? chosen.choice : null);
+  const phase = reminderPhase(session, choice, now);
+  if (!phase || (choice && "until" in choice && confirmed < choice.until)) return null;
+  return {
+    session,
+    ...phase,
+    saved: session.briefToday || (written?.patientId === session.patientId && written.at >= asked),
+    onWritten: () => setWritten({ patientId: session.patientId, at: Date.now() }),
+    quiet: session.quietUntil !== null && confirmed < session.quietUntil,
+    key: `${key}:${choice && "until" in choice ? choice.until : ""}`,
+    choose(next) {
+      saveChoice(session, next);
+      setChosen({ key, choice: next });
+      setNow(Date.now());
+      if (!("until" in next)) return;
+      // On time, not at the next whole minute.
+      clearTimeout(snooze.current);
+      snooze.current = setTimeout(async () => {
+        if (!(await conversation.confirm())) return setSession(null);
+        setNow(Date.now());
+        setConfirmed(Date.now());
+      }, next.until - Date.now());
+    },
+  };
+}
 
-  function choose(next: Choice) {
-    saveChoice(session!, next);
-    setChosen({ key: key!, choice: next });
+/** "בעוד 10 דקות"; one minute has its own word. */
+const inText = (minutes: number) => `בעוד ${timeLeftText(minutes)}`;
+
+/** What a screen reader says once when the card appears. Without the minutes, or it would speak every minute. */
+export function reminderText({ session, minutes }: Reminder): string {
+  return `תזכורת: פגישה${session.name ? ` עם ${session.name}` : ""}, ${minutes > 60 ? `ב${session.date}, ` : ""}בשעה ${session.time}`;
+}
+
+/** Who, when, and what to do. It blocks nothing and takes no focus. `onChat`: open the window; not
+ * given where the chat is on the screen already. */
+export function ReminderCard({ reminder, onChat, slim = false }: { reminder: Reminder; onChat?: () => void; slim?: boolean }) {
+  const { session, minutes, canSnooze, saved, onWritten, choose } = reminder;
+  const conversation = useConversation();
+  const { waiting, turns } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
+  /** Written now anywhere in this tab, also on the patient's own page. */
+  const pending = useBriefPending(session.patientId);
+  const at = turns.map((turn) => (turn.answer?.brief ? turn.answer.patientId : null)).lastIndexOf(session.patientId);
+  const inChat = at !== -1;
+
+  function brief() {
+    if (inChat) conversation.saveScroll({ ...conversation.scroll(), turn: at });
+    onChat?.();
+    if (!inChat) conversation.brief(session.patientId, session.name ?? undefined, onWritten, saved);
   }
 
   return (
-    // Always on the page, so a screen reader announces the card when it appears.
-    <div className={styles.corner}>
-      <div role="status" className="visually-hidden">
-        {session &&
-          phase &&
-          `תזכורת: ${phase.name === "soon" ? "הפגישה מתחילה בקרוב" : "פגישה בהמשך"}, ${far ? `ב${session.date}, ` : ""}בשעה ${session.time}`}
+    <aside className={slim ? `${styles.card} ${styles.slim}` : styles.card} aria-label="תזכורת לפני פגישה">
+      <div className={styles.text}>
+        <p className={styles.when}>{inText(minutes)}</p>
+        <p className={styles.who}>
+          {session.name ? <bdi className={styles.name}>{session.name}</bdi> : "הפגישה הבאה"}
+          {" · "}
+          {minutes > 60 && `${session.date}, `}
+          <bdi dir="ltr">{session.time}</bdi>
+        </p>
       </div>
-      {session && phase && (
-        <aside className={styles.card} aria-label="תזכורת לפני פגישה">
-          <p
-            className={styles.when}
-            data-short={far ? `פגישה ב־${session.time} · ${session.date}` : `פגישה בעוד ${phase.minutes} דק׳ · ${session.time}`}
-          >
-            {far ? (
-              <>
-                הפגישה הבאה ב{session.date}, בשעה <bdi dir="ltr">{session.time}</bdi>, בעוד {timeLeftText(phase.minutes)}.
-              </>
-            ) : (
-              <>
-                הפגישה הבאה מתחילה {phase.minutes === 1 ? "בעוד דקה" : `בעוד ${phase.minutes} דקות`}, בשעה{" "}
-                <bdi dir="ltr">{session.time}</bdi>.
-              </>
-            )}
-          </p>
-          <p>{session.briefToday ? "התקציר לפגישה כבר נוצר היום." : "רוצים להכין תקציר לפני הפגישה?"}</p>
-          <div className={styles.actions}>
-            {/* A brief from today is only shown, and the patient page does that. */}
-            {written.includes(key!) ? (
-              <Button className={styles.open} disabled>
-                התקציר בצ'אט
-              </Button>
-            ) : inChat && !session.briefToday ? (
-              <ChatBriefButton patientId={session.patientId} onShown={() => setWritten((keys) => [...keys, key!])} />
-            ) : briefFor === session.patientId ? (
-              // The chat is writing this brief: another request would be a second model call.
-              <Button className={styles.open} data-short="תקציר" disabled>
-                {briefLabel}
-              </Button>
-            ) : (
-              <a
-                href={`/therapist/patients/${session.patientId}`}
-                target="_blank"
-                rel="noopener"
-                className={`${buttonStyles.button} ${buttonStyles.primary} ${styles.open}`}
-                data-short="תקציר"
-                onClick={() => putBriefRequest(session.patientId, session.briefToday ? "show" : "create")}
-              >
-                {briefLabel}
-              </a>
-            )}
-            {phase.name === "early" && (
-              <Button variant="secondary" className={styles.boxed} data-short="תזכיר לי" onClick={() => choose("snoozed")}>
-                תזכיר לי {SECOND_REMINDER_MINUTES} דקות לפני
-              </Button>
-            )}
-            <Button variant="quiet" className={styles.close} aria-label="סגירה" title="סגירה" onClick={() => choose("closed")}>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
-            </Button>
-          </div>
-        </aside>
-      )}
-    </div>
+      <div className={styles.actions}>
+        {/* Waiting: another request would be a second model call. In the chat already: it is only shown. */}
+        <Button className={styles.action} disabled={inChat ? !onChat : waiting || pending} onClick={brief}>
+          {inChat ? "התקציר בצ'אט" : saved ? "הצגת התקציר" : "הכנת תקציר"}
+        </Button>
+        {canSnooze && (
+          <Button variant="secondary" className={styles.action} onClick={() => choose(snoozeFrom(Date.now()))}>
+            הזכר לי עוד {SNOOZE_MINUTES} דק׳
+          </Button>
+        )}
+        <Button variant="quiet" className={styles.close} aria-label="סגירת התזכורת" title="סגירת התזכורת" onClick={() => choose({ closed: true })}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </Button>
+      </div>
+    </aside>
   );
 }

@@ -9,6 +9,7 @@ import { briefView } from "../../../../lib/brief";
 import { getConfig } from "../../../../lib/config";
 import { patientMeetings } from "../../../../lib/meetings";
 import { appointmentsLabel } from "../../../../lib/recordings";
+import { CurrentPatient } from "../../CurrentPatient";
 import { BriefSection } from "./BriefSection";
 import { loadPatient } from "./load-patient";
 import { Meetings } from "./Meetings";
@@ -23,7 +24,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { id } = await params;
   const { APP_TIME_ZONE: timeZone, RECORDINGS_REFRESH_SECONDS: refreshSeconds } = getConfig();
 
-  const loaded = await loadPatient(id, async (token) => {
+  const loaded = await loadPatient(id, async (token, _, owner) => {
     const [patient, consents, notes, slots, brief] = await Promise.all([
       getPatient(token, id),
       getConsents(token, id),
@@ -44,6 +45,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       brief: brief === null || brief === "failed" ? null : briefView(brief, timeZone),
       briefFailed: brief === "failed",
       gender: patient.gender ?? null,
+      owner,
       name: patient.display_name,
       ...grouped,
       // The notes that have a row on this page, which a source of the brief can link to.
@@ -60,6 +62,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
   return (
     <div className={styles.page}>
+      <CurrentPatient key={id} owner={loaded.owner} name={loaded.name} />
       <PatientTitle name={loaded.name} gender={loaded.gender} />
       {/* What to do now. The rest of the page follows. */}
       <section className={styles.briefPanel} aria-labelledby="brief-title">

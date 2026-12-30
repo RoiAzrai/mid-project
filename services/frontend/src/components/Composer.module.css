@@ -100,8 +100,3 @@
   font-variant-numeric: tabular-nums;
   direction: ltr;
 }
-
-.footer {
-  padding-block-start: var(--s3);
-  border-block-start: 1px solid var(--rule);
-}

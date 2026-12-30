@@ -10,6 +10,7 @@ import { isSlotId, THERAPIST_MESSAGES } from "../../../../../lib/therapist-text"
 import { formatClock, formatDayAndMonth } from "../../../../../lib/time";
 import Link from "next/link";
 
+import { CurrentPatient } from "../../../CurrentPatient";
 import { loadPatient } from "../load-patient";
 import styles from "../patient.module.css";
 import { NoteForm } from "./NoteForm";
@@ -29,7 +30,7 @@ export default async function Page({ params, searchParams }: Props) {
   const requested = isSlotId(query?.appointment) ? query.appointment : undefined;
   const timeZone = getConfig().APP_TIME_ZONE;
   const when = (start: Date) => `${formatDayAndMonth(start, timeZone)}, ${formatClock(start, timeZone)}`;
-  const loaded = await loadPatient(id, async (token) => {
+  const loaded = await loadPatient(id, async (token, _, owner) => {
     // The same reads as the patient page (all the therapist's slots, and the notes): the picker, and the check of ?appointment.
     const [patient, slots, notes, consents] = await Promise.all([
       getPatient(token, id),
@@ -41,7 +42,7 @@ export default async function Page({ params, searchParams }: Props) {
       getConsents(token, id),
     ]);
     const meetings: MeetingChoice[] | null = slots && meetingChoices({ slots, notes, patientId: id, now: new Date() }).filter((meeting) => isSlotId(meeting.slotId));
-    return { name: patient.display_name, meetings, consents };
+    return { owner, name: patient.display_name, meetings, consents };
   });
 
   if ("error" in loaded) return <Alert tone="danger">{loaded.error}</Alert>;
@@ -55,6 +56,7 @@ export default async function Page({ params, searchParams }: Props) {
 
   return (
     <section className={styles.card} aria-labelledby="new-note-title">
+      <CurrentPatient key={id} owner={loaded.owner} name={loaded.name} />
       <h1 id="new-note-title">סיכום חדש</h1>
       <p className={styles.subtitle}>
         <bdi>{loaded.name}</bdi>

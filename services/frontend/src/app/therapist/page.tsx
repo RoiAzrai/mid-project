@@ -1,4 +1,4 @@
-// The therapist's home: who and when (greeting, next appointment), the assistant, then today's grid, closed
+// The therapist's home: who and when (greeting, next appointment), the tasks, then today's grid, closed
 // until opened. Patient names are never logged.
 import Link from "next/link";
 import { Fragment } from "react";
@@ -20,7 +20,6 @@ import {
 } from "../../lib/grid";
 import { withSession } from "../../lib/session";
 import { addDays, weekRange, zonedParts } from "../../lib/week";
-import { AskAssistant } from "./AskAssistant";
 import styles from "./home.module.css";
 import { loadMissingSummaries } from "./missing-summaries-data";
 import { loadNextSession } from "./next-session-data";
@@ -68,8 +67,6 @@ export default async function TherapistHome() {
 
   return (
     <>
-      {/* The reminder card stands at the top of this screen (reminder.module.css). */}
-      <span hidden data-reminder-top />
       <Greeting displayName={session.displayName} previousLoginAt={session.previousLoginAt} timeZone={timeZone}>
         {day && (
           <p className={styles.bounds}>
@@ -85,7 +82,6 @@ export default async function TherapistHome() {
       </Greeting>
 
       {next && <NextSessionCard {...next} />}
-      <AskAssistant key={session.therapistId} owner={session.therapistId} />
       {missing && <TasksCard {...missing} />}
 
       {day === null ? (

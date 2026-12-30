@@ -258,6 +258,44 @@
   cursor: pointer;
 }
 
+/* Who a typed question is about, just above the input: the full name, never cut off. */
+.about {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  max-inline-size: calc(100% - 2 * var(--s2));
+  padding-inline-start: var(--s3);
+  border-radius: var(--radius-pill);
+  background: var(--mist);
+  font-size: var(--text-sm);
+}
+
+.about > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.about bdi {
+  font-weight: 700;
+}
+
+/* A full-size target in a lower chip. */
+.about button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--tap);
+  block-size: var(--tap);
+  margin-block: calc(-1 * var(--s1));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--harbor);
+  cursor: pointer;
+}
+
 .newChat {
   flex: none;
   margin-inline-start: auto;
@@ -338,5 +376,12 @@ section.chat {
 
   .chat .compose textarea {
     max-block-size: calc(2 * var(--leading) * 1em + 2 * var(--s2));
+  }
+}
+
+/* Keyboard open on a small phone: the chip and the conversation need the room of the ready questions. */
+@container (max-height: 26rem) {
+  .chat:has(> .about) .questions {
+    display: none;
   }
 }

@@ -52,10 +52,22 @@
   --radius-badge: 8px; /* status badges: rectangular, not a pill */
   /* One soft shadow, only for things that float: dialogs, the reminder, the next-session card. */
   --shadow: 0 8px 28px rgb(31 53 64 / 10%);
+  --alert-dot: #c8322b; /* the unread badge only */
+  /* The floating Togepy (56px and its border), its margin, and a gap above it. */
+  --bubble-room: 5.5rem;
+  /* The safe area at the inline end, which is the left in this right-to-left app. CSS has no logical name for it. */
+  --safe-end: env(safe-area-inset-left, 0px);
   --tap: 2.75rem; /* the smallest click target: 44px */
 
   --focus: 3px solid var(--harbor);
   --focus-offset: 2px;
+}
+
+/* A phone: the floating Togepy is 0.21 of the width, 0.05 above the end (bubble.module.css). */
+@media (max-width: 40rem) {
+  :root {
+    --bubble-room: calc(26vw + var(--s2));
+  }
 }
 
 *,
