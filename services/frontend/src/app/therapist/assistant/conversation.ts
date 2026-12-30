@@ -9,8 +9,8 @@ import { holdReload } from "../../../lib/version-reload";
 export type Turn = ChatMessage & { answer?: AssistantAnswer };
 /** `briefFor`: the patient whose brief is being written now. */
 export type ConversationState = { turns: Turn[]; draft: string; waiting: boolean; error: string | null; briefFor?: string };
-/** `shown`: how many messages the chat screen has placed. More than that arrived while it was away. */
-export type ScrollPosition = { top: number; atEnd: boolean; shown?: number };
+/** `turn`: the message to open at, once. `shown`: how many messages the chat screen has placed. More than that arrived while it was away. */
+export type ScrollPosition = { top: number; atEnd: boolean; shown?: number; turn?: number };
 
 /** `changed`: another therapist is logged in now; `owner` is that therapist. `expired`: nobody is. */
 type Refused = { ok: false; message: string } | { ok: false; changed: true; owner: string } | { ok: false; expired: true };
@@ -19,6 +19,8 @@ type Deps = {
   owner: string;
   send: (messages: ChatMessage[], sessionId: string, owner: string) => Promise<{ ok: true; answer: AssistantAnswer } | Refused>;
   brief: (patientId: string, owner: string, withName?: boolean) => Promise<{ ok: true; brief: BriefView; name?: string } | Refused>;
+  /** The brief that is saved already: no model call. */
+  savedBrief: (patientId: string, owner: string) => Promise<{ ok: true; brief: BriefView; name?: string } | Refused>;
   /** Whose session the server says this browser holds: this therapist's ("mine"), nobody's, or another
    * therapist's. "unknown": no clear answer, so nothing is done. */
   session: (owner: string) => Promise<"mine" | "none" | "other" | "unknown">;
@@ -35,13 +37,16 @@ const NEAR_END = 80;
 export const isNearEnd = ({ scrollTop, scrollHeight, clientHeight }: { scrollTop: number; scrollHeight: number; clientHeight: number }) =>
   scrollHeight - scrollTop - clientHeight <= NEAR_END;
 
-type Box = { scrollTop: number; scrollHeight: number; clientHeight: number; getBoundingClientRect: () => { top: number } };
+type Box = { scrollTop: number; scrollHeight: number; clientHeight: number; offsetHeight?: number; getBoundingClientRect: () => { top: number; height?: number } };
 
 /** Where the chat window goes for something new: to the end, unless that would cut off the start of the new
  * answer (a long one, or a brief); then it opens at the answer's start. */
 export function newestPosition(box: Box, answer: { getBoundingClientRect: () => { top: number } } | null) {
   if (answer) {
-    const start = box.scrollTop + answer.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const seen = box.getBoundingClientRect();
+    // The window is drawn smaller while it opens; the scroll is in its real size.
+    const scale = (seen.height ?? 0) / (box.offsetHeight ?? 0) || 1;
+    const start = box.scrollTop + (answer.getBoundingClientRect().top - seen.top) / scale;
     if (start < box.scrollHeight - box.clientHeight) return { top: start, atEnd: false };
   }
   return { top: box.scrollHeight, atEnd: true };
@@ -62,11 +67,26 @@ export function createConversation(deps: Deps) {
   let generation = 0;
   let running = false;
   let closed = false;
+  /** The session was found to be over or another therapist's: the screens around still hold the old names. */
+  let gone = false;
+  /** How many chats are on the screen now, and whether something came while there was none. */
+  let watchers = 0;
+  let unread = false;
   let letGo = () => {};
+  /** A draft whose window is closed is in no field the reload after a deploy can see (version-reload.ts). */
+  let draftHold: (() => void) | null = null;
+  const holdDraft = () => {
+    if (state.draft && !draftHold) draftHold = holdReload();
+    else if (!state.draft && draftHold) {
+      draftHold();
+      draftHold = null;
+    }
+  };
   const listeners = new Set<() => void>();
 
   const set = (patch: Partial<ConversationState>) => {
     state = { ...state, ...patch };
+    holdDraft();
     listeners.forEach((listener) => listener());
   };
 
@@ -75,8 +95,10 @@ export function createConversation(deps: Deps) {
     generation += 1;
     running = false;
     sessionId = null;
+    unread = false;
     scroll = START;
     state = EMPTY;
+    holdDraft();
     letGo();
   }
 
@@ -84,6 +106,7 @@ export function createConversation(deps: Deps) {
    * screen stays, for what is typed there, and the conversation waits, empty, for `next`. */
   function end(to: "login" | "chat", error: string, next: string | null = owner) {
     clear();
+    gone = true;
     const load = deps.onChat();
     // The owner stays on the chat screen: its page was rendered for the old one, and claim() would clear the notice.
     if (load) closed = true;
@@ -96,6 +119,11 @@ export function createConversation(deps: Deps) {
     if (!closed && next !== owner) end("chat", ASSISTANT_MESSAGES.switched, next);
   }
 
+  function back() {
+    gone = false;
+    set({});
+  }
+
   /** Asks whose session this is, and clears if it is nobody's or another therapist's. null: there is no owner
    * to ask about. */
   async function sessionNow() {
@@ -106,6 +134,7 @@ export function createConversation(deps: Deps) {
     if (closed || asked !== owner) return null;
     if (answer === "none") end("login", messageFor("expired"));
     else if (answer === "other") switched(null);
+    else if (answer === "mine" && gone) back();
     return answer;
   }
 
@@ -142,13 +171,16 @@ export function createConversation(deps: Deps) {
         // Another therapist may have logged in while this was on its way: no reply is shown before the server
         // says the session is still the owner's. Not check(): one that began before the reply is too old.
         if ((await askSession(true)) || stale()) return;
+        unread = watchers === 0;
         if (result.ok) return done(result);
         failed(result.message);
       })
       .catch(async () => {
         // No reply came, so there is none to hide: with no clear answer the question goes back to the draft.
         if (closed || (await askSession(false))) return;
-        if (!stale()) failed(ASSISTANT_MESSAGES.failed);
+        if (stale()) return;
+        unread = watchers === 0;
+        failed(ASSISTANT_MESSAGES.failed);
       })
       .finally(() => {
         if (stale()) return;
@@ -159,7 +191,7 @@ export function createConversation(deps: Deps) {
   }
 
   /** `keep` stays in the draft: a ready question does not replace what was typed. */
-  function send(content: string, max: number, keep = "", returnOnFailure = false) {
+  function send(content: string, max: number, keep = "") {
     if (closed || running || !content) return;
     const before = state.turns;
     const asked: Turn[] = [...before, { role: "user", content }];
@@ -169,11 +201,8 @@ export function createConversation(deps: Deps) {
     run<{ answer: AssistantAnswer }>(
       () => deps.send(recentMessages(asked, max), id, owner!),
       ({ answer }) => set({ turns: [...asked, { role: "assistant", content: answer.reply, answer }] }),
-      (message) => {
-        // state.draft may hold a question from the home page that arrived while waiting.
-        const draft = !keep ? joined(content, state.draft) : returnOnFailure ? joined(state.draft, content) : state.draft;
-        set({ turns: before, draft, error: message });
-      },
+      // What was typed is never replaced by a ready question that failed.
+      (message) => set({ turns: before, draft: keep ? state.draft : joined(content, state.draft), error: message }),
     );
   }
 
@@ -192,23 +221,29 @@ export function createConversation(deps: Deps) {
       if (closed) return; // dictation of the session that is over may still hand over its text
       set({ draft: typeof next === "function" ? next(state.draft) : next });
     },
-    send: (content: string, max: number, keep = "") => send(content, max, keep),
-    /** A question from the home page: it continues the conversation, and waits in the draft if one is pending. */
-    ask(content: string, max: number) {
-      if (closed || !content) return;
-      if (running) return set({ draft: joined(state.draft, content) });
-      send(content, max, state.draft, true);
+    send,
+    /** A chat is on the screen until the returned function is called: what comes is seen. */
+    watch() {
+      watchers += 1;
+      if (unread) {
+        unread = false;
+        set({});
+      }
+      return () => void (watchers -= 1);
     },
+    /** A reply, or its failure, came while no chat was on the screen. */
+    unread: () => unread,
+    gone: () => gone,
     /** The brief of a listed patient, shown as a message. The id comes from the list, never from a text. The
-     * reminder card gives no name: the server is asked for it. `shown` runs once the brief is in the chat, never
-     * after a failure. */
-    brief(patientId: string, name?: string, shown?: () => void) {
+     * reminder card may have no name: the server is asked for it. `shown` runs once the brief is in the chat, never
+     * after a failure. `saved`: the brief that exists is shown, and none is written. */
+    brief(patientId: string, name?: string, shown?: () => void, saved = false) {
       if (closed || running) return;
       const before = state.turns;
       scroll = { ...scroll, atEnd: true };
       set({ error: null, waiting: true, briefFor: patientId });
       run<{ brief: BriefView; name?: string }>(
-        () => (name ? deps.brief(patientId, owner!) : deps.brief(patientId, owner!, true)),
+        () => (saved ? deps.savedBrief(patientId, owner!) : name ? deps.brief(patientId, owner!) : deps.brief(patientId, owner!, true)),
         ({ brief, name: found }) => {
           const reply = briefReply(name ?? found);
           const answer: AssistantAnswer = { reply, patientId, brief, handbookSources: [], patients: [], missingSummaries: [] };
@@ -224,19 +259,29 @@ export function createConversation(deps: Deps) {
       set({});
     },
     /** The reminder's check: every minute, and when the tab is returned to. Asks only when there is something to
-     * clear; true when it cleared. */
-    verify(): Promise<boolean> {
-      if (state.turns.length === 0 && !state.draft && !state.waiting) return Promise.resolve(false);
+     * clear; true when it cleared. `held`: the screen holds a name apart from the conversation. */
+    verify(held = false): Promise<boolean> {
+      if (!held && state.turns.length === 0 && !state.draft && !state.waiting) return Promise.resolve(false);
       return check();
     },
     /** For a reply that is not part of the conversation (the reminder card): true only when the server says the
      * session is still the owner's. No clear answer: the reply is not shown, and the conversation stays. */
     confirm: async () => (await sessionNow()) === "mine",
+    /** After a session that was over: `next` is the therapist these screens were rendered for. Once the server says
+     * the session is theirs again, the conversation is too, and nothing of anyone between is in it. */
+    async recover(next: string) {
+      if (closed || (!gone && owner === next)) return;
+      if ((await deps.session(next)) !== "mine" || closed) return;
+      if (owner !== null && owner !== next) clear();
+      owner = next;
+      back();
+    },
     /** The server says who is logged in now (the reminder's check). */
     switched,
     /** The chat screen says who is logged in: another therapist gets an empty conversation. */
     claim(next: string) {
       if (next === owner) return;
+      gone = false;
       // After a check that found another therapist: already empty, and its notice is kept for them.
       if (owner === null) return void (owner = next);
       clear();

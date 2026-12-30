@@ -8,7 +8,7 @@ import { Alert } from "../../../../components/Alert";
 import { Button } from "../../../../components/Button";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { EmptyState } from "../../../../components/EmptyState";
-import { holdBrief } from "../../../../lib/brief-pending";
+import { holdBrief, useBriefPending } from "../../../../lib/brief-pending";
 import { BRIEF_DELETE_TEXT, BRIEF_MESSAGES, SUGGESTION_LABEL, type BriefView } from "../../../../lib/brief";
 import { takeBriefRequest } from "../../../../lib/reminder";
 import { withLocalDates } from "../../../../lib/time";
@@ -24,6 +24,8 @@ type Props = { patientId: string; saved: BriefView | null; loadFailed: boolean; 
  */
 export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
   const router = useRouter();
+  /** Also when Togepy writes it: another request would be a second model call. */
+  const pending = useBriefPending(patientId);
   const savedAt = saved?.generatedAt ?? null;
   const [seen, setSeen] = useState(savedAt);
   /** The brief that is saved, as far as this screen knows. */
@@ -97,7 +99,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
     setOpen(false);
   }
 
-  // Asked for by the reminder card that opened this tab. Taken once: a reload does nothing.
+  // Asked for by the next-session card of the home page. Taken once: a reload does nothing.
   useEffect(() => {
     const request = takeBriefRequest(patientId);
     if (request === "create") create();
@@ -116,7 +118,7 @@ export function BriefSection({ patientId, saved, loadFailed, noteIds }: Props) {
             </span>
           </Button>
         )}
-        <Button variant={current && !creating ? "secondary" : "primary"} onClick={create} disabled={deleting} busy={creating}>
+        <Button variant={current && !creating ? "secondary" : "primary"} onClick={create} disabled={deleting || pending} busy={creating}>
           {brief ? "צור מחדש" : "צור תקציר"}
         </Button>
         {brief && (

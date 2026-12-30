@@ -1,0 +1,256 @@
+/* The floating Togepy. The page is right to left, so its bottom-left corner is the inline end. The room it needs is
+   --bubble-room (globals.css); Shell.module.css keeps it free at the end and the side of the page.
+   --d is the round button's diameter: the tail, the corner it comes out of and the gap above it are sized from it. */
+.bubble,
+.beside,
+.window {
+  --d: 60px;
+  --edge: var(--s4);
+  --edge-end: calc(var(--edge) + var(--safe-end));
+  --edge-below: calc(var(--edge) + env(safe-area-inset-bottom, 0px));
+}
+
+.bubble {
+  position: fixed;
+  inset-block-end: var(--edge-below);
+  inset-inline-end: var(--edge-end);
+  z-index: 5;
+  display: inline-flex;
+  inline-size: var(--d);
+  block-size: var(--d);
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--harbor);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.bubble > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* On the circle's edge, away from the tail's side of the card. */
+.badge {
+  position: absolute;
+  inset-block-start: calc(var(--d) * 0.146 - var(--s4) / 2);
+  inset-inline-start: calc(var(--d) * 0.146 - var(--s4) / 2);
+  inline-size: var(--s4);
+  block-size: var(--s4);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--alert-dot);
+}
+
+/* What Togepy says: a panel above the avatar, its side in line with the avatar's, and a tail that comes out of the
+   panel's bottom corner and ends just above the avatar's middle, without touching it. The shadow follows both as
+   one shape. */
+.beside,
+.window {
+  --panel-room: calc(var(--edge-below) + var(--d) * 1.34);
+  filter: drop-shadow(var(--shadow));
+  transform-origin: calc(var(--d) / 2) calc(100% + var(--d) * 0.84); /* the avatar's middle */
+}
+
+.tail {
+  position: absolute;
+  inset-block-start: calc(100% - 1px); /* no seam, and over the panel's own line */
+  inset-inline-end: calc(var(--d) * 0.156);
+  inline-size: calc(var(--d) * 0.6875);
+  block-size: calc(var(--d) * 0.28125);
+  fill: var(--surface);
+  pointer-events: none;
+}
+
+.beside > aside {
+  border-end-end-radius: calc(var(--d) * 0.156);
+  box-shadow: none;
+}
+
+.beside {
+  position: fixed;
+  inset-block-end: var(--panel-room);
+  inset-inline-end: var(--edge-end);
+  z-index: 4;
+  inline-size: min(22rem, calc(100vw - 2 * var(--edge) - var(--safe-end)));
+}
+
+/* On the chat page: its own place at the top, above the content, so it covers nothing. */
+.pageTop {
+  order: -1;
+}
+
+.backdrop {
+  display: none;
+}
+
+.window {
+  --above: var(--s3);
+  --below: max(var(--panel-room), calc(var(--hidden-below, 0px) + var(--s2)));
+  /* 0 above the avatar, large once a keyboard covers the avatar: a tail would then lead to nothing. */
+  --covered: calc((var(--below) - var(--panel-room)) * 99);
+  position: fixed;
+  inset-block-end: var(--below);
+  inset-inline-end: var(--edge-end);
+  z-index: 4;
+  inline-size: min(25rem, calc(100vw - 2 * var(--s3)));
+  /* 600px, or what can be seen above the bubble and the keyboard. */
+  block-size: min(37.5rem, calc(100dvh - var(--below) - var(--visible-top, 0px) - var(--above)));
+}
+
+.window > .tail {
+  block-size: clamp(0px, calc(var(--d) * 0.28125 - var(--covered)), var(--d) * 0.28125);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  /* The tail's corner; round like the others once a keyboard covers the avatar. */
+  border-end-end-radius: max(var(--d) * 0.156, min(var(--radius-card), var(--covered)));
+  background: var(--surface);
+  container-type: size; /* the chat's styles ask how short it is */
+}
+
+.window:focus {
+  outline: none;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  padding-block: var(--s1);
+  padding-inline: var(--s3) var(--s1);
+  border-block-end: 1px solid var(--rule);
+}
+
+.header h2 {
+  font-size: var(--text-lg);
+}
+
+.down {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--tap);
+  block-size: var(--tap);
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--harbor);
+  cursor: pointer;
+}
+
+/* "New chat" is smaller here, so the unsaved notice beside it is read whole. */
+.header button:not(.down) {
+  padding-inline: var(--s3);
+  font-size: var(--text-sm);
+}
+
+/* "New chat" takes the free room before it. */
+.header button + .down {
+  margin-inline-start: 0;
+}
+
+/* Whose page is open: never cut off, and never hidden. */
+.patient {
+  flex: none;
+  padding-block: var(--s1);
+  padding-inline: var(--s3);
+  background: var(--mist);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.patient bdi {
+  font-weight: 700;
+}
+
+.reminder {
+  flex: none;
+  padding: var(--s2);
+}
+
+.chat {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+/* The window is the card already. */
+.window .chat > section {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A phone: the sizes follow its width, the window has the same margin on three sides, and the page behind is
+   slightly dimmed. */
+@media (max-width: 40rem) {
+  .bubble,
+  .beside,
+  .window {
+    --d: 21vw;
+    --edge: 5vw;
+  }
+
+  .backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    background: rgb(31 53 64 / 25%);
+    touch-action: none;
+  }
+
+  .window {
+    --above: calc(var(--edge) + env(safe-area-inset-top, 0px));
+    inline-size: calc(100vw - 2 * var(--edge) - var(--safe-end));
+    block-size: calc(100dvh - var(--below) - var(--visible-top, 0px) - var(--above));
+  }
+}
+
+/* Keyboard open: the room is the conversation's and the input's. */
+@container (max-height: 26rem) {
+  .reminder {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .window,
+  .beside {
+    animation: grow 250ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  .leaving {
+    animation: grow 250ms cubic-bezier(0.2, 0.8, 0.3, 1) reverse forwards;
+    pointer-events: none;
+  }
+
+  /* Out of the avatar, and back into it. */
+  @keyframes grow {
+    from {
+      opacity: 0;
+      scale: 0.1;
+    }
+  }
+}
+
+@media print {
+  .bubble,
+  .beside,
+  .window,
+  .backdrop {
+    display: none;
+  }
+}

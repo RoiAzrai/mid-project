@@ -1,7 +1,9 @@
-// The pre-session reminder: when its card shows, and what the browser remembers about it. Ids and
-// times only: never a patient name or clinical text. Browser only.
+// The pre-session reminder: when its card shows, and what the browser remembers about it. What is remembered is
+// ids and times only: never a patient name or clinical text. Browser only.
 
-export const SECOND_REMINDER_MINUTES = 10;
+export const SNOOZE_MINUTES = 5;
+/** While a session is in progress the next one is marked only this long before it, and only by the bubble's dot. */
+export const QUIET_MINUTES = 10;
 const MINUTE_MS = 60_000;
 
 /**
@@ -11,31 +13,38 @@ const MINUTE_MS = 60_000;
 export type NextSession = {
   slotId: string;
   patientId: string;
+  /** The full name, or null when it could not be read. In memory only. */
+  name: string | null;
   startsAt: number;
   date: string;
   time: string;
   briefToday: boolean;
   windowMinutes: number;
+  /** When the session in progress ends: until then only the dot shows. null when there is none. */
+  quietUntil: number | null;
 };
-export type Choice = "snoozed" | "closed";
+/** Closed, or snoozed until a moment. */
+export type Choice = { closed: true } | { until: number };
 
 export const appointmentKey = (session: NextSession) => `${session.slotId}:${session.patientId}`;
 
-/** "early" from `windowMinutes` before, "soon" from 10 minutes before, null when there is no card. */
+/** The card from `windowMinutes` before the appointment until it starts, or null when there is none now. */
 export function reminderPhase(session: NextSession, choice: Choice | null, now: number) {
   const left = session.startsAt - now;
-  if (left <= 0 || left > session.windowMinutes * MINUTE_MS || choice === "closed") return null;
-  const minutes = Math.ceil(left / MINUTE_MS);
-  if (left <= SECOND_REMINDER_MINUTES * MINUTE_MS) return { name: "soon" as const, minutes };
-  return choice === "snoozed" ? null : { name: "early" as const, minutes };
+  if (left <= 0 || left > session.windowMinutes * MINUTE_MS) return null;
+  if (choice && ("closed" in choice || now < choice.until)) return null;
+  return { minutes: Math.ceil(left / MINUTE_MS), canSnooze: left >= SNOOZE_MINUTES * MINUTE_MS };
 }
+
+export const snoozeFrom = (now: number): Choice => ({ until: now + SNOOZE_MINUTES * MINUTE_MS });
 
 /** One unit in Hebrew: one and two have their own words. */
 const unit = (count: number, one: string, two: string, many: string) =>
   count === 1 ? one : count === 2 ? two : `${count} ${many}`;
 
-/** The time left, as days and hours, or under a day as hours and minutes: "יומיים ו-3 שעות". */
+/** The time left, as days and hours, or under a day as hours and minutes: "יומיים ו-3 שעות". Up to an hour, minutes. */
 export function timeLeftText(minutes: number): string {
+  if (minutes > 1 && minutes <= 60) return `${minutes} דקות`;
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const rest = minutes % 60;
@@ -49,7 +58,8 @@ export function timeLeftText(minutes: number): string {
 }
 
 const CHOICES = "tb_reminder_choices";
-type Saved = Record<string, { choice: Choice; startsAt: number }>;
+/** Flat, as it always was: a "snoozed" with no `until` is from an older version, and is over. */
+type Saved = Record<string, { choice: "snoozed" | "closed"; until?: number; startsAt: number }>;
 
 function savedChoices(): Saved {
   try {
@@ -59,12 +69,17 @@ function savedChoices(): Saved {
   }
 }
 
-export const readChoice = (session: NextSession): Choice | null => savedChoices()[appointmentKey(session)]?.choice ?? null;
+export function readChoice(session: NextSession): Choice | null {
+  const saved = savedChoices()[appointmentKey(session)];
+  if (saved?.choice === "closed") return { closed: true };
+  return saved?.until ? { until: saved.until } : null;
+}
 
 /** Kept across reloads and tabs. Appointments that already started are dropped. */
 export function saveChoice(session: NextSession, choice: Choice): void {
   const kept = Object.entries(savedChoices()).filter(([, saved]) => saved.startsAt > Date.now());
-  const next = { ...Object.fromEntries(kept), [appointmentKey(session)]: { choice, startsAt: session.startsAt } };
+  const mine = "closed" in choice ? { choice: "closed" } : { choice: "snoozed", until: choice.until };
+  const next = { ...Object.fromEntries(kept), [appointmentKey(session)]: { ...mine, startsAt: session.startsAt } };
   try {
     localStorage.setItem(CHOICES, JSON.stringify(next));
   } catch {
@@ -72,8 +87,8 @@ export function saveChoice(session: NextSession, choice: Choice): void {
   }
 }
 
-// What the card asks of the patient page it opens in a new tab. Not in the URL, and read once, so
-// a reload never creates the brief again. localStorage: a new tab does not get this tab's session storage.
+// What the home page's next-session card asks of the patient page it opens. Not in the URL, and read once, so a
+// reload never creates the brief again.
 const REQUEST = "tb_brief_request";
 const REQUEST_MS = 2 * MINUTE_MS;
 export type BriefRequest = "create" | "show";

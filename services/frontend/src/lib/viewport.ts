@@ -24,3 +24,34 @@ export function followVisualViewport(view: View, root: { style: Pick<CSSStyleDec
     root.style.removeProperty(VIEWPORT_HEIGHT);
   };
 }
+
+/** Where the seen part of the page starts, and how much of the page's bottom a keyboard hides. */
+export const VISIBLE_TOP = "--visible-top";
+export const HIDDEN_BELOW = "--hidden-below";
+
+type Area = Pick<Window, "innerHeight"> & {
+  visualViewport?: Pick<VisualViewport, "height" | "offsetTop" | "scale" | "addEventListener" | "removeEventListener"> | null;
+};
+
+/** For a window that floats over a page: as followVisualViewport, but the page behind is never scrolled. */
+export function followVisibleArea(view: Area, root: { style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> }): () => void {
+  const visual = view.visualViewport;
+  if (!visual) return () => {};
+  const update = () => {
+    // A pinch zoom shows a part of the page too, and the window stays as it is.
+    const zoomed = visual.scale > 1.01;
+    const top = zoomed ? 0 : Math.max(0, Math.round(visual.offsetTop));
+    const hidden = zoomed ? 0 : Math.max(0, Math.round(view.innerHeight - visual.offsetTop - visual.height));
+    root.style.setProperty(VISIBLE_TOP, `${top}px`);
+    root.style.setProperty(HIDDEN_BELOW, `${hidden}px`);
+  };
+  update();
+  visual.addEventListener("resize", update);
+  visual.addEventListener("scroll", update);
+  return () => {
+    visual.removeEventListener("resize", update);
+    visual.removeEventListener("scroll", update);
+    root.style.removeProperty(VISIBLE_TOP);
+    root.style.removeProperty(HIDDEN_BELOW);
+  };
+}

@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { putSwitched } from "../../../lib/assistant-handoff";
 import { holdBrief } from "../../../lib/brief-pending";
 import { HOME, SESSION_OWNER_HEADER } from "../../../lib/routes";
-import { createChatBriefAction, sendMessageAction } from "./actions";
+import { createChatBriefAction, savedChatBriefAction, sendMessageAction } from "./actions";
 import { createConversation, type Conversation } from "./conversation";
 
 export const CHAT_PATH = "/therapist/assistant";
@@ -45,6 +45,7 @@ export function ConversationProvider({ owner, checkTimeoutMs, children }: { owne
       owner,
       send: sendMessageAction,
       brief: (patientId, who, withName) => createChatBriefAction(patientId, who, withName).finally(holdBrief(patientId)),
+      savedBrief: savedChatBriefAction,
       session: (who) => askSession(who, checkTimeoutMs),
       onChat,
       leave,

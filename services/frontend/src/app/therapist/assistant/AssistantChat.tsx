@@ -18,35 +18,42 @@ import {
   startsGroup,
   type AssistantAnswer,
 } from "../../../lib/assistant";
-import { takeHandoff, takeSwitched } from "../../../lib/assistant-handoff";
+import { takeSwitched } from "../../../lib/assistant-handoff";
 import { SUGGESTION_LABEL } from "../../../lib/brief";
-import { READY_QUESTIONS } from "../../../lib/ready-questions";
+import { READY_QUESTIONS, withPatient } from "../../../lib/ready-questions";
 import { withLocalDates } from "../../../lib/time";
 import { useSpeechInput } from "../../../lib/useSpeechInput";
 import { followVisualViewport } from "../../../lib/viewport";
 import { BriefText } from "../patients/[id]/BriefSection";
 import shared from "../patients/[id]/patient.module.css";
-import reminderStyles from "../reminder.module.css";
 import styles from "./assistant.module.css";
 import { isNearEnd, newestPosition } from "./conversation";
 import { useConversation } from "./ConversationProvider";
 
 /** The chat. A failed message goes back into the input, so sending again is the retry. The conversation is
- * held by the therapist layout (ConversationProvider), so it is here again after another screen. */
-export function AssistantChat({ maxMessages, owner }: { maxMessages: number; owner: string }) {
+ * held by the therapist layout (ConversationProvider), so it is here again after another screen. `floating`: in the
+ * window over another screen (TogepyBubble), which must not be scrolled, resized or lose the focus. `about`: the patient
+ * whose name goes with a typed question. */
+export function AssistantChat({ maxMessages, owner, floating = false, questions = READY_QUESTIONS, about }: { maxMessages: number; owner: string; floating?: boolean; questions?: readonly string[]; about?: { name: string; onRemove: () => void } }) {
   const conversation = useConversation();
-  // Before anything is read: another therapist never sees what was here.
-  conversation.claim(owner);
+  // Before anything is read: another therapist never sees what was here. The page says who is logged in; the window
+  // is part of the layout, which may be older, and is not shown at all to anyone else.
+  if (!floating) conversation.claim(owner);
   const { turns, draft, waiting, error } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
   /** The chat was emptied for this therapist: said until something is asked. */
   const [switched, setSwitched] = useState(false);
   /** Scrolled up, away from the last line. */
   const [away, setAway] = useState(false);
   /** The chat window: it scrolls, the page does not. */
+  const chat = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const latest = useRef<HTMLLIElement>(null);
   const seen = useRef<number | null>(null);
-  const dictation = useSpeechInput({ setDraft: conversation.setDraft, maxChars: MESSAGE_MAX_CHARS });
+  const named = (question: string) => (about ? withPatient(question, about.name) : question);
+  /** What may be typed: the name takes its room too. A draft from another screen may be longer already. */
+  const room = MESSAGE_MAX_CHARS - (named(draft).length - draft.length);
+  const tooLong = draft.length > room;
+  const dictation = useSpeechInput({ setDraft: conversation.setDraft, maxChars: room });
   /** The window's size at its last scroll, and where this screen itself last put it. */
   const size = useRef<string | null>(null);
   const placed = useRef<number | null>(null);
@@ -69,6 +76,11 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
     const before = seen.current ?? conversation.scroll().shown ?? turns.length;
     seen.current = turns.length;
     conversation.saveScroll({ ...conversation.scroll(), shown: turns.length });
+    // Asked for one message (the reminder's brief): it opens there.
+    const { turn: wanted, ...rest } = conversation.scroll();
+    const target = wanted === undefined ? null : box.querySelectorAll("[data-role]")[wanted];
+    conversation.saveScroll(rest);
+    if (target) return place(newestPosition(box, target));
     // Back on this screen: where the therapist left it.
     if (!mounted && !conversation.scroll().atEnd) {
       box.scrollTop = conversation.scroll().top;
@@ -87,7 +99,9 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
     if (mounted && turns.length === before && !waiting) return;
     const answered = turns.length > before && turns[turns.length - 1]?.role === "assistant";
     // The newest answer takes the focus, so it is announced and the keyboard user is next to it.
-    if (answered) latest.current?.focus({ preventScroll: true });
+    // Not while the therapist works on the page beside the window.
+    const at = answered && floating ? document.activeElement : null;
+    if (answered && (!at || at === document.body || chat.current?.contains(at))) latest.current?.focus({ preventScroll: true });
     place(newestPosition(box, answered ? latest.current : null));
   }, [turns, waiting]);
 
@@ -104,17 +118,16 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (floating || typeof window === "undefined") return;
     return followVisualViewport(window, document.documentElement);
   }, []);
 
-  // A message from the home page continues this conversation. Taking it clears it, so
-  // a second mount (React strict mode), a reload or the back button finds nothing to send.
   useEffect(() => {
-    const first = takeHandoff(owner);
     if (takeSwitched()) setSwitched(true);
-    if (first) conversation.ask(first.trim(), maxMessages);
   }, []);
+
+  // What comes while this is on the screen is seen, so the bubble gets no badge for it.
+  useEffect(() => conversation.watch(), []);
 
   function onScroll(event: { currentTarget: HTMLDivElement }) {
     const box = event.currentTarget;
@@ -141,11 +154,11 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
     conversation.send(content, maxMessages, keep);
   }
 
-  const notice = error ?? (switched && turns.length === 0 && !waiting ? ASSISTANT_MESSAGES.switched : null);
+  const notice = (tooLong ? ASSISTANT_MESSAGES.tooLongWithName : error) ?? (switched && turns.length === 0 && !waiting ? ASSISTANT_MESSAGES.switched : null);
   const newestReply = turns.map((turn) => turn.role).lastIndexOf("assistant");
 
   return (
-    <section className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy" data-chat-screen>
+    <section ref={chat} className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy" data-chat-screen={floating ? undefined : true}>
       <div className={styles.window}>
         <div ref={list} className={styles.scroller} onScroll={onScroll}>
           <div role="log">
@@ -193,7 +206,7 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
       {notice && <Alert tone="danger">{notice}</Alert>}
       {/* Always there, just above the input. The arrow stands beside them, so it covers no message. */}
       <div className={styles.tray}>
-        <ReadyQuestions className={styles.questions} questions={READY_QUESTIONS} onAsk={(question) => submit(question, draft)} disabled={waiting} />
+        <ReadyQuestions className={styles.questions} questions={questions} onAsk={(question) => submit(question, draft)} disabled={waiting} />
         {away && turns.length > 0 && (
           <button type="button" className={styles.latest} onClick={toEnd} aria-label={ASSISTANT_MESSAGES.latest} title={ASSISTANT_MESSAGES.latest}>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -202,6 +215,18 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
           </button>
         )}
       </div>
+      {about && (
+        <div className={styles.about} data-about="">
+          <span>
+            על: <bdi>{about.name}</bdi>
+          </span>
+          <button type="button" aria-label={`הסרת ${about.name} מהשאלה`} title="הסרת השם מהשאלה" onClick={about.onRemove}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true" focusable="false">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      )}
       <label htmlFor="assistant-message" className="visually-hidden">
         ההודעה שלך
       </label>
@@ -210,8 +235,8 @@ export function AssistantChat({ maxMessages, owner }: { maxMessages: number; own
         className={styles.compose}
         value={draft}
         onChange={conversation.setDraft}
-        onSend={() => submit(draft.trim())}
-        maxLength={MESSAGE_MAX_CHARS}
+        onSend={() => draft.trim() && !tooLong && submit(named(draft.trim()))}
+        maxLength={room}
         dictation={dictation}
         waiting={waiting}
         announceBusy
@@ -235,7 +260,7 @@ function Attached({ answer, waiting, onBrief }: { answer: AssistantAnswer; waiti
           <BriefText brief={brief} noteIds={[]} notesPage={patientId ? `/therapist/patients/${patientId}` : undefined} />
           {patientId && (
             <div className={styles.actionRow}>
-              <Link href={`/therapist/patients/${patientId}`} prefetch={false} className={`${buttonStyles.button} ${buttonStyles.secondary} ${reminderStyles.open} ${styles.action}`}>
+              <Link href={`/therapist/patients/${patientId}`} prefetch={false} className={`${buttonStyles.button} ${buttonStyles.secondary} ${styles.action}`}>
                 <span className={styles.actionLabel}>לדף המטופל/ת</span>
               </Link>
             </div>

@@ -41,16 +41,14 @@ type Props = {
   sendTitle?: string;
   /** Waiting for the server: the box is read-only and both buttons are off. */
   waiting?: boolean;
-  /** The chat has always said aria-busy, true or false; the home box has none. */
+  /** The chat says aria-busy, true or false. */
   announceBusy?: boolean;
   className?: string;
-  /** Under a hairline, inside the same box: the ready questions on the home page. */
-  footer?: ReactNode;
 };
 
-/** The message box of the home page and of the chat: a full-width field, and under it, at the right, send and
+/** The message box of the chat: a full-width field, and under it, at the right, send and
  * then the microphone. */
-export function Composer({ value, onChange, onSend, maxLength, dictation, id, sendLabel, sendTitle, waiting = false, announceBusy = false, className, footer }: Props) {
+export function Composer({ value, onChange, onSend, maxLength, dictation, id, sendLabel, sendTitle, waiting = false, announceBusy = false, className }: Props) {
   const { listening, supported } = dictation;
   const busyHint = announceBusy ? waiting : undefined;
   // One line, growing with what is typed up to the height the style allows; then it scrolls.
@@ -137,7 +135,6 @@ export function Composer({ value, onChange, onSend, maxLength, dictation, id, se
           </>
         )}
       </div>
-      {footer && <div className={styles.footer}>{footer}</div>}
     </div>
   );
 }

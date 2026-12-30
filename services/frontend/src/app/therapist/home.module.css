@@ -40,17 +40,6 @@
   text-decoration: none;
 }
 
-.ask {
-  display: grid;
-  gap: var(--s2);
-  margin-block-end: var(--s5);
-}
-
-.askLabel {
-  font-size: var(--text-lg);
-  font-weight: 700;
-}
-
 .card {
   padding-block: var(--s2);
   padding-inline: var(--s5);
@@ -92,7 +81,7 @@
   }
 }
 
-/* Tasks: a card between the assistant box and the day schedule, closed until opened. */
+/* Tasks: a card between the next appointment and the day schedule, closed until opened. */
 .tasks {
   margin-block-end: var(--s5);
   padding-block: var(--s2);

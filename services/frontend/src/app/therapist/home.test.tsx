@@ -50,14 +50,11 @@ const PATIENTS = [patient("patient-1", "נועה דמו"), patient("patient-2", 
 let fetchMock: ReturnType<typeof vi.fn>;
 const serve = (slots: unknown) =>
   fetchMock.mockImplementation(async (url: string) => jsonResponse(url.includes("/slots") ? slots : PATIENTS));
-/** The assistant box comes after the greeting (who and when), and the old card with its link is gone. */
-const expectAssistantBox = (html: string) => {
-  expect(html).toContain('for="ask-assistant"');
-  expect(html).toContain("Togepy, העוזר האישי");
-  expect(html.indexOf("שלום דנה דמו")).toBeLessThan(html.indexOf("ask-assistant"));
-  expect(html.match(/href="\/therapist\/assistant"/g)).toBeNull();
-  expect(html).not.toContain("assistant-title");
-  expect(html).not.toContain("לשיחה עם העוזר");
+/** Togepy is the floating bubble of the layout: the page itself has no box and no link for it. */
+const expectNoAssistantBox = (html: string) => {
+  expect(html).toContain("שלום דנה דמו");
+  expect(html).not.toContain("ask-assistant");
+  expect(html).not.toContain("Togepy");
 };
 
 beforeEach(() => {
@@ -72,17 +69,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-// The page can be rendered again for another therapist without a full load: without a key of its own, the box
-// would keep the first one's draft and send it as the second one's.
-it("test_the_home_page_gives_each_therapist_a_question_box_of_their_own", async () => {
-  const { AskAssistant } = await import("./AskAssistant");
-  const keyOf = async () => (await pageModule.default()).props.children.find((child: { type?: unknown } | null) => child?.type === AskAssistant).key;
-  serve([]);
-  expect(await keyOf()).toBe("therapist-demo");
-  token = signToken({ role: "therapist", therapistId: "therapist-other", displayName: "אחר" }, TEST_TOKEN_SETTINGS);
-  expect(await keyOf()).toBe("therapist-other");
 });
 
 describe("the therapist home", () => {
@@ -145,7 +131,6 @@ describe("the therapist home", () => {
       expect(text).toMatch(/aria-controls="tasks-list"/);
       expect(text).toMatch(/<ul id="tasks-list"[^>]*hidden/);
       expect(text).toMatch(/aria-hidden="true">3</);
-      expect(html.indexOf("ask-assistant")).toBeLessThan(html.indexOf('id="tasks-title"'));
       expect(html.indexOf('id="tasks-title"')).toBeLessThan(html.indexOf("לוח היום"));
     });
 
@@ -206,7 +191,7 @@ describe("the therapist home", () => {
         url.endsWith("/brief") ? jsonResponse(saved ? brief : {}, saved ? 200 : 404) : jsonResponse(url.includes("/slots") ? slots : PATIENTS),
       );
 
-    it("names the earliest booked patient still to come, with the day and time, between the greeting and the assistant", async () => {
+    it("names the earliest booked patient still to come, with the day and time, after the greeting", async () => {
       withBrief(
         [
           slot("2026-12-07T05:00:00Z", { patient_id: "patient-2" }), // already started
@@ -221,7 +206,6 @@ describe("the therapist home", () => {
       expect(card(html)).toMatch(/8 בדצמבר, <bdi dir="ltr">11:00<\/bdi>/);
       expect(card(html)).toMatch(/href="\/therapist\/patients\/patient-1"[^>]*>הכנת תקציר<\/a>/);
       expect(html.indexOf("שלום")).toBeLessThan(html.indexOf("next-session-name"));
-      expect(html.indexOf("next-session-name")).toBeLessThan(html.indexOf("ask-assistant"));
       const urls = fetchMock.mock.calls.map(([url]) => decodeURIComponent(url));
       expect(urls).toContain("http://appointments.test:8001/slots?from=2026-12-07T06:00:00Z");
     });
@@ -261,7 +245,7 @@ describe("the therapist home", () => {
     expect(html).not.toContain(NONE_PLANNED);
     expect(html).not.toContain("SECRET-EVENT");
     expect(html).not.toContain(OFF_GRID);
-    expectAssistantBox(html);
+    expectNoAssistantBox(html);
   });
 
   it("shows an empty working day: the whole grid with its open slots and the line instead of bounds", async () => {
@@ -274,7 +258,7 @@ describe("the therapist home", () => {
     expect(html).toMatch(/>17:00<\/bdi>/);
     expect(html).toContain('data-state="open"');
     expect(html).not.toContain(LIST_TITLE);
-    expectAssistantBox(html);
+    expectNoAssistantBox(html);
   });
 
   it("counts an off-grid appointment: in the note and the bounds", async () => {
@@ -310,7 +294,7 @@ describe("the therapist home", () => {
     expect(html).toContain('<a href="/therapist/schedule">ללוח עבודה שבועי</a>');
     expect(html).not.toContain("--days");
     expect(html).not.toContain(NONE_PLANNED);
-    expectAssistantBox(html);
+    expectNoAssistantBox(html);
   });
 
   it("does not say there are no appointments on a Friday that has one", async () => {
@@ -335,7 +319,7 @@ describe("the therapist home", () => {
     expect(html).not.toContain("RAW-BODY");
     expect(html).not.toContain(NONE_PLANNED);
     expect(html).not.toContain("--days");
-    expectAssistantBox(html);
+    expectNoAssistantBox(html);
   });
 
   // Named: patient names are never logged.

@@ -6,7 +6,7 @@ import { unstable_rethrow } from "next/navigation";
 
 import { sendToAssistant } from "../../../lib/api/ai";
 import { ApiError } from "../../../lib/api/client";
-import { getPatient } from "../../../lib/api/records";
+import { getBrief, getPatient } from "../../../lib/api/records";
 import { ASSISTANT_MESSAGES, assistantErrorMessage, isSessionId, recentMessages, type AssistantAnswer, type ChatMessage } from "../../../lib/assistant";
 import { BRIEF_MESSAGES, briefView, handbookSourceText, type BriefView } from "../../../lib/brief";
 import { getConfig } from "../../../lib/config";
@@ -84,4 +84,20 @@ export async function createChatBriefAction(patientId: string, owner: string, wi
     }
     return { ok: false, message: result.message === BRIEF_MESSAGES.patientMissing ? result.message : ASSISTANT_MESSAGES.failed };
   });
+}
+
+/** The brief that is saved already, for the reminder card: read, never written, so no model call. */
+export async function savedChatBriefAction(patientId: string, owner: string): Promise<{ ok: true; brief: BriefView } | { ok: false; message: string } | Changed | Expired> {
+  return orExpired(() =>
+    withSession("therapist", async (session) => {
+      if (owner !== session.therapistId) return { ok: false, changed: true, owner: session.therapistId };
+      if (!isPatientId(patientId)) return { ok: false, message: BRIEF_MESSAGES.patientMissing };
+      try {
+        return { ok: true, brief: briefView(await getBrief(session.token, patientId), getConfig().APP_TIME_ZONE) };
+      } catch (error) {
+        if (error instanceof ApiError && error.kind !== "unauthorized") return { ok: false, message: BRIEF_MESSAGES.loadFailed };
+        throw error;
+      }
+    }),
+  );
 }

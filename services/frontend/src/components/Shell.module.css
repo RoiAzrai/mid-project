@@ -359,6 +359,19 @@
   }
 }
 
+/* Under the floating Togepy (TogepyBubble) nothing ends: the last line of a page is above it, and on a wide screen
+   nothing is beside it either. */
+.page:has([data-togepy-bubble]) .main {
+  padding-block-end: var(--bubble-room);
+}
+
+@media (min-width: 52.01rem) {
+  .page:has([data-togepy-bubble]) .main {
+    max-inline-size: calc(67.5rem + var(--s6) + var(--bubble-room)); /* the content is as wide as before where there is room */
+    padding-inline-end: var(--bubble-room);
+  }
+}
+
 /* The chat screen only (AssistantChat marks itself): the frame is exactly the height that can be seen, so the
    page never scrolls and the chat scrolls inside. --viewport-height is set while a phone keyboard is open
    (lib/viewport.ts). Every other screen is as before. */

@@ -37,12 +37,13 @@ function setup() {
     briefs.push(deferred<any>());
     return briefs[briefs.length - 1].promise;
   });
+  const savedBrief = vi.fn(async (..._args: unknown[]): Promise<any> => ({ ok: true, brief: BRIEF }));
   const onChat = vi.fn(() => true);
   const session = vi.fn(async (_: string): Promise<"mine" | "none" | "other" | "unknown"> => "mine");
   const leave = vi.fn();
-  const chat = createConversation({ owner: "therapist-a", send, brief, onChat, session, leave });
+  const chat = createConversation({ owner: "therapist-a", send, brief, savedBrief, onChat, session, leave });
   made.push(chat);
-  return { chat, send, brief, sends, briefs, onChat, session, leave };
+  return { chat, send, brief, savedBrief, sends, briefs, onChat, session, leave };
 }
 const reply = async (d: { resolve: (v: unknown) => void }, text: string) => {
   d.resolve({ ok: true, answer: answer(text) });
@@ -115,31 +116,6 @@ describe("one lock for messages and briefs", () => {
     expect(brief).toHaveBeenCalledTimes(1);
     expect(brief.mock.calls[0]).toEqual(["patient-1", "therapist-a"]);
     expect(send).not.toHaveBeenCalled();
-  });
-
-  it("test_a_home_question_while_pending_goes_into_the_draft_and_survives_a_failure", async () => {
-    const { chat, send, sends } = setup();
-    chat.send("ראשונה", 12);
-    chat.ask("מהבית", 12);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(chat.getState().draft).toBe("מהבית");
-    sends[0].resolve({ ok: false, message: "שגיאה" });
-    await tick();
-    expect(chat.getState().draft).toBe("ראשונה מהבית");
-  });
-
-  it("test_a_home_question_continues_the_conversation_and_leaves_the_draft", async () => {
-    const { chat, send, sends } = setup();
-    chat.send("ראשונה", 12);
-    await reply(sends[0], "תשובה");
-    chat.setDraft("טיוטה");
-    chat.ask("מהבית", 12);
-    expect(chat.getState().draft).toBe("טיוטה");
-    expect((send.mock.calls[1][0] as { content: string }[]).map((m) => m.content)).toEqual(["ראשונה", "תשובה", "מהבית"]);
-    sends[1].resolve({ ok: false, message: "שגיאה" });
-    await tick();
-    expect(chat.getState().draft).toBe("טיוטה מהבית");
-    expect(contents(chat)).toEqual(["ראשונה", "תשובה"]);
   });
 });
 
@@ -468,6 +444,102 @@ describe("a reply that arrives after another therapist logged in on this browser
   });
 });
 
+describe("a reply while no chat is on the screen", () => {
+  it("test_is_unread_until_a_chat_is_shown", async () => {
+    const { chat, sends } = setup();
+    const leave = chat.watch();
+    chat.send("שאלה", 12);
+    leave();
+    expect(chat.unread()).toBe(false);
+    await reply(sends[0], "תשובה");
+    expect(chat.unread()).toBe(true);
+    chat.watch();
+    expect(chat.unread()).toBe(false);
+  });
+
+  it("is not unread when the chat is on the screen", async () => {
+    const { chat, sends } = setup();
+    chat.watch();
+    chat.send("שאלה", 12);
+    await reply(sends[0], "תשובה");
+    expect(chat.unread()).toBe(false);
+  });
+
+  it("a failure is unread too: the question is back in the draft and nobody saw it", async () => {
+    const { chat, sends } = setup();
+    chat.send("שאלה", 12);
+    sends[0].resolve({ ok: false, message: "שגיאה" });
+    await tick();
+    expect(chat.unread()).toBe(true);
+  });
+
+  it.each(["other", "unknown", "none"] as const)("test_a_late_reply_marks_nothing_when_the_session_is_%s", async (who) => {
+    const { chat, sends, session, onChat } = setup();
+    onChat.mockReturnValue(false);
+    chat.send("שאלה של א", 12);
+    session.mockResolvedValue(who);
+    await reply(sends[0], "תשובה של א");
+    expect(chat.unread()).toBe(false);
+    expect(chat.gone()).toBe(true);
+  });
+
+  it("test_the_mark_goes_with_the_conversation_when_another_therapist_logs_in", async () => {
+    const { chat, sends, onChat } = setup();
+    onChat.mockReturnValue(false);
+    chat.send("שאלה של א", 12);
+    await reply(sends[0], "תשובה של א");
+    chat.switched("therapist-b");
+    expect(chat.unread()).toBe(false);
+  });
+});
+
+describe("a session that is over", () => {
+  it("is over until the server says it is the owner's again", async () => {
+    const { chat, session, onChat } = setup();
+    onChat.mockReturnValue(false);
+    chat.setDraft("טיוטה");
+    session.mockResolvedValue("none");
+    await chat.verify();
+    expect(chat.gone()).toBe(true);
+    await chat.recover("therapist-a");
+    expect(chat.gone()).toBe(true);
+    session.mockResolvedValue("mine");
+    await chat.recover("therapist-a");
+    expect(chat.gone()).toBe(false);
+    expect(chat.owner()).toBe("therapist-a");
+  });
+
+  it("test_nothing_of_the_therapist_between_is_left_for_the_one_who_is_back", async () => {
+    const { chat, onChat } = setup();
+    onChat.mockReturnValue(false);
+    chat.switched("therapist-b");
+    chat.claim("therapist-b");
+    chat.setDraft("טיוטה של ב");
+    await chat.recover("therapist-a");
+    expect(chat.owner()).toBe("therapist-a");
+    expect(chat.getState().draft).toBe("");
+  });
+
+  it("asks also with no conversation, when the screen holds a name", async () => {
+    const { chat, session, onChat } = setup();
+    onChat.mockReturnValue(false);
+    session.mockResolvedValue("other");
+    expect(await chat.verify(true)).toBe(true);
+    expect(chat.gone()).toBe(true);
+  });
+});
+
+describe("a brief that is saved already", () => {
+  it("is read and shown, and none is written", async () => {
+    const { chat, brief, savedBrief } = setup();
+    chat.brief("patient-1", "נועה", undefined, true);
+    await tick();
+    expect(brief).not.toHaveBeenCalled();
+    expect(savedBrief.mock.calls).toEqual([["patient-1", "therapist-a"]]);
+    expect(chat.getState().turns).toMatchObject([{ role: "assistant", answer: { patientId: "patient-1", brief: BRIEF } }]);
+  });
+});
+
 describe("the reload after a deploy", () => {
   it("test_waits_only_while_an_answer_is_pending", async () => {
     const { chat, sends } = setup();
@@ -477,6 +549,19 @@ describe("the reload after a deploy", () => {
     await reply(sends[0], "תשובה");
     expect(reloadHeld()).toBe(false);
     chat.send("שוב", 12);
+    chat.reset();
+    expect(reloadHeld()).toBe(false);
+  });
+});
+
+describe("a draft whose window is closed", () => {
+  it("test_holds_the_reload_after_a_deploy_until_it_is_gone", () => {
+    const { chat } = setup();
+    chat.setDraft("טיוטה");
+    expect(reloadHeld()).toBe(true);
+    chat.setDraft("");
+    expect(reloadHeld()).toBe(false);
+    chat.setDraft("עוד");
     chat.reset();
     expect(reloadHeld()).toBe(false);
   });
@@ -511,6 +596,11 @@ describe("where a new answer is shown", () => {
 
   it("opens at its start an answer the end would cut, though it is no taller than the window", () => {
     expect(newestPosition(box, answer(300, 287))).toEqual({ top: 587, atEnd: false });
+  });
+
+  it("is right also while the opening window is still drawn small", () => {
+    const small = { ...box, offsetHeight: 300, getBoundingClientRect: () => ({ top: 100, height: 30 }) };
+    expect(newestPosition(small, answer(500, 115))).toEqual({ top: 550, atEnd: false });
   });
 
   it("goes to the end for an answer that fits, and for no answer", () => {
