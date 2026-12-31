@@ -180,7 +180,7 @@ def add_clinic_routes(app: FastAPI) -> None:
             key_for(new_id),
             PDF_CONTENT_TYPE if pdf else stored_content_type(body.content_type),
             settings.clinic_pdf_max_bytes if pdf else settings.handbook_max_file_bytes,
-            metadata_for(body.name, body.title, body.version, principal.user_id),
+            metadata_for(body.name, body.title, body.version, principal.therapist_id),
             disposition=download_disposition(body.name) if pdf else None,
         )
         return {"id": new_id, "name": body.name, "upload": {"url": form["url"], "fields": form["fields"]}}

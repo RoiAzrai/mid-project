@@ -25,7 +25,7 @@ The spec itself is updated in a separate PR.
 
 ## M1 approved decisions
 
-- Login tokens are Cognito ID tokens (`token_use` = `id`). A patient's ids come from the `custom:patient_id` and `custom:therapist_id` claims; a therapist's id is `sub`.
+- Login tokens are Cognito ID tokens (`token_use` = `id`). A patient's ids come from the `custom:patient_id` and `custom:therapist_id` claims; a therapist's id is `sub` in dev mode and the `custom:therapist_id` claim in cognito mode (missing or empty = 403; `docs/cognito-plan.md`).
 - `APP_ENV` and `AUTH_MODE` are required, with no default.
 - Full Cognito verification (RS256, JWKS) is built and tested in M1, with a local key and no network.
 - The M4 EC2 deploy runs with `APP_ENV=dev`, limited to the owner's IP. Production is first used in M8, with Cognito.

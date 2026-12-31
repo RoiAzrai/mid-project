@@ -371,6 +371,45 @@ def test_cognito_unknown_kid_with_valid_jwks_stays_401(cognito_client, rsa_key, 
     assert len(fake_jwks.requests) == 1
 
 
+# --- the therapist's identity: custom:therapist_id in cognito mode, sub in dev mode ------
+
+COGNITO_SUB = "0a1b2c3d-0000-4000-8000-000000000001"
+
+
+def therapist_claims(therapist_id: object) -> dict:
+    return {
+        "sub": COGNITO_SUB,
+        "cognito:groups": ["therapist"],
+        "custom:patient_id": None,
+        "custom:therapist_id": therapist_id,
+    }
+
+
+def test_cognito_therapist_id_comes_from_the_claim_not_sub(cognito_client, rsa_key):
+    token = cognito_token(rsa_key, **therapist_claims("dev-t1"))
+    response = cognito_client.get(ME, headers=bearer(token))
+    assert response.status_code == 200
+    assert response.json() == {
+        "user_id": COGNITO_SUB,
+        "role": "therapist",
+        "therapist_id": "dev-t1",
+        "patient_id": None,
+    }
+
+
+@pytest.mark.parametrize("therapist_id", [None, "", 7, ["dev-t1"]])
+def test_cognito_therapist_without_therapist_id_returns_403(cognito_client, rsa_key, therapist_id):
+    headers = bearer(cognito_token(rsa_key, **therapist_claims(therapist_id)))
+    assert_403(cognito_client.get(ME, headers=headers))
+    assert_403(cognito_client.get(THERAPIST_ONLY, headers=headers))
+
+
+@pytest.mark.parametrize("therapist_id", [None, "", "dev-t9"])
+def test_dev_therapist_id_stays_sub_whatever_the_claim(client, therapist_id):
+    token = dev_token(**therapist_claims(therapist_id))
+    assert client.get(ME, headers=bearer(token)).json()["therapist_id"] == COGNITO_SUB
+
+
 # --- Other ----------------------------------------------------------------------------
 
 

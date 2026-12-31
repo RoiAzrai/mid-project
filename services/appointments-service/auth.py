@@ -93,7 +93,7 @@ def _non_empty_str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _principal_from_claims(claims: dict) -> Principal:
+def _principal_from_claims(claims: dict, auth_mode: str) -> Principal:
     groups = claims.get("cognito:groups")
     groups = groups if isinstance(groups, list) else []
     roles = [role for role in ROLES if role in groups]
@@ -102,7 +102,11 @@ def _principal_from_claims(claims: dict) -> Principal:
     role = roles[0]
     sub = claims["sub"]
     if role == "therapist":
-        return Principal(user_id=sub, role=role, therapist_id=sub, patient_id=None)
+        # Cognito picks sub itself, so there the data is keyed by a claim that only an admin sets.
+        therapist_id = sub if auth_mode == "dev" else _non_empty_str(claims.get("custom:therapist_id"))
+        if therapist_id is None:
+            raise _forbidden()
+        return Principal(user_id=sub, role=role, therapist_id=therapist_id, patient_id=None)
     patient_id = _non_empty_str(claims.get("custom:patient_id"))
     therapist_id = _non_empty_str(claims.get("custom:therapist_id"))
     if patient_id is None or therapist_id is None:
@@ -115,15 +119,14 @@ def get_principal(
 ) -> Principal:
     if credentials is None:
         raise _unauthorized()
+    settings = request.app.state.settings
     try:
-        claims = _decode(
-            credentials.credentials, request.app.state.settings, request.app.state.jwks_client
-        )
+        claims = _decode(credentials.credentials, settings, request.app.state.jwks_client)
     except _JwksUnavailable:
         raise HTTPException(503, "Service Unavailable") from None
     except jwt.InvalidTokenError:
         raise _unauthorized() from None
-    return _principal_from_claims(claims)
+    return _principal_from_claims(claims, settings.auth_mode)
 
 
 def require_role(*roles: Role):
