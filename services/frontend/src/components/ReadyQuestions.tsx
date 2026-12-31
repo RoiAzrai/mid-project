@@ -1,8 +1,10 @@
 import { Button } from "./Button";
 import styles from "./ReadyQuestions.module.css";
 
-/** The ready questions as chips, like the quick replies of a support chat. A tap asks the question. */
-export function ReadyQuestions({ questions, onAsk, disabled = false, className }: { questions: readonly string[]; onAsk: (question: string) => void; disabled?: boolean; className?: string }) {
+/** The ready questions as chips, like the quick replies of a support chat. A tap asks the question. `labels`: shorter
+ * texts to show, in the order of the questions; the text on a chip is its name, and the question its tooltip and
+ * accessible description (both from `title`). */
+export function ReadyQuestions({ questions, labels, onAsk, disabled = false, className }: { questions: readonly string[]; labels?: readonly string[]; onAsk: (question: string) => void; disabled?: boolean; className?: string }) {
   return (
     <div
       role="group"
@@ -20,9 +22,9 @@ export function ReadyQuestions({ questions, onAsk, disabled = false, className }
         if (chip.matches(":focus-visible")) chip.scrollIntoView({ block: "nearest", inline: "nearest" });
       }}
     >
-      {questions.map((question) => (
-        <Button key={question} variant="secondary" className={styles.chip} onClick={() => onAsk(question)} disabled={disabled}>
-          {question}
+      {questions.map((question, at) => (
+        <Button key={question} variant="secondary" className={styles.chip} onClick={() => onAsk(question)} disabled={disabled} title={labels && question}>
+          {labels?.[at] ?? question}
         </Button>
       ))}
     </div>

@@ -33,13 +33,13 @@ import { useConversation } from "./ConversationProvider";
 /** The chat. A failed message goes back into the input, so sending again is the retry. The conversation is
  * held by the therapist layout (ConversationProvider), so it is here again after another screen. `floating`: in the
  * window over another screen (TogepyBubble), which must not be scrolled, resized or lose the focus. `about`: the patient
- * whose name goes with a typed question. */
-export function AssistantChat({ maxMessages, owner, floating = false, questions = READY_QUESTIONS, about }: { maxMessages: number; owner: string; floating?: boolean; questions?: readonly string[]; about?: { name: string; onRemove: () => void } }) {
+ * whose name goes with a typed question. `page`: whose page is open behind the window, also with `about` removed. */
+export function AssistantChat({ maxMessages, owner, floating = false, questions = READY_QUESTIONS, labels, about, page = null }: { maxMessages: number; owner: string; floating?: boolean; questions?: readonly string[]; labels?: readonly string[]; about?: { name: string; onRemove: () => void }; page?: string | null }) {
   const conversation = useConversation();
   // Before anything is read: another therapist never sees what was here. The page says who is logged in; the window
   // is part of the layout, which may be older, and is not shown at all to anyone else.
   if (!floating) conversation.claim(owner);
-  const { turns, draft, waiting, error } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
+  const { turns, draft, waiting, error, askedOn } = useSyncExternalStore(conversation.subscribe, conversation.getState, conversation.getState);
   /** The chat was emptied for this therapist: said until something is asked. */
   const [switched, setSwitched] = useState(false);
   /** Scrolled up, away from the last line. */
@@ -147,29 +147,34 @@ export function AssistantChat({ maxMessages, owner, floating = false, questions 
     setAway(!atEnd);
   }
 
+  function ask(question: string) {
+    // In the window the tapped question goes away: the focus stays in the chat, from where the answer takes it.
+    if (floating) chat.current?.focus({ preventScroll: true });
+    submit(question, draft);
+  }
+
   /** `keep` stays in the input: a ready question does not replace what was typed. */
   function submit(content: string, keep = "") {
     if (!content || waiting) return;
     dictation.cancel();
-    conversation.send(content, maxMessages, keep);
+    conversation.send(content, maxMessages, keep, page);
   }
 
   const notice = (tooLong ? ASSISTANT_MESSAGES.tooLongWithName : error) ?? (switched && turns.length === 0 && !waiting ? ASSISTANT_MESSAGES.switched : null);
   const newestReply = turns.map((turn) => turn.role).lastIndexOf("assistant");
+  // In the window they make way for the conversation once a question is sent, until another patient's page is opened.
+  const chips = !floating || askedOn === undefined || (page !== null && page !== askedOn);
+  const arrow = away && turns.length > 0;
 
   return (
-    <section ref={chat} className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy" data-chat-screen={floating ? undefined : true}>
+    <section ref={chat} tabIndex={floating ? -1 : undefined} className={`${shared.card} ${styles.chat}`} aria-label="שיחה עם Togepy" data-chat-screen={floating ? undefined : true}>
       <div className={styles.window}>
         <div ref={list} className={styles.scroller} onScroll={onScroll}>
           <div role="log">
             {turns.length === 0 && (
-              <>
-                {/* First, so a short window shows it without scrolling. */}
-                <p className={styles.unsaved}>{ASSISTANT_MESSAGES.unsaved}</p>
-                <div className={styles.intro}>
-                  <EmptyState art>{ASSISTANT_MESSAGES.intro}</EmptyState>
-                </div>
-              </>
+              <div className={styles.intro}>
+                <EmptyState art>{ASSISTANT_MESSAGES.intro}</EmptyState>
+              </div>
             )}
             {turns.length > 0 && (
               <ol className={styles.turns}>
@@ -204,17 +209,19 @@ export function AssistantChat({ maxMessages, owner, floating = false, questions 
         </div>
       </div>
       {notice && <Alert tone="danger">{notice}</Alert>}
-      {/* Always there, just above the input. The arrow stands beside them, so it covers no message. */}
-      <div className={styles.tray}>
-        <ReadyQuestions className={styles.questions} questions={questions} onAsk={(question) => submit(question, draft)} disabled={waiting} />
-        {away && turns.length > 0 && (
-          <button type="button" className={styles.latest} onClick={toEnd} aria-label={ASSISTANT_MESSAGES.latest} title={ASSISTANT_MESSAGES.latest}>
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              <path d="M12 5v14M6 13l6 6 6-6" />
-            </svg>
-          </button>
-        )}
-      </div>
+      {/* Just above the input. The arrow stands beside the questions, so it covers no message. */}
+      {(chips || arrow) && (
+        <div className={styles.tray}>
+          {chips && <ReadyQuestions className={styles.questions} questions={questions} labels={labels} onAsk={ask} disabled={waiting} />}
+          {arrow && (
+            <button type="button" className={styles.latest} onClick={toEnd} aria-label={ASSISTANT_MESSAGES.latest} title={ASSISTANT_MESSAGES.latest}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M6 13l6 6 6-6" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
       {about && (
         <div className={styles.about} data-about="">
           <span>

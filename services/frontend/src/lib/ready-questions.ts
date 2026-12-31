@@ -7,6 +7,10 @@ export const READY_QUESTIONS = [
   "מה הנוהל לביטול פגישה?",
 ];
 
+/** What the chips in the floating window show, in the order of the questions. A tap asks the full question. */
+export const READY_LABELS = ["מה היום שלי?", "מי המטופל הבא?", "סיכומים לאישור", "נוהל ביטול"];
+export const PATIENT_LABELS = ["תקציר לפגישה", "סקירה כללית", "סיכומים חסרים", "מקורות תיעוד"];
+
 /** On a patient's page: about that patient, with the full name in the question, so the therapist and the assistant
  * mean the same person. Each is answered by a tool that takes a name. */
 export const patientQuestions = (name: string) => [
