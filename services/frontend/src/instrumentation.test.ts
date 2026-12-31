@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { register } from "./instrumentation";
+import { COGNITO_ENV } from "./test/cognito";
 
 describe("server startup", () => {
   const exit = vi.fn();
@@ -32,6 +33,14 @@ describe("server startup", () => {
     await register();
     expect(exit).toHaveBeenCalledWith(1);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("APP_ENV=production does not allow AUTH_MODE=dev"));
+  });
+
+  // Named: PR 5 of docs/cognito-plan.md removes this. Valid Cognito settings are refused too.
+  it("test_the_server_refuses_to_start_with_auth_mode_cognito", async () => {
+    for (const [key, value] of Object.entries(COGNITO_ENV)) vi.stubEnv(key, value);
+    await register();
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("AUTH_MODE=cognito is not supported yet"));
   });
 
   it("starts with valid settings", async () => {

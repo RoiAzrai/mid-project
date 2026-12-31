@@ -162,6 +162,13 @@ describe("no back button", () => {
 });
 
 describe("Greeting", () => {
+  // Decision B of docs/cognito-plan.md: Cognito does not tell the last login, so nothing is claimed.
+  it("has no last login line when the time is not known", () => {
+    const html = renderToStaticMarkup(<Greeting displayName="נועה דמו" previousLoginAt={undefined} timeZone={TZ} />);
+    expect(html).toContain("נועה דמו");
+    expect(html).not.toMatch(/התחברות אחרונה|הכניסה הראשונה/);
+  });
+
   it("greets by display name", () => {
     const html = renderToStaticMarkup(<Greeting displayName="נועה דמו" previousLoginAt={null} timeZone={TZ} />);
     expect(html).toContain("שלום נועה דמו");

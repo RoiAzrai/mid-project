@@ -51,6 +51,66 @@
   margin-block-start: var(--s2);
 }
 
+/* The steps after the password. */
+.rules {
+  color: var(--stone);
+}
+
+.rules p,
+.rules ul {
+  margin-block: 0;
+}
+
+.rules ul {
+  padding-inline-start: var(--s5);
+}
+
+.setup {
+  display: grid;
+  gap: var(--s3);
+  justify-items: center;
+}
+
+.qr {
+  inline-size: 100%;
+  max-inline-size: 13rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+}
+
+.appLink {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap);
+  font-weight: 600;
+}
+
+.keyLabel,
+.copied {
+  margin-block: 0;
+  color: var(--stone);
+}
+
+.copied:empty {
+  display: none;
+}
+
+.key {
+  inline-size: 100%;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.restart {
+  display: grid;
+  justify-items: center;
+}
+
 .scene {
   position: relative;
   display: flex;

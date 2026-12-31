@@ -1,5 +1,6 @@
 // One login for every user (M4.1 "Dev login"): the role and the ids come from the user record.
-// M8: the same authenticate() calls Cognito instead of reading the users file.
+// AUTH_MODE=cognito signs in through lib/cognito-login.ts instead.
+import { isLocked, recordFailure, type Limiter } from "./attempts";
 import { getConfig } from "./config";
 import { DevUsersError, findTherapist, findUser, normalizeUsername } from "./dev-users";
 import { lastLoginPath, recordLogin } from "./last-login";
@@ -7,9 +8,6 @@ import { DUMMY_HASH, verifyPassword } from "./passwords";
 import type { Identity, Profile } from "./tokens";
 
 export type AuthResult = { ok: true; identity: Identity & Profile } | { ok: false; reason: "invalid" | "locked" | "unavailable" };
-
-type Attempts = { failures: number[]; lockedUntil: number };
-type Limiter = Map<string, Attempts>;
 
 type Options = {
   usersFile: string;
@@ -22,8 +20,6 @@ type Options = {
   sleep?: (ms: number) => Promise<void>;
   verify?: (password: string, stored: string) => Promise<boolean>;
 };
-
-const LIMITER_MAX_ENTRIES = 10_000;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -38,22 +34,8 @@ export function createAuthenticator({
   sleep = wait,
   verify = verifyPassword,
 }: Options) {
-  // Counted per username as typed, whether or not it exists: the lock reveals nothing.
-  function recordFailure(key: string): boolean {
-    const time = now();
-    const attempts = limiter.get(key) ?? { failures: [], lockedUntil: 0 };
-    attempts.failures = [...attempts.failures.filter((at) => at > time - lockMs), time];
-    if (attempts.failures.length >= maxFailures) {
-      attempts.lockedUntil = time + lockMs;
-      attempts.failures = [];
-    }
-    if (!limiter.has(key) && limiter.size >= LIMITER_MAX_ENTRIES) limiter.clear();
-    limiter.set(key, attempts);
-    return attempts.lockedUntil > time;
-  }
-
   async function fail(key: string): Promise<AuthResult> {
-    const locked = recordFailure(key);
+    const locked = recordFailure(limiter, key, { maxFailures, lockMs, time: now() });
     await sleep(failureDelayMs);
     return { ok: false, reason: locked ? "locked" : "invalid" };
   }
@@ -62,7 +44,7 @@ export function createAuthenticator({
     const key = normalizeUsername(username);
     if (!key || !password) return { ok: false, reason: "invalid" };
 
-    if ((limiter.get(key)?.lockedUntil ?? 0) > now()) {
+    if (isLocked(limiter, key, now())) {
       await sleep(failureDelayMs);
       return { ok: false, reason: "locked" };
     }

@@ -2,8 +2,20 @@
 // the cases that need it (for example a 409 when a slot was just taken).
 import type { ApiErrorKind } from "./api/client";
 
-export const LOGIN_ERRORS = ["missing-credentials", "invalid-credentials", "locked", "login-unavailable"] as const;
-type LoginError = (typeof LOGIN_ERRORS)[number];
+export const LOGIN_ERRORS = [
+  "missing-credentials",
+  "invalid-credentials",
+  "locked",
+  "login-unavailable",
+  // The steps after the password (AUTH_MODE=cognito).
+  "passwords-differ",
+  "weak-password",
+  "password-used",
+  "missing-code",
+  "wrong-code",
+  "step-expired",
+] as const;
+export type LoginError = (typeof LOGIN_ERRORS)[number];
 export type MessageKey = ApiErrorKind | LoginError | "expired";
 
 const MESSAGES: Record<MessageKey, string> = {
@@ -22,6 +34,12 @@ const MESSAGES: Record<MessageKey, string> = {
   "invalid-credentials": "שם המשתמש או הסיסמה שגויים.",
   locked: "יותר מדי ניסיונות כניסה. המתינו כמה דקות ונסו שוב.",
   "login-unavailable": "הכניסה אינה זמינה כרגע. נסו שוב בעוד רגע.",
+  "passwords-differ": "שתי הסיסמאות אינן זהות.",
+  "weak-password": "הסיסמה אינה עומדת בכל הכללים. בחרו סיסמה אחרת.",
+  "password-used": "כבר השתמשת בסיסמה הזו. בחרו סיסמה אחרת.",
+  "missing-code": "יש להזין קוד בן 6 ספרות.",
+  "wrong-code": "הקוד שגוי או שכבר התחלף. הזינו את הקוד שמוצג עכשיו באפליקציה.",
+  "step-expired": "הכניסה הקודמת לא הושלמה וכבר אינה פעילה. יש להיכנס שוב.",
 };
 
 const GENERIC = "אירעה שגיאה. נסו שוב.";

@@ -8,11 +8,13 @@ import { cookies } from "next/headers";
 import { listSlots } from "../../lib/api/appointments";
 import { ApiError } from "../../lib/api/client";
 import { getBrief, getPatient } from "../../lib/api/records";
+import { KeysUnavailableError } from "../../lib/cognito-token";
 import { getConfig } from "../../lib/config";
+import { readSession, sessionCookie } from "../../lib/read-session";
 import { QUIET_MINUTES, type NextSession } from "../../lib/reminder";
 import { isPatientId } from "../../lib/therapist-text";
 import { formatClock, formatDayAndMonth, formatLongDate } from "../../lib/time";
-import { SESSION_COOKIE, settingsFrom, verifyToken } from "../../lib/tokens";
+import type { Session } from "../../lib/tokens";
 
 /** `changed`: another therapist is logged in than the one who asks. */
 type Result = { ok: true; session: NextSession | null } | { ok: false; changed?: undefined } | { ok: false; changed: true; owner: string };
@@ -30,8 +32,14 @@ const RUNNING_LOOKBACK_MS = 12 * 60 * 60_000;
  * `owner` is the therapist this tab works for: for another one nothing is read. */
 export async function nextSessionAction(owner?: string): Promise<Result> {
   const config = getConfig();
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const visitor = verifyToken(token, settingsFrom(config));
+  const token = (await cookies()).get(sessionCookie(config))?.value;
+  let visitor: Session | null;
+  try {
+    visitor = await readSession(token, config);
+  } catch (error) {
+    if (!(error instanceof KeysUnavailableError)) throw error;
+    return { ok: false };
+  }
   if (!token || visitor?.role !== "therapist") return NONE;
   if (owner !== undefined && owner !== visitor.therapistId) return { ok: false, changed: true, owner: visitor.therapistId };
   const { APP_TIME_ZONE: timeZone, REMINDER_MINUTES: windowMinutes } = config;

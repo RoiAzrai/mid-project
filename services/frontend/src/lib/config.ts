@@ -3,6 +3,9 @@ import { z } from "zod";
 
 const DEV_SECRET_MIN_LENGTH = 32;
 
+// The pool's address. Passwords are sent to this host, so nothing else is accepted.
+const COGNITO_ISSUER = /^https:\/\/cognito-idp\.[a-z0-9-]+\.amazonaws\.com\/[A-Za-z0-9_-]+$/;
+
 const schema = z
   .object({
     // No defaults: a missing or misspelled value stops startup instead of falling back.
@@ -34,6 +37,10 @@ const schema = z
     LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
     LOGIN_LOCK_MINUTES: z.coerce.number().positive().default(15),
     LOGIN_FAILURE_DELAY_MS: z.coerce.number().int().nonnegative().default(400),
+    // AUTH_MODE=cognito only. How long the user pool's published keys are kept.
+    AUTH_JWKS_CACHE_SECONDS: z.coerce.number().positive().default(300),
+    // How long an unfinished sign-in is kept. Cognito's own limit per step (3 to 15 minutes) is set on the app client.
+    LOGIN_STEP_MINUTES: z.coerce.number().positive().max(15).default(15),
   })
   // NFR8: the production guard. Messages never include a value.
   .superRefine((env, ctx) => {
@@ -53,8 +60,11 @@ const schema = z
     if (env.AUTH_MODE === "dev" && env.DEV_USERS_FILE === undefined) {
       refuse("DEV_USERS_FILE is required when AUTH_MODE=dev");
     }
-    if (env.AUTH_MODE === "cognito") {
-      refuse("AUTH_MODE=cognito is not supported until M8");
+    if (env.AUTH_MODE === "cognito" && !COGNITO_ISSUER.test(env.AUTH_ISSUER)) {
+      refuse("AUTH_ISSUER must be https://cognito-idp.<region>.amazonaws.com/<pool id> when AUTH_MODE=cognito");
+    }
+    if (env.AUTH_MODE === "cognito" && !env.COOKIE_SECURE) {
+      refuse("COOKIE_SECURE must be true when AUTH_MODE=cognito");
     }
   });
 

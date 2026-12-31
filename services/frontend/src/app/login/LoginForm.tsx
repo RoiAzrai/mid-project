@@ -11,8 +11,8 @@ import { login, type LoginState } from "./actions";
 import styles from "./login.module.css";
 
 /** One form for every user. The server finds the role; there is nothing to choose here. */
-export function LoginForm() {
-  const [state, action] = useActionState<LoginState, FormData>(login, {});
+export function LoginForm({ error }: { error?: LoginState["error"] }) {
+  const [state, action] = useActionState<LoginState, FormData>(login, { error });
   useEffect(clearSwitched, []);
   return (
     <form action={action} className={styles.form} aria-describedby={state.error ? "login-error" : undefined}>
