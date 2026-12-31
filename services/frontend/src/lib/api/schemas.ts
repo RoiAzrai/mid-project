@@ -19,6 +19,12 @@ export const Patient = z.object({
   index_event: z.string().nullable(),
 });
 
+/** A patient's login in Cognito (records-service patient_logins.py). pending: the temporary password is still in use. */
+export const PatientLogin = z.object({ status: z.enum(["none", "pending", "active"]), username: z.string().nullable() });
+
+/** Returned once, by creating or resetting a login. Never stored or logged. */
+export const NewLogin = z.object({ username: z.string().min(1), temporary_password: z.string().min(1) });
+
 const NoteType = z.enum(["written", "pdf", "audio"]);
 
 const NoteStatus = z.enum(["uploaded", "transcribing", "summarizing", "draft", "approved", "failed", "withdrawn"]);
@@ -149,6 +155,8 @@ export const Appointment = PatientSlot.extend({ status: SlotStatus });
 export const Slot = Appointment.extend({ published: z.boolean(), patient_id: z.string().nullable() });
 
 export type Patient = z.infer<typeof Patient>;
+export type PatientLogin = z.infer<typeof PatientLogin>;
+export type NewLogin = z.infer<typeof NewLogin>;
 export type AppointmentConsent = z.infer<typeof AppointmentConsent>;
 export type Consents = z.infer<typeof Consents>;
 export type Note = z.infer<typeof Note>;

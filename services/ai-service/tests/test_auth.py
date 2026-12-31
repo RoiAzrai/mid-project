@@ -489,3 +489,34 @@ def test_mint_cli_prints_verifiable_token(client, capsys):
 def test_mint_cli_rejects_unknown_role():
     with pytest.raises(SystemExit):
         auth.main(["--role", "admin", "--sub", "x"])
+
+
+# --- ids: a value of spaces, or with spaces around it, is nobody's id (cognito mode) ------
+
+BLANK_OR_PADDED = [" ", "\t", "\u00a0", " dev-t1", "dev-t1 ", "dev-t1\n"]
+COGNITO_THERAPIST = {"cognito:groups": ["therapist"], "custom:patient_id": None}
+
+
+@pytest.mark.parametrize("bad", BLANK_OR_PADDED)
+def test_a_cognito_therapist_with_a_blank_or_padded_id_gets_403(cognito_client, rsa_key, bad):
+    token = cognito_token(rsa_key, **COGNITO_THERAPIST, **{"custom:therapist_id": bad})
+    assert cognito_client.get("/me", headers=bearer(token)).status_code == 403
+
+
+@pytest.mark.parametrize("claim", ["custom:patient_id", "custom:therapist_id"])
+@pytest.mark.parametrize("bad", BLANK_OR_PADDED)
+def test_a_cognito_patient_with_a_blank_or_padded_id_gets_403(cognito_client, rsa_key, claim, bad):
+    token = cognito_token(rsa_key, **{claim: bad})
+    assert cognito_client.get("/me", headers=bearer(token)).status_code == 403
+
+
+def test_a_dev_token_with_padded_ids_works_as_before(client):
+    token = dev_token(**{"custom:patient_id": " P1", "custom:therapist_id": "dev-t1 "})
+    response = client.get("/me", headers=bearer(token))
+    assert response.status_code == 200
+    assert (response.json()["patient_id"], response.json()["therapist_id"]) == (" P1", "dev-t1 ")
+
+
+def test_the_name_in_the_token_is_not_part_of_the_me_answer(client):
+    response = client.get("/me", headers=bearer(dev_token(name="Fake Dana")))
+    assert set(response.json()) == {"user_id", "role", "therapist_id", "patient_id"}

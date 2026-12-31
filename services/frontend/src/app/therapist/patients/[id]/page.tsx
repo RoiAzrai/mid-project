@@ -3,13 +3,14 @@ import { Alert } from "../../../../components/Alert";
 import { Sprout } from "../../../../components/Illustrations";
 import { listSlots } from "../../../../lib/api/appointments";
 import { ApiError } from "../../../../lib/api/client";
-import { getBrief, getConsents, getPatient, listNotes } from "../../../../lib/api/records";
+import { getBrief, getConsents, getPatient, getPatientLogin, listNotes } from "../../../../lib/api/records";
 import { briefView } from "../../../../lib/brief";
 import { getConfig } from "../../../../lib/config";
 import { patientMeetings } from "../../../../lib/meetings";
 import { appointmentsLabel } from "../../../../lib/recordings";
 import { CurrentPatient } from "../../CurrentPatient";
 import { BriefSection } from "./BriefSection";
+import { LoginCard } from "./LoginCard";
 import { loadPatient } from "./load-patient";
 import { Meetings } from "./Meetings";
 import styles from "./patient.module.css";
@@ -22,10 +23,10 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { APP_TIME_ZONE: timeZone, RECORDINGS_REFRESH_SECONDS: refreshSeconds } = getConfig();
+  const { APP_TIME_ZONE: timeZone, RECORDINGS_REFRESH_SECONDS: refreshSeconds, AUTH_MODE: authMode } = getConfig();
 
   const loaded = await loadPatient(id, async (token, _, owner) => {
-    const [patient, consents, notes, slots, brief] = await Promise.all([
+    const [patient, consents, notes, slots, brief, login] = await Promise.all([
       getPatient(token, id),
       getConsents(token, id),
       listNotes(token, id),
@@ -39,12 +40,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         if (!(error instanceof ApiError) || error.kind === "unauthorized") throw error;
         return error.kind === "not-found" ? null : ("failed" as const);
       }),
+      // null when it cannot be read: the rest of the page is still shown.
+      authMode === "cognito"
+        ? getPatientLogin(token, id).catch((error) => {
+            if (error instanceof ApiError && error.kind !== "unauthorized") return null;
+            throw error;
+          })
+        : null,
     ]);
     const grouped = patientMeetings({ slots: slots ?? [], notes, consents, patientId: id, timeZone, now: new Date() });
     return {
       brief: brief === null || brief === "failed" ? null : briefView(brief, timeZone),
       briefFailed: brief === "failed",
       gender: patient.gender ?? null,
+      login,
       owner,
       name: patient.display_name,
       ...grouped,
@@ -101,6 +110,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {loaded.legacySessions.length > 0 && <Recordings key={`recordings-${id}`} patientId={id} sessions={loaded.legacySessions} refreshMs={refreshSeconds * 1000} />}
         </section>
       )}
+      {/* Keyed by patient: a password shown for one patient never stays on another's page. */}
+      {authMode === "cognito" && <LoginCard key={`login-${id}`} patientId={id} login={loaded.login} />}
     </div>
   );
 }

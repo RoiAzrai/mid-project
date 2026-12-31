@@ -156,7 +156,6 @@ describe("REMINDER_MINUTES", () => {
   });
 });
 
-// The startup guard still refuses this mode (startup.test.ts).
 describe("AUTH_MODE=cognito settings", () => {
   // Decision D: at activation only AUTH_MODE changes, so the dev settings may still be there.
   it("reads the settings, also next to the dev login's", () => {

@@ -30,12 +30,15 @@ const CASES: [string, () => Promise<unknown>, string, string, unknown][] = [
   ["listPatients", () => records.listPatients("t"), "GET", `${R}/patients`, undefined],
   [
     "createPatient",
-    () => records.createPatient("t", { display_name: "x", treatment_approaches: [], focus_topics: [], index_event: null }),
+    () => records.createPatient("t", { display_name: "x", gender: "female", treatment_approaches: [], focus_topics: [], index_event: null }),
     "POST",
     `${R}/patients`,
-    { display_name: "x", treatment_approaches: [], focus_topics: [], index_event: null },
+    { display_name: "x", gender: "female", treatment_approaches: [], focus_topics: [], index_event: null },
   ],
   ["getPatient", () => records.getPatient("t", P), "GET", `${R}/patients/${P}`, undefined],
+  ["getPatientLogin", () => records.getPatientLogin("t", P), "GET", `${R}/patients/${P}/login`, undefined],
+  ["createPatientLogin", () => records.createPatientLogin("t", P), "POST", `${R}/patients/${P}/login`, undefined],
+  ["resetPatientLogin", () => records.resetPatientLogin("t", P), "POST", `${R}/patients/${P}/login/reset`, undefined],
   ["getConsents", () => records.getConsents("t", P), "GET", `${R}/patients/${P}/consents`, undefined],
   [
     "setConsent",

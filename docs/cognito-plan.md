@@ -26,6 +26,16 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 | C | **The setup screen** shows a QR code, an `otpauth://` link ("פתיחה באפליקציה") for people who sign in on their phone, and the key as text to copy. The QR code is drawn on the Next server with the package `uqr` (MIT, no dependencies) and sent to no other service. |
 | D | **At activation only `AUTH_MODE` changes** (with the issuer and the client id that belong to it). `APP_ENV=production` comes in a later change. |
 
+### Decisions E to I (approved by Roi, 31.12.2026)
+
+| # | Decision |
+|---|---|
+| E | **"איפוס כניסה" per patient, for the therapist:** a new temporary password, and the authenticator app is disconnected, so the patient connects one again. |
+| F | **A sign-in lasts 4 hours:** the lifetime of the ID token, set on the app client in PR 6. |
+| G | **No email addresses are collected now.** Self-service reset by email is a separate PR after the activation. |
+| H | **PR 6 also includes an admin script that resets a therapist's own login** (forgotten password or lost phone). |
+| I | **Adding a patient in the app exists in Cognito mode only:** a small form (name and gender) on the patients page. No such screen existed before; in dev mode patients still come from the seed scripts. |
+
 ### What PR 2 and PR 3 require of the user pool (PR 6)
 
 - MFA `ON`, with only the authenticator app. This is the real control: an ID token does not show whether a code was used, so with any other value a user could get one with the password alone. `ALLOW_USER_PASSWORD_AUTH` on the app client, **no client secret**, `PreventUserExistenceErrors=ENABLED`.
@@ -35,7 +45,22 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 - `AUTH_ISSUER` in the form `https://cognito-idp.<region>.amazonaws.com/<pool id>`: the sign-in calls go to its host.
 - A user needs `name`, `custom:therapist_id`, one group and, for a patient, `custom:patient_id` and `custom:therapist_name`. The frontend refuses an id or a name of spaces only.
 
+### What PR 4 and PR 5 require of the user pool and IAM (PR 6)
+
+- A group named `patient`.
+- The app client's ID token lifetime is 4 hours (decision F).
+- `TemporaryPasswordValidityDays` is a decision of PR 6 (Cognito's default is 7). After it ends, the therapist uses "איפוס כניסה".
+- The role of records-service needs exactly these actions, on the ARN of this one pool:
+  `cognito-idp:AdminCreateUser`, `cognito-idp:AdminAddUserToGroup`, `cognito-idp:AdminGetUser`,
+  `cognito-idp:AdminSetUserPassword`, `cognito-idp:AdminDeleteSoftwareToken`, `cognito-idp:AdminUserGlobalSignOut`.
+- **To decide in PR 6:** today one instance role serves every container. With these actions, whoever gets that role's credentials can take over any login, a therapist's too. Either records-service gets credentials of its own, or the other containers are kept from the instance metadata.
+- IAM cannot limit these to patients: the pool is the smallest resource. The code is what keeps them to the therapist's own patients.
+
 ### To check on the real pool before PR 7
+
+- A whole reset (`AdminSetUserPassword`, `AdminDeleteSoftwareToken`, `AdminSetUserPassword`, `AdminUserGlobalSignOut`). AWS lists `UserNotConfirmedException` for `AdminDeleteSoftwareToken` without saying which states cause it, so our code calls it while the user is `CONFIRMED`.
+- Whether a reset ends a sign-in that is half way (its session string lives up to 15 minutes).
+- After a reset, the next sign-in asks for a new password and then for `MFA_SETUP`.
 
 - AWS says that a user created by an admin who signs in with `InitiateAuth` gets no tokens before `MFA_SETUP` ([TOTP MFA](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-mfa-totp.html), read 31.12.2026).
 - The API reference does not say whether a session string still works after a wrong code or a refused password. Our code keeps it. If Cognito ends it, the user is told that the sign-in is no longer active and signs in again.
@@ -86,6 +111,8 @@ Low findings, open:
 
 ### 4. records-service: patient logins
 
+*Built with PR 5 as one PR, switched off: the routes exist only in Cognito mode.*
+
 - **Goal:** in Cognito mode, adding a patient also creates the Cognito user (`AdminCreateUser`, message suppressed), in group `patient`, with both custom ids set by the server, and saves `login_username` on the patient record. A temporary password is returned once.
 - **Files:** `records-service/patients.py`, `db.py`, `config.py`, tests, `.env.example`.
 - **Risk:** high. The server writes identities; a half-finished create (record without user) needs a defined outcome.
@@ -94,15 +121,38 @@ Low findings, open:
 
 ### 5. Frontend: patient logins and unlock
 
+*Built with PR 4. The frontend now starts with `AUTH_MODE=cognito` when every required setting is present.*
+
 - **Goal:** in Cognito mode the create and list screens use records-service instead of the users file, and `lib/config.ts` stops refusing `AUTH_MODE=cognito`.
 - **Files:** `app/therapist/patients/`, `lib/api/`, `lib/config.ts`, tests.
 - **Risk:** medium. After this PR the switch is possible, but still off.
 - **Tests:** both modes; the production guard's named tests; no users-file read in Cognito mode.
 - **You approve:** commit and merge.
 
+**Contract of PR 4 and PR 5.** records-service, `AUTH_MODE=cognito` only (404 in dev mode), therapist only. No request has a body.
+`POST /patients` and the patient's own answer do not change; the screen creates the record first and then the login.
+
+| Route | Success | Errors |
+|---|---|---|
+| `GET /patients/{id}/login` | 200 `{status, username}`; `status` is `none`, `pending` (the temporary password was not replaced yet) or `active` | 401, 403, 503 |
+| `POST /patients/{id}/login` | 201 `{username, temporary_password}` | 401, 403, 409 (there is a login, or another request is changing it), 503 |
+| `POST /patients/{id}/login/reset` | 200 `{username, temporary_password}` | 401, 403, 404 (no login), 409 (another request is changing it), 503 |
+
+503 means that Cognito refused or did not answer; the body is a fixed text and the log has only the call and the error code.
+403 is also the answer for a therapist's token without a name, because the patient could not sign in without `custom:therapist_name`.
+
+New attributes on the patient item: `login_username`, `login_attempt`, `login_busy_until`, `login_created_at`. Never a password.
+
+- **Creating:** the username is saved first, then the user is created, put in the group, and `login_created_at` is written last. Without `login_created_at` there is no login. A retry uses the saved username; a user of that name is continued only if both its ids are this patient's, and otherwise another name is picked (3 tries).
+- **Two requests at once:** creating and resetting take a lease on the login (`login_attempt`, `login_busy_until`: the longest the Cognito calls can take, 48 seconds by default), and the other request gets 409. So a returned password is not replaced by a slower request. A request that fails gives the lease back; one that dies holds it until it ends.
+- **Resetting:** first a permanent random password that nobody gets, then the authenticator app is disconnected, then the temporary password, then the sign-out of all devices. If a step fails, the old password is already off, and the reset can be sent again.
+- **Setting:** `COGNITO_TIMEOUT_SECONDS` (optional, 3), one try per call. The pool is read from `AUTH_ISSUER`.
+
+Known limit: a reset ends refresh tokens, but **an ID token that is already in a browser works until it expires (up to 4 hours)**. The services check a token without asking Cognito.
+
 ### 6. Deploy: user pool, IAM, first therapist
 
-- **Goal:** scripts that create the pool and app client (no self sign-up, no write access to the two custom ids, `name` and `custom:therapist_name`, MFA required, the two groups), allow records-service the Cognito admin actions it uses, and create a therapist user. The script and the deploy check **fail unless the pool's `MfaConfiguration` is `ON`** (`OPTIONAL` is a failure too). The deploy check gets a Cognito variant: today it mints a dev token (`instance-deploy.sh`), which is refused in Cognito mode.
+- **Goal:** scripts that create the pool and app client (no self sign-up, no write access to the two custom ids, `name` and `custom:therapist_name`, MFA required, the two groups), allow records-service the Cognito admin actions it uses, create a therapist user, and reset a therapist's own login (decision H). The script and the deploy check **fail unless the pool's `MfaConfiguration` is `ON`** (`OPTIONAL` is a failure too). The deploy check gets a Cognito variant: today it mints a dev token (`instance-deploy.sh`), which is refused in Cognito mode.
 - **Files:** a new `deploy/` script, a therapist script, `deploy/iam/`, `instance-deploy.sh`, `deploy/tests/`, `deploy/README.md`.
 - **Risk:** high. Pool settings such as custom attributes cannot be changed later.
 - **Tests:** dry-run tests and shellcheck; the dry run shows the attribute and MFA settings; a named test that a pool with MFA `OFF` or `OPTIONAL` is refused. No AWS in CI.
