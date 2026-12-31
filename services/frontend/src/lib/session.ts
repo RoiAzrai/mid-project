@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 
 import { ApiError } from "./api/client";
 import { getConfig } from "./config";
-import { SESSION_COOKIE, settingsFrom, signToken, verifyToken, type Identity, type Profile, type Role, type Session } from "./tokens";
+import { readSession, sessionCookie } from "./read-session";
+import { SESSION_COOKIE, settingsFrom, signToken, type Identity, type Profile, type Role, type Session } from "./tokens";
 
 export async function startSession(identity: Identity & Profile): Promise<void> {
   const config = getConfig();
@@ -20,8 +21,24 @@ export async function startSession(identity: Identity & Profile): Promise<void> 
   });
 }
 
+/** After the whole Cognito sign-in: the ID token itself is the session, until it expires. */
+export async function startCognitoSession({ token, expiresAt }: Session): Promise<void> {
+  (await cookies()).set({
+    name: sessionCookie(getConfig()),
+    value: token,
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: Math.floor(expiresAt - Date.now() / 1000),
+    secure: getConfig().COOKIE_SECURE,
+  });
+}
+
 export async function endSession(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const config = getConfig();
+  const jar = await cookies();
+  if (config.AUTH_MODE === "dev") jar.delete(SESSION_COOKIE);
+  else jar.delete({ name: sessionCookie(config), path: "/", secure: true }); // browsers ignore it without these
 }
 
 /** A short therapist token for the login screen's patient list. Never stored. */
@@ -31,8 +48,10 @@ export function therapistToken(therapistId: string): string {
 
 /** The signed-in user of this role, or a redirect to /login. */
 export async function requireSession<R extends Role>(role: R): Promise<Session & { role: R }> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const session = verifyToken(token, settingsFrom(getConfig()));
+  // The cookies first: they make the page per-request, and the build, which renders the others, has no settings.
+  const jar = await cookies();
+  const config = getConfig();
+  const session = await readSession(jar.get(sessionCookie(config))?.value, config);
   if (!session || session.role !== role) redirect("/login");
   return session as Session & { role: R };
 }

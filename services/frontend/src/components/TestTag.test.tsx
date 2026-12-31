@@ -58,7 +58,7 @@ describe("the test tag", () => {
 
   it("is in the login screen too", async () => {
     const { default: Login } = await import("../app/login/page");
-    expect(renderToStaticMarkup(<Login />)).toMatch(/>טסט<\/p>/);
+    expect(renderToStaticMarkup(await Login({}))).toMatch(/>טסט<\/p>/);
   });
 
   it("is small, fixed, on the end side and uses logical properties only", () => {

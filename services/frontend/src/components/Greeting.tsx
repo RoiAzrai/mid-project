@@ -4,7 +4,7 @@ import { Clock, DateAndClock } from "./Clock";
 import styles from "./Greeting.module.css";
 import { Dawn } from "./Illustrations";
 
-type Props = { displayName: string; previousLoginAt: string | null; timeZone: string; children?: ReactNode };
+type Props = { displayName: string; previousLoginAt?: string | null; timeZone: string; children?: ReactNode };
 
 /** The band at the top of both home screens: who, today's date and time, the last login and one line more. */
 export function Greeting({ displayName, previousLoginAt, timeZone, children }: Props) {
@@ -17,15 +17,17 @@ export function Greeting({ displayName, previousLoginAt, timeZone, children }: P
         </h1>
         <Clock timeZone={timeZone} />
         {children}
-        <p className={styles.lastLogin}>
-          {previous ? (
-            <>
-              התחברות אחרונה: <DateAndClock date={previous} timeZone={timeZone} />
-            </>
-          ) : (
-            "זו הכניסה הראשונה שלך"
-          )}
-        </p>
+        {previousLoginAt !== undefined && (
+          <p className={styles.lastLogin}>
+            {previous ? (
+              <>
+                התחברות אחרונה: <DateAndClock date={previous} timeZone={timeZone} />
+              </>
+            ) : (
+              "זו הכניסה הראשונה שלך"
+            )}
+          </p>
+        )}
       </div>
       <Dawn className={styles.art} />
     </section>

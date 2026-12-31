@@ -2,9 +2,11 @@
 // request themselves (NFR1).
 import { NextResponse, type NextRequest } from "next/server";
 
+import { KeysUnavailableError } from "./lib/cognito-token";
 import { getConfig } from "./lib/config";
+import { readSession, sessionCookie } from "./lib/read-session";
 import { HOME } from "./lib/routes";
-import { SESSION_COOKIE, settingsFrom, verifyToken, type Role } from "./lib/tokens";
+import type { Role, Session } from "./lib/tokens";
 
 function areaOf(path: string): Role | null {
   for (const role of ["therapist", "patient"] as const) {
@@ -13,15 +15,27 @@ function areaOf(path: string): Role | null {
   return null;
 }
 
-export function proxy(request: NextRequest): NextResponse {
+/** A session that cannot be checked now (cognito mode) opens no screen. */
+async function sessionOf(request: NextRequest): Promise<Session | null> {
+  try {
+    const config = getConfig();
+    return await readSession(request.cookies.get(sessionCookie(config))?.value, config);
+  } catch (error) {
+    if (!(error instanceof KeysUnavailableError)) throw error;
+    console.error(`login: ${error.message}`);
+    return null;
+  }
+}
+
+export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (request.nextUrl.pathname === "/") {
-    const visitor = verifyToken(request.cookies.get(SESSION_COOKIE)?.value, settingsFrom(getConfig()));
+    const visitor = await sessionOf(request);
     return NextResponse.redirect(new URL(visitor ? HOME[visitor.role] : "/login", request.url));
   }
   const area = areaOf(request.nextUrl.pathname);
   if (!area) return NextResponse.next();
 
-  const session = verifyToken(request.cookies.get(SESSION_COOKIE)?.value, settingsFrom(getConfig()));
+  const session = await sessionOf(request);
   if (!session) return NextResponse.redirect(new URL("/login", request.url));
   if (session.role !== area) return NextResponse.redirect(new URL(HOME[session.role], request.url));
   return NextResponse.next();

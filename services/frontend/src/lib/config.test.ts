@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { COGNITO_ENV } from "../test/cognito";
 import { loadConfig } from "./config";
 
 const SECRET = "s".repeat(32);
@@ -49,12 +50,6 @@ describe("production guard (NFR8)", () => {
     );
   });
 
-  it("refuses AUTH_MODE=cognito until M8 builds it", () => {
-    expect(() => loadConfig({ ...DEV, AUTH_MODE: "cognito", DEV_JWT_SECRET: undefined })).toThrow(
-      /AUTH_MODE=cognito is not supported until M8/,
-    );
-  });
-
   it("refuses AUTH_MODE=dev without DEV_USERS_FILE", () => {
     expect(() => loadConfig({ ...DEV, DEV_USERS_FILE: undefined })).toThrow(
       /DEV_USERS_FILE is required when AUTH_MODE=dev/,
@@ -95,6 +90,8 @@ describe("settings", () => {
       LOGIN_MAX_FAILURES: 5,
       LOGIN_LOCK_MINUTES: 15,
       LOGIN_FAILURE_DELAY_MS: 400,
+      AUTH_JWKS_CACHE_SECONDS: 300,
+      LOGIN_STEP_MINUTES: 15,
     });
   });
 
@@ -113,6 +110,9 @@ describe("settings", () => {
     ["LOGIN_MAX_FAILURES", "0"],
     ["LOGIN_LOCK_MINUTES", "-1"],
     ["LOGIN_FAILURE_DELAY_MS", "-5"],
+    ["AUTH_JWKS_CACHE_SECONDS", "0"],
+    ["LOGIN_STEP_MINUTES", "0"],
+    ["LOGIN_STEP_MINUTES", "16"],
   ])("refuses an invalid %s", (key, value) => {
     expect(() => loadConfig({ ...DEV, [key]: value })).toThrow(new RegExp(key));
   });
@@ -153,5 +153,28 @@ describe("REMINDER_MINUTES", () => {
 
   it.each(["0", "-5", "1.5", "", "week"])("refuses %j", (value) => {
     expect(() => loadConfig({ ...DEV, REMINDER_MINUTES: value })).toThrow(/REMINDER_MINUTES/);
+  });
+});
+
+// The startup guard still refuses this mode (startup.test.ts).
+describe("AUTH_MODE=cognito settings", () => {
+  // Decision D: at activation only AUTH_MODE changes, so the dev settings may still be there.
+  it("reads the settings, also next to the dev login's", () => {
+    expect(loadConfig(COGNITO_ENV)).toMatchObject({ AUTH_MODE: "cognito", APP_ENV: "dev" });
+    expect(loadConfig({ ...COGNITO_ENV, DEV_JWT_SECRET: undefined, DEV_USERS_FILE: undefined }).AUTH_MODE).toBe("cognito");
+  });
+
+  it.each([
+    "therabrief-dev",
+    "http://cognito-idp.us-east-1.amazonaws.com/us-east-1_Pool",
+    "https://cognito-idp.us-east-1.amazonaws.com.evil.example/us-east-1_Pool",
+    "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Pool/",
+    "https://cognito-idp.us-east-1.amazonaws.com",
+  ])("refuses the issuer %s: passwords are sent to its host", (issuer) => {
+    expect(() => loadConfig({ ...COGNITO_ENV, AUTH_ISSUER: issuer })).toThrow(/AUTH_ISSUER must be/);
+  });
+
+  it("refuses a session cookie that may travel without https", () => {
+    expect(() => loadConfig({ ...COGNITO_ENV, COOKIE_SECURE: "false" })).toThrow(/COOKIE_SECURE must be true/);
   });
 });

@@ -9,7 +9,7 @@ Login moves from the dev login to AWS Cognito. This plan was derived from the co
 ## Approved decisions
 
 - A therapist's identity is the `custom:therapist_id` claim, not `sub`.
-- Authenticator-app (TOTP) MFA, required for therapists.
+- Authenticator-app (TOTP) MFA, required for everyone, patients too (decision A).
 - Our own Hebrew screens (no Cognito hosted pages).
 - No self sign-up.
 - Users cannot write `custom:patient_id` or `custom:therapist_id`.
@@ -17,14 +17,43 @@ Login moves from the dev login to AWS Cognito. This plan was derived from the co
 
 In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 approved decisions").
 
-## Open decisions
+### Decisions A to D (approved by Roi, 31.12.2026)
 
-| # | Decision | Needed before |
-|---|---|---|
-| A | **MFA for therapists only.** Cognito sets "MFA required" for a whole user pool, not for one group. With "optional", our screens can force therapists to set it up, but Cognito still gives a token for the password alone to anyone who calls it directly, and our servers would accept it. Choices: require MFA for everyone (patients too); or keep "optional" and add a server-side check that refuses such a therapist token (its design is part of PR 3). Recommended: require it for everyone, it is one pool setting. AWS also notes that a new user can get tokens at the very first sign-in even when MFA is required ([Adding MFA](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-mfa.html), read 31.12.2026): check on the real pool, with an admin-created therapist, before PR 7. | PR 3 and PR 6 |
-| B | **Names in the token.** The frontend refuses a session with no `name`, shows a patient the therapist's name (`custom:therapist_name`) and shows the previous login time (`custom:previous_login_at`). The first two can be user attributes. Cognito cannot produce the third without a Lambda. Recommended: two attributes, and drop the previous login time in Cognito mode. Custom attributes cannot be renamed or removed once the pool exists. | PR 2 and PR 6 |
-| C | **TOTP setup screen.** A QR code needs a new package. Recommended: show the setup key as text. | PR 3 |
-| D | **`APP_ENV=production` at activation.** It also refuses `LANGFUSE_LOG_CONTENT=true` (on today) and requires `DEV_JWT_SECRET` and `DEV_USERS_FILE` to be unset. Recommended: switch `AUTH_MODE` only, and move to `production` in a later change, so rollback stays small. | PR 7 |
+| # | Decision |
+|---|---|
+| A | **MFA with an authenticator app is required for everyone**, patients too: one setting of the user pool. Our server also refuses tokens that arrive without an authenticator step. |
+| B | **Names** come from the `name` and `custom:therapist_name` attributes. There is no previous login time in Cognito mode, so the home screens do not show that line. |
+| C | **The setup screen** shows a QR code, an `otpauth://` link ("פתיחה באפליקציה") for people who sign in on their phone, and the key as text to copy. The QR code is drawn on the Next server with the package `uqr` (MIT, no dependencies) and sent to no other service. |
+| D | **At activation only `AUTH_MODE` changes** (with the issuer and the client id that belong to it). `APP_ENV=production` comes in a later change. |
+
+### What PR 2 and PR 3 require of the user pool (PR 6)
+
+- MFA `ON`, with only the authenticator app. This is the real control: an ID token does not show whether a code was used, so with any other value a user could get one with the password alone. `ALLOW_USER_PASSWORD_AUTH` on the app client, **no client secret**, `PreventUserExistenceErrors=ENABLED`.
+- Usernames that ignore case, and no sign-in with an email or another alias: wrong passwords are counted per typed name.
+- `AuthSessionValidity` 15 minutes. The default is 3 minutes per step, which is short for installing an authenticator app.
+- The password policy of `lib/password-rules.ts`: 8 characters, a capital and a small letter, a digit and a symbol.
+- `AUTH_ISSUER` in the form `https://cognito-idp.<region>.amazonaws.com/<pool id>`: the sign-in calls go to its host.
+- A user needs `name`, `custom:therapist_id`, one group and, for a patient, `custom:patient_id` and `custom:therapist_name`. The frontend refuses an id or a name of spaces only.
+
+### To check on the real pool before PR 7
+
+- AWS says that a user created by an admin who signs in with `InitiateAuth` gets no tokens before `MFA_SETUP` ([TOTP MFA](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-mfa-totp.html), read 31.12.2026).
+- The API reference does not say whether a session string still works after a wrong code or a refused password. Our code keeps it. If Cognito ends it, the user is told that the sign-in is no longer active and signs in again.
+- The error type of an ended session (`NotAuthorizedException` is assumed) and the text "Password attempts exceeded".
+- The size of a real ID token: it must fit one cookie (about 4,096 bytes).
+
+### Security review (31.12.2026)
+
+Decided by Roi and built with PR 2 and 3:
+
+- **The sign-in step stays in server memory.** The browser holds only a random id (256 bits) in a cookie. The username, Cognito's session string and the setup key never leave the server, except the setup key on its own screen. An id works for one stage and one answer at a time, ends after `LOGIN_STEP_MINUTES`, and is deleted on success, restart or lock. At most 1,000 steps are kept, 5 for one user; expired ones go first. A server restart ends unfinished sign-ins, and the user is told to sign in again.
+- **The lock counts for the user on the server**, whatever the browser sends, also for attempts sent at the same moment. Wrong codes count under the typed name and under Cognito's own name for the user.
+- **`__Host-` cookies in Cognito mode**, for the step and the session: another site under the same parent domain cannot plant them, and a cookie without the prefix is ignored. The dev cookie is unchanged, so nobody is signed out before the activation.
+
+Low findings, open:
+
+- **The list of failed attempts holds 10,000 usernames** and is emptied when full, active locks included. Both logins; it was so before.
+- **Parallel guesses in the dev login** are counted after the answer, so many at once pass its lock. Cognito mode does not have this.
 
 ## The PRs
 
@@ -38,20 +67,22 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 
 ### 2. Frontend: read a Cognito ID token
 
+*Built with PR 3 as one PR, switched off: the frontend refuses to start with `AUTH_MODE=cognito` until PR 5.*
+
 - **Goal:** the Next server accepts an RS256 ID token checked against the pool's keys (`node:crypto`, cached keys), and takes a therapist's id from `custom:therapist_id`.
 - **Files:** `lib/tokens.ts`, `lib/config.ts`, `lib/session.ts`, `proxy.ts`, their tests, `.env.example`.
 - **Where `sub` is the therapist today:** `lib/tokens.ts` `verifyToken` (the one to change); `signToken` in the same file writes `sub` = therapist id, which stays for dev. Layouts, actions, the assistant, medical sources and `/session` read `session.therapistId`, so they follow. `verifyToken` becomes asynchronous if keys are fetched, which touches its callers (`proxy.ts`, `app/session/route.ts`, `app/therapist/reminder-actions.ts`).
 - **Risk:** medium. It is the frontend's only check of a session.
 - **Tests:** local key and fake key endpoint; wrong signature, issuer, audience, `token_use` and expiry; missing claim; the dev tokens still pass in dev mode.
-- **You approve:** decision B, the new setting names, commit and merge.
+- **You approve:** the new setting names (`AUTH_JWKS_CACHE_SECONDS`, `LOGIN_STEP_MINUTES`, both optional), commit and merge.
 
 ### 3. Frontend: Cognito sign-in screens
 
 - **Goal:** `authenticate()` calls `InitiateAuth` (`USER_PASSWORD_AUTH`, plain `fetch`). Hebrew screens for a new password, TOTP setup and TOTP code.
 - **Files:** `lib/login.ts`, a new Cognito module under `lib/`, `app/login/`, tests.
 - **Risk:** high. A multi-step flow with secrets in transit; the challenge session must not reach logs.
-- **Tests:** fake `fetch` for every challenge and error; fixed Hebrew messages; no password, code, token or Cognito error text in logs or pages; a therapist gets no session without MFA.
-- **You approve:** decisions A and C, the screen texts, commit and merge.
+- **Tests:** fake `fetch` for every challenge and error; fixed Hebrew messages; no password, code, token or Cognito error text in logs or pages; nobody gets a session without MFA.
+- **You approve:** the screen texts, commit and merge.
 
 ### 4. records-service: patient logins
 
@@ -71,10 +102,10 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 
 ### 6. Deploy: user pool, IAM, first therapist
 
-- **Goal:** scripts that create the pool and app client (no self sign-up, no write access to the two custom ids, TOTP on, the two groups), allow records-service the Cognito admin actions it uses, and create a therapist user. The deploy check gets a Cognito variant: today it mints a dev token (`instance-deploy.sh`), which is refused in Cognito mode.
+- **Goal:** scripts that create the pool and app client (no self sign-up, no write access to the two custom ids, `name` and `custom:therapist_name`, MFA required, the two groups), allow records-service the Cognito admin actions it uses, and create a therapist user. The script and the deploy check **fail unless the pool's `MfaConfiguration` is `ON`** (`OPTIONAL` is a failure too). The deploy check gets a Cognito variant: today it mints a dev token (`instance-deploy.sh`), which is refused in Cognito mode.
 - **Files:** a new `deploy/` script, a therapist script, `deploy/iam/`, `instance-deploy.sh`, `deploy/tests/`, `deploy/README.md`.
 - **Risk:** high. Pool settings such as custom attributes cannot be changed later.
-- **Tests:** dry-run tests and shellcheck; the dry run shows the attribute and MFA settings. No AWS in CI.
+- **Tests:** dry-run tests and shellcheck; the dry run shows the attribute and MFA settings; a named test that a pool with MFA `OFF` or `OPTIONAL` is refused. No AWS in CI.
 - **You approve:** commit and merge; and, separately, the real run (below).
 
 ### 7. Activation (after 17.1.2027)
@@ -84,7 +115,7 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 - **Files:** `deploy/app.env.ec2`, `deploy/README.md` (runbook and checklist).
 - **Risk:** high. Everyone signs in again; a wrong setting locks everyone out.
 - **Tests:** deploy check in Cognito mode, then by hand: therapist with MFA, one patient, one refused login.
-- **You approve:** decision D, the date, the merge (with CD on, a merge to `main` deploys).
+- **You approve:** the date, the merge (with CD on, a merge to `main` deploys).
 
 **Rollback for PR 7.**
 
