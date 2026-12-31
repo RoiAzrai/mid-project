@@ -127,6 +127,63 @@ class Database:
             raise HTTPException(409, "The request collided with another change, try again") from None
         return item["consents"][slot_id]
 
+    def begin_login_change(self, patient: dict, attempt: str, lease: timedelta) -> bool:
+        """Takes the patient's login for one request, until the lease ends.
+
+        False if another request holds it, or changed it since `patient` was read.
+        """
+        now, seen = datetime.now(UTC), patient.get("login_attempt")
+        unchanged = "attribute_not_exists(login_attempt)" if seen is None else "login_attempt = :seen"
+        return self._update_login(
+            patient,
+            "SET login_attempt = :attempt, login_busy_until = :until",
+            f"attribute_exists(patient_id) AND {unchanged}"
+            " AND (attribute_not_exists(login_busy_until) OR login_busy_until < :now)",
+            {
+                ":attempt": attempt,
+                ":until": (now + lease).isoformat(timespec="microseconds"),
+                ":now": now.isoformat(timespec="microseconds"),
+                **({} if seen is None else {":seen": seen}),
+            },
+        )
+
+    def save_login_username(self, patient: dict, attempt: str, username: str) -> bool:
+        """The username this attempt will use. There is no login until finish_login_change."""
+        return self._update_login(
+            patient,
+            "SET login_username = :username REMOVE login_created_at",
+            "login_attempt = :attempt",
+            {":username": username, ":attempt": attempt},
+        )
+
+    def finish_login_change(self, patient: dict, attempt: str) -> bool:
+        """The login works from here on. False if the lease ended and another request took over."""
+        return self._update_login(
+            patient,
+            "SET login_created_at = if_not_exists(login_created_at, :now) REMOVE login_busy_until",
+            "login_attempt = :attempt",
+            {":now": utc_now(), ":attempt": attempt},
+        )
+
+    def abandon_login_change(self, patient: dict, attempt: str) -> None:
+        """This request failed and does nothing more, so the next one need not wait for the lease."""
+        self._update_login(
+            patient, "REMOVE login_busy_until", "login_attempt = :attempt", {":attempt": attempt}
+        )
+
+    def _update_login(self, patient: dict, expression: str, condition: str, values: dict) -> bool:
+        try:
+            self.client.update_item(
+                TableName=self._patients,
+                Key={key: patient[key] for key in ("therapist_id", "patient_id")},
+                UpdateExpression=expression,
+                ConditionExpression=condition,
+                ExpressionAttributeValues=values,
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
     # --- notes: PK patient_id, SK created_at#note_id (attribute "sk") --------------------
 
     def put_note(self, item: dict) -> None:

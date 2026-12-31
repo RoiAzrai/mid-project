@@ -1,0 +1,103 @@
+/* "כניסה למערכת" on the patient page, the shown-once password and the add-patient form. */
+.card {
+  display: grid;
+  gap: var(--s4);
+  margin-block-start: var(--s5);
+  padding: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.username {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.credentials {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: var(--s4);
+  border-radius: var(--radius-control);
+  background: var(--mist);
+}
+
+.credentials dt {
+  color: var(--stone);
+  font-size: var(--text-md);
+}
+
+.credentials dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: end; /* the value is left to right, so its end is the start of the Hebrew line */
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.credentials dd + dt {
+  margin-block-start: var(--s3);
+}
+
+.copied:empty {
+  display: none;
+}
+
+.add {
+  margin-block-end: var(--s5);
+}
+
+.form {
+  display: grid;
+  gap: var(--s4);
+  max-inline-size: 26rem;
+}
+
+.genders {
+  display: flex;
+  gap: var(--s5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.genders legend {
+  margin-block-end: var(--s1);
+  padding: 0;
+  font-weight: 600;
+}
+
+.genders label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-block-size: var(--tap);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+@media (max-width: 52rem) {
+  .card {
+    padding: var(--s4);
+  }
+}

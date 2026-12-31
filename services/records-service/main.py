@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI
 import brief
 import clinic
 import notes
+import patient_logins
 import patients
 import recordings
 from auth import Principal, make_jwks_client, require_role
@@ -60,6 +61,8 @@ def create_app(handbook_transport=None) -> FastAPI:
         return principal
 
     patients.register(app)
+    if app.state.settings.auth_mode == "cognito":
+        patient_logins.register(app)
     notes.register(app)
     recordings.register(app)
     brief.register(app)

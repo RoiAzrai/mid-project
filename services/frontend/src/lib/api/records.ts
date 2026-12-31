@@ -12,9 +12,11 @@ import {
   MedicalSource,
   MedicalSourceDownload,
   MedicalSourceUpload,
+  NewLogin,
   Note,
   NoteUpload,
   Patient,
+  PatientLogin,
   PatientNote,
   Transcript,
 } from "./schemas";
@@ -24,6 +26,7 @@ const note = (patientId: string, noteId: string) => `${patient(patientId)}/notes
 
 export type PatientInput = {
   display_name: string;
+  gender: "female" | "male";
   treatment_approaches: string[];
   focus_topics: string[];
   index_event: string | null;
@@ -37,6 +40,18 @@ export const createPatient = (token: string, input: PatientInput) =>
 
 export const getPatient = (token: string, patientId: string) =>
   callService("records", patient(patientId), { token, schema: Patient });
+
+/** The three login routes exist only in AUTH_MODE=cognito. */
+export const getPatientLogin = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/login`, { token, schema: PatientLogin });
+
+/** 409 when there already is one. */
+export const createPatientLogin = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/login`, { token, method: "POST", schema: NewLogin });
+
+/** 404 when there is none. */
+export const resetPatientLogin = (token: string, patientId: string) =>
+  callService("records", `${patient(patientId)}/login/reset`, { token, method: "POST", schema: NewLogin });
 
 export const getConsents = (token: string, patientId: string) =>
   callService("records", `${patient(patientId)}/consents`, { token, schema: Consents });

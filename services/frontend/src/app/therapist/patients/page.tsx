@@ -4,7 +4,9 @@ import { EmptyState } from "../../../components/EmptyState";
 import { ApiError } from "../../../lib/api/client";
 import { listPatients } from "../../../lib/api/records";
 import type { Patient } from "../../../lib/api/schemas";
+import { getConfig } from "../../../lib/config";
 import { withSession } from "../../../lib/session";
+import { AddPatient } from "./AddPatient";
 import { PatientList } from "./PatientList";
 import styles from "./patients.module.css";
 
@@ -27,6 +29,8 @@ export default async function Page() {
       <header className={styles.head}>
         <h1 id="patients-title">מטופלים וסיכומים</h1>
       </header>
+      {/* In dev mode patients come from the seed scripts. */}
+      {getConfig().AUTH_MODE === "cognito" && <AddPatient />}
       {patients === null ? (
         <Alert tone="danger">לא הצלחנו לטעון את רשימת המטופלים. נסו שוב בעוד רגע.</Alert>
       ) : patients.length === 0 ? (

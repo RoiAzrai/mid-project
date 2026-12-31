@@ -113,6 +113,30 @@ def test_cognito_mode_requires_https_issuer(cognito_env, monkeypatch):
         create_app()
 
 
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        "https://issuer.example",
+        "https://cognito-idp.us-east-1.amazonaws.com",
+        "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TEST/",
+        "https://cognito-idp.us-east-1.amazonaws.com.evil.example/us-east-1_TEST",
+        "https://cognito-idp.us-east-1.amazonaws.com/eu-west-1_TEST",  # another region's pool
+    ],
+)
+def test_cognito_mode_requires_the_address_of_a_user_pool(cognito_env, monkeypatch, issuer):
+    monkeypatch.setenv("AUTH_ISSUER", issuer)
+    with startup_error("AUTH_ISSUER must be https://cognito-idp"):
+        create_app()
+
+
+def test_the_user_pool_comes_from_the_issuer_and_calls_have_a_time_limit(cognito_env, monkeypatch):
+    settings = create_app().state.settings
+    assert (settings.user_pool_id, settings.cognito_timeout_seconds) == ("us-east-1_TEST", 3)
+    monkeypatch.setenv("COGNITO_TIMEOUT_SECONDS", "0")
+    with startup_error("COGNITO_TIMEOUT_SECONDS"):
+        create_app()
+
+
 def test_production_with_cognito_starts(cognito_env):
     app = create_app()
     assert app.state.settings.app_env == "production"

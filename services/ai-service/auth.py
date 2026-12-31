@@ -17,7 +17,7 @@ from typing import Literal
 import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from config import Settings, get_settings
 
@@ -34,6 +34,8 @@ class Principal(BaseModel, frozen=True):
     role: Role
     therapist_id: str
     patient_id: str | None
+    # The token's display name. Excluded: never part of an answer such as GET /me.
+    name: str | None = Field(None, exclude=True, repr=False)
 
 
 # Generic errors only: the reason a token failed is never sent back or logged.
@@ -93,6 +95,14 @@ def _non_empty_str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _claim_id(claims: dict, claim: str, auth_mode: str) -> str | None:
+    value = _non_empty_str(claims.get(claim))
+    # An admin typed the ids of a Cognito user: one of spaces, or with spaces around it, matches nobody.
+    if value is not None and auth_mode == "cognito" and value != value.strip():
+        return None
+    return value
+
+
 def _principal_from_claims(claims: dict, auth_mode: str) -> Principal:
     groups = claims.get("cognito:groups")
     groups = groups if isinstance(groups, list) else []
@@ -101,17 +111,20 @@ def _principal_from_claims(claims: dict, auth_mode: str) -> Principal:
         raise _forbidden()
     role = roles[0]
     sub = claims["sub"]
+    name = _non_empty_str(claims.get("name"))
     if role == "therapist":
         # Cognito picks sub itself, so there the data is keyed by a claim that only an admin sets.
-        therapist_id = sub if auth_mode == "dev" else _non_empty_str(claims.get("custom:therapist_id"))
+        therapist_id = sub if auth_mode == "dev" else _claim_id(claims, "custom:therapist_id", auth_mode)
         if therapist_id is None:
             raise _forbidden()
-        return Principal(user_id=sub, role=role, therapist_id=therapist_id, patient_id=None)
-    patient_id = _non_empty_str(claims.get("custom:patient_id"))
-    therapist_id = _non_empty_str(claims.get("custom:therapist_id"))
+        return Principal(user_id=sub, role=role, therapist_id=therapist_id, patient_id=None, name=name)
+    patient_id = _claim_id(claims, "custom:patient_id", auth_mode)
+    therapist_id = _claim_id(claims, "custom:therapist_id", auth_mode)
     if patient_id is None or therapist_id is None:
         raise _forbidden()
-    return Principal(user_id=sub, role=role, therapist_id=therapist_id, patient_id=patient_id)
+    return Principal(
+        user_id=sub, role=role, therapist_id=therapist_id, patient_id=patient_id, name=name
+    )
 
 
 def get_principal(
