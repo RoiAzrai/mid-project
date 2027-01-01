@@ -221,6 +221,11 @@ check "MFA by SMS next to the app is refused" refused "SmsMfaConfiguration"
 }
 
 part_drift() {
+# AWS does not keep the order of the keys it was given: a real pool answers Priority before Name.
+made_all
+state 'd["AccountRecoverySetting"]["RecoveryMechanisms"] = [{"Priority": 1, "Name": "admin_only"}]'
+cog cognito-check.sh 0
+check "the same keys in another order are not a difference" ok
 # Drift: every setting that matters is checked on the real pool.
 drift() {
   made_all
