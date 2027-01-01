@@ -36,6 +36,18 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 | H | **PR 6 also includes an admin script that resets a therapist's own login** (forgotten password or lost phone). |
 | I | **Adding a patient in the app exists in Cognito mode only:** a small form (name and gender) on the patients page. No such screen existed before; in dev mode patients still come from the seed scripts. |
 
+### Decisions J to P (approved by Roi, 1.1.2027, for PR 6)
+
+| # | Decision |
+|---|---|
+| J | **records-service gets credentials of its own:** a separate IAM user `therabrief-records-cognito` with one inline policy and one access key. The policy allows only the six actions below, only on this pool, and only from the server's fixed address (`aws:SourceIp`, the Elastic IP). The role that all containers share gets no Cognito permission. |
+| K | **The key is not in Secrets Manager**, because the shared role could read it there. It is pasted at a hidden prompt, with Session Manager logging off, into `/etc/therabrief/records-cognito.env` on the server (root, mode 600). Compose gives that file to `records` only, and the service uses the key for Cognito calls only. Scripts verify that the shared role cannot run a command on the server (the way to the file) or make keys. |
+| L | **The pool** `therabrief-users`: deletion protection; MFA `ON`, authenticator app only; no self sign-up; username only (no email or alias, case ignored); recovery by an admin only; passwords of 8 characters or more with a capital, a small letter, a digit and a symbol; a temporary password lasts 7 days. The therapist and patient ids are immutable. Groups `therapist` and `patient`. |
+| M | **MFA comes before any user:** AWS cannot create a pool with authenticator-app MFA, so the script creates the pool, sets MFA, reads it back and stops unless it is `ON`. The app client, without which nobody can sign in, is made after that. |
+| N | **The app client:** no secret, no token refresh, ID token 4 hours, 15 minutes per sign-in step, hides whether a user exists. It can write `locale` only (an empty list would mean "all standard attributes") and read `name` and the three custom attributes. |
+| O | **Patients get their logins after the switch,** with the button that exists in the app. No script creates them. |
+| P | **A throwaway pool** (`therabrief-users-test-<name>`) can be made, tested and deleted with the same scripts. No script touches a pool of another project. |
+
 ### What PR 2 and PR 3 require of the user pool (PR 6)
 
 - MFA `ON`, with only the authenticator app. This is the real control: an ID token does not show whether a code was used, so with any other value a user could get one with the password alone. `ALLOW_USER_PASSWORD_AUTH` on the app client, **no client secret**, `PreventUserExistenceErrors=ENABLED`.
@@ -49,11 +61,11 @@ In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 app
 
 - A group named `patient`.
 - The app client's ID token lifetime is 4 hours (decision F).
-- `TemporaryPasswordValidityDays` is a decision of PR 6 (Cognito's default is 7). After it ends, the therapist uses "איפוס כניסה".
-- The role of records-service needs exactly these actions, on the ARN of this one pool:
+- `TemporaryPasswordValidityDays` is 7 (decision L). After it ends, the therapist uses "איפוס כניסה".
+- records-service needs exactly these actions, on the ARN of this one pool (decision J):
   `cognito-idp:AdminCreateUser`, `cognito-idp:AdminAddUserToGroup`, `cognito-idp:AdminGetUser`,
   `cognito-idp:AdminSetUserPassword`, `cognito-idp:AdminDeleteSoftwareToken`, `cognito-idp:AdminUserGlobalSignOut`.
-- **To decide in PR 6:** today one instance role serves every container. With these actions, whoever gets that role's credentials can take over any login, a therapist's too. Either records-service gets credentials of its own, or the other containers are kept from the instance metadata.
+- Whoever holds these permissions can take over any login, a therapist's too. That is why they are not on the instance role that every container shares (decisions J and K).
 - IAM cannot limit these to patients: the pool is the smallest resource. The code is what keeps them to the therapist's own patients.
 
 ### To check on the real pool before PR 7
@@ -152,19 +164,29 @@ Known limit: a reset ends refresh tokens, but **an ID token that is already in a
 
 ### 6. Deploy: user pool, IAM, first therapist
 
-- **Goal:** scripts that create the pool and app client (no self sign-up, no write access to the two custom ids, `name` and `custom:therapist_name`, MFA required, the two groups), allow records-service the Cognito admin actions it uses, create a therapist user, and reset a therapist's own login (decision H). The script and the deploy check **fail unless the pool's `MfaConfiguration` is `ON`** (`OPTIONAL` is a failure too). The deploy check gets a Cognito variant: today it mints a dev token (`instance-deploy.sh`), which is refused in Cognito mode.
-- **Files:** a new `deploy/` script, a therapist script, `deploy/iam/`, `instance-deploy.sh`, `deploy/tests/`, `deploy/README.md`.
+- **Goal:** scripts for the pool, the IAM user and its key, a therapist's login, its reset (decision H), a check and a teardown. All are dry runs by default and print no password, key or account id. How to use them: `deploy/README.md`, "Cognito".
+- **Files:** `deploy/60-cognito-pool.sh`, `61-cognito-iam.sh`, `cognito-*.sh`, `deploy/cognito/` (the pool's settings), `deploy/iam/`, `instance-deploy.sh`, `docker-compose.yml`, `wipe-demo-data.sh`, `seed-demo.mjs`, `records-service` (`config.py`, `cognito.py`, `cognito_check.py`, `seed_demo_data.py`), their tests, `deploy/README.md`.
+- **New settings of records-service:** `COGNITO_ACCESS_KEY_ID` and `COGNITO_SECRET_ACCESS_KEY`, required with `AUTH_MODE=cognito`. Without them it does not start, so it can never fall back to the shared role.
+- **Two checks, because the server may not read the pool's settings:**
+  - `cognito-check.sh`, from the owner's computer, **fails unless `MfaConfiguration` is `ON`** (`OPTIONAL` is a failure too) and every other setting, the IAM user, its policy and the shared role are as planned. It is run right before the merge of PR 7.
+  - The deploy check on the server has a Cognito variant, with no dev token: the key is in no container but `records`, both services answer 401 without a token, and the key reaches the pool. **It cannot see MFA:** that would need a seventh permission.
+- **Demo data in Cognito mode:** `seed-demo` and `seed_demo_data.py` sign their own dev tokens, so they refuse and point to the app. `wipe-demo-data.sh` also deletes the patients' logins (never a therapist's), before their records.
 - **Risk:** high. Pool settings such as custom attributes cannot be changed later.
 - **Tests:** dry-run tests and shellcheck; the dry run shows the attribute and MFA settings; a named test that a pool with MFA `OFF` or `OPTIONAL` is refused. No AWS in CI.
 - **You approve:** commit and merge; and, separately, the real run (below).
+- **Before the real run:** the same on a throwaway pool, with the list "To check on the real pool before PR 7".
+- **Known limits (security review, 1.1.2027; both low):**
+  - `iam/deployer-cognito-policy.json` is not a strict limit. Its holder can tag any user pool in the account as ours, and then change or delete it, and can give the IAM user `therabrief-records-cognito` any permission. The scripts do neither: what keeps them to our pool is their own check of the exact name and the tag.
+  - The scripts look for the pool in the first 60 user pools of the account only. With more than 60, ours may not be found, and `60-cognito-pool.sh` could then make a second one.
 
 ### 7. Activation (after 17.1.2027)
 
 - **Goal:** `deploy/app.env.ec2` gets `AUTH_MODE=cognito`, the pool's issuer and the app client id (public values, but no account id may enter the repo).
-- **Before merge:** the pool exists, the therapist is created with `custom:therapist_id` equal to today's id (so no data moves), existing patients have users with today's `custom:patient_id`, and the claim names are checked on a real token.
+- **Before merge:** PR 6 is deployed (in dev mode), the pool exists, the therapist is created with `custom:therapist_id` equal to today's id (so no data moves), the key is on the server (`cognito-server-key.sh`), the claim names are checked on a real token, and `cognito-check.sh` passes, run with this PR's `app.env.ec2`.
+- **Right after the switch: the patients' logins (decision O).** The therapist signs in, opens each existing patient and creates the login with the button on the patient's page. The server takes the ids from the record, so the patient's data stays theirs. Until then a patient cannot sign in, and the old dev login no longer works. Each temporary password is shown once and lasts 7 days.
 - **Files:** `deploy/app.env.ec2`, `deploy/README.md` (runbook and checklist).
 - **Risk:** high. Everyone signs in again; a wrong setting locks everyone out.
-- **Tests:** deploy check in Cognito mode, then by hand: therapist with MFA, one patient, one refused login.
+- **Tests:** deploy check in Cognito mode, then by hand: therapist with MFA, one patient (login created with the button, first sign-in, a reset), one refused login.
 - **You approve:** the date, the merge (with CD on, a merge to `main` deploys).
 
 **Rollback for PR 7.**
@@ -172,8 +194,9 @@ Known limit: a reset ends refresh tokens, but **an ID token that is already in a
 1. Revert the activation commit and merge (or run the `cd` workflow with the last dev-mode SHA). The release's own `app.env.ec2` brings back `AUTH_MODE=dev` and the dev issuer and audience.
 2. Check the deploy check passes and the therapist can sign in with the dev login.
 3. Keep, until Cognito has run well: the `users` volume with the dev users file and the dev secret. Do not delete the user pool.
-4. Data needs no change: it is keyed by the same therapist and patient ids in both modes.
-5. A patient added while Cognito was on has no dev login and needs one.
+4. The key file on the server can stay: a dev release does not give it to any container.
+5. Data needs no change: it is keyed by the same therapist and patient ids in both modes.
+6. A patient added while Cognito was on has no dev login and needs one.
 
 A failed deploy check already rolls back by itself to the previous release.
 
@@ -190,8 +213,8 @@ A failed deploy check already rolls back by itself to the previous release.
 ## AWS resources and cost
 
 Only PR 6's script creates resources, and only when you run it with `DRY_RUN=0`: one user pool, one
-app client, two groups, and an IAM policy change on the existing instance role. Merging it creates
-nothing.
+app client, two groups, and one IAM user with an inline policy and an access key. The instance role does not change.
+Merging it creates nothing.
 
 Expected cost: **0 USD a month**. The Essentials plan (the default for a new pool) has a free tier of
 10,000 monthly active users

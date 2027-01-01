@@ -31,6 +31,8 @@ SETTING_KEYS = (
     "AUTH_LEEWAY_SECONDS",
     "AUTH_JWKS_TIMEOUT_SECONDS",
     "COGNITO_TIMEOUT_SECONDS",
+    "COGNITO_ACCESS_KEY_ID",
+    "COGNITO_SECRET_ACCESS_KEY",
     "AWS_REGION",
     "PATIENTS_TABLE",
     "NOTES_TABLE",
@@ -96,6 +98,8 @@ COGNITO_ENV = {
     "AUTH_MODE": "cognito",
     "AUTH_ISSUER": COGNITO_ISSUER,
     "AUTH_AUDIENCE": "test-app-client-id",
+    "COGNITO_ACCESS_KEY_ID": "test-cognito-key-id",
+    "COGNITO_SECRET_ACCESS_KEY": "test-cognito-key-secret",
 }
 KID = "test-kid-1"
 

@@ -139,6 +139,17 @@ bad=${FAKE_BAD_TAG:-none}
 case "$1 ${2:-}" in
   "compose exec")
     if [[ " $* " == *" auth.py "* ]]; then echo "$FAKE_TOKEN"
+    # The Cognito deploy check: each container's environment, then the 401 answers, then the key itself.
+    elif [[ ${!#} == env ]]; then
+      [[ ${FAKE_ENV_FAIL:-} != "$4" ]] || exit 1
+      echo "AUTH_MODE=cognito"
+      if [[ $4 == records || $4 == "${FAKE_KEY_LEAK:-none}" ]]; then echo "COGNITO_SECRET_ACCESS_KEY=$FAKE_COGNITO_SECRET"; fi
+    elif [[ "$*" == *" cognito_check.py" ]]; then
+      if [[ $tag == "${FAKE_COGNITO_BAD_TAG:-none}" ]]; then echo "cognito: admin_get_user: AccessDeniedException"; exit 1; fi
+      echo "cognito: key and pool ok"
+    elif [[ "$*" == *" 401" ]]; then
+      if [[ $tag == "${FAKE_OPEN_TAG:-none}" ]]; then echo "http://records:8002/patients 200"; exit 1; fi
+      echo "http://records:8002/patients 401"
     elif [[ " $* " == *"/ready "* ]]; then
       if [[ $tag == "${FAKE_READY_BAD_TAG:-none}" ]]; then echo "http://ai:8003/ready ${FAKE_READY_ANSWER:-503}"; exit 1; fi
       echo "http://ai:8003/ready 200"
@@ -157,7 +168,7 @@ FAKE
 # those in FAKE_GIT_OFF_BRANCH are not on the allowed branch. Fetch fails when FAKE_GIT_FETCH_FAIL=1.
 # Checkout copies the repository's docker-compose.yml and deploy/app.env.ec2 into the folder;
 # FAKE_GIT_HEAD makes HEAD point somewhere else afterwards; FAKE_RAG_STORE sets the release's RAG_STORE;
-# FAKE_DROP_KEY leaves that key out of the release's app.env.ec2.
+# FAKE_DROP_KEY leaves that key out of the release's app.env.ec2; FAKE_AUTH_MODE sets its AUTH_MODE, with a pool.
 mkdir -p "$TMP/instbin"
 cat >"$TMP/instbin/git" <<'FAKE'
 #!/usr/bin/env bash
@@ -174,6 +185,10 @@ case $1 in
     cp "$FAKE_REPO/docker-compose.yml" "$dir/"
     cp "$FAKE_REPO/deploy/app.env.ec2" "$dir/deploy/"
     if [[ -n ${FAKE_RAG_STORE:-} ]]; then sed -i "s/^RAG_STORE=.*/RAG_STORE=$FAKE_RAG_STORE/" "$dir/deploy/app.env.ec2"; fi
+    if [[ -n ${FAKE_AUTH_MODE:-} ]]; then
+      sed -i -e "s/^AUTH_MODE=.*/AUTH_MODE=$FAKE_AUTH_MODE/" -e "s#^AUTH_ISSUER=.*#AUTH_ISSUER=${FAKE_ISSUER:-https://cognito-idp.us-east-1.amazonaws.com/us-east-1_FAKE}#" \
+        -e "s/^AUTH_AUDIENCE=.*/AUTH_AUDIENCE=${FAKE_AUDIENCE:-fakeclientid0000000000001}/" "$dir/deploy/app.env.ec2"
+    fi
     if [[ -n ${FAKE_DROP_KEY:-} ]]; then sed -i "/^$FAKE_DROP_KEY=/d" "$dir/deploy/app.env.ec2"; fi
     echo "${!#}" >"$dir/.git/fake-head" ;;
   rev-parse) echo "${FAKE_GIT_HEAD:-$(cat "$dir/.git/fake-head")}" ;;
@@ -319,9 +334,10 @@ check "app.env.ec2 has exactly one RAG_STORE=postgres line and no other RAG_STOR
   [ "$(grep -c "^RAG_STORE=" "$1/app.env.ec2")" = 1 ] && [ "$(grep -cx "RAG_STORE=postgres" "$1/app.env.ec2")" = 1 ]' _ "$DEPLOY"
 # So each container, the frontend (AI_URL) and ai included, receives every line of the env file.
 # shellcheck disable=SC2016 # the ${...} is the literal line in the Compose file
-# (ai lists it first, then its own ai-only env file: decision 57.)
+# (ai and records list it first, then an env file of their own: decision 57, docs/cognito-plan.md PR 6.)
 check "docker-compose.yml hands the env file to all 4 containers" bash -c '
-  [ "$(grep -cxF "    env_file: \${APP_ENV_FILE:-.env}" "$1")" -eq 3 ] &&
+  [ "$(grep -cxF "    env_file: \${APP_ENV_FILE:-.env}" "$1")" -eq 2 ] &&
+  sed -nE "/^  records:/,/^  [a-z0-9_-]+:$/p" "$1" | grep -A1 -xF "    env_file:" | grep -qxF "      - \${APP_ENV_FILE:-.env}" &&
   sed -nE "/^  ai:/,/^  [a-z0-9_-]+:$/p" "$1" | grep -A1 -xF "    env_file:" | grep -qxF "      - \${APP_ENV_FILE:-.env}"' _ "$REPO/docker-compose.yml"
 check "the ai image gets the clinic handbook" bash -c "
   grep -qx 'COPY handbook ./handbook' '$REPO/services/ai-service/Dockerfile' &&
@@ -651,12 +667,12 @@ check "another region is refused" bash -c "grep -q 'AWS_REGION must be us-east-1
 write_env
 DEPLOY_ENV="$TMP/missing.env" deploy 20-data.sh empty 1
 check "a missing deploy.env is refused" out_has "missing $TMP/missing.env"
-# Every script that calls aws from a laptop or CI checks the identity (instance-deploy.sh and
-# user-data.sh run on the instance with its own role; cd-check.sh never calls aws).
+# Every script that calls aws from a laptop or CI checks the identity (instance-deploy.sh, cognito-server-key.sh and
+# user-data.sh run on the instance; cd-check.sh never calls aws).
 # shellcheck disable=SC2016 # $1 and $f belong to the inner bash
 check "every script that calls aws checks the identity" bash -c '
   for f in "$1"/*.sh; do
-    case $(basename "$f") in lib.sh | instance-deploy.sh | user-data.sh | cd-check.sh) continue ;; esac
+    case $(basename "$f") in lib.sh | cognito-lib.sh | instance-deploy.sh | cognito-server-key.sh | user-data.sh | cd-check.sh) continue ;; esac
     grep -Eq "^ *check_identity$" "$f" || { echo "no check_identity: $f"; exit 1; }
   done' _ "$DEPLOY"
 for spec in "00-preflight.sh" "10-network.sh 203.0.113.9" "20-data.sh" "25-app-secret.sh" "26-db-secret.sh" "40-iam.sh" "45-github-oidc.sh" \
@@ -1105,6 +1121,7 @@ check "teardown leaves an OIDC provider that is not tagged Project=therabrief" \
 check "teardown dry run prints 2 delete-transcription-job" [ "$(grep -c 'delete-transcription-job' "$TMP/out")" -eq 2 ]
 check "teardown never deletes a transcription job that is not therabrief-*" bash -c "! grep -q 'other-therabrief-job' '$TMP/out'"
 check "teardown calls no ECR API" bash -c "! grep -q '^ecr ' '$TMP/log'"
+check "teardown says that Cognito has its own teardown" out_has "cognito-teardown.sh"
 check "teardown says the ECR console check is manual" out_has "check the ECR console yourself"
 check "teardown deletes the app secret too" out_has "delete-secret --secret-id therabrief/dev/app-secrets"
 check "teardown deletes the db secret too" out_has "delete-secret --secret-id therabrief/dev/db-secrets"
@@ -1432,7 +1449,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/slow/ready":
             time.sleep(3)
-        code = {"/ok/ready": 200, "/missing/ready": 404, "/down/ready": 503, "/slow/ready": 200}[self.path]
+        code = {"/ok/ready": 200, "/missing/ready": 404, "/down/ready": 503, "/slow/ready": 200, "/login/ready": 401}[self.path]
         self.send_response(code)
         self.end_headers()
     def log_message(self, *args):
@@ -1445,16 +1462,17 @@ closed = socket.socket()
 closed.bind(("127.0.0.1", 0))
 refused = f"http://127.0.0.1:{closed.getsockname()[1]}"
 closed.close()
-cases = {"ok": (base + "/ok", 0, "200"), "404": (base + "/missing", 1, "404"), "503": (base + "/down", 1, "503"),
+wanted = {"401": "401", "open": "401"}  # the Cognito deploy check asks for a refusal
+cases = {"401": (base + "/login", 0, "401"), "open": (base + "/ok", 1, "200"), "ok": (base + "/ok", 0, "200"), "404": (base + "/missing", 1, "404"), "503": (base + "/down", 1, "503"),
          "timeout": (base + "/slow", 1, "TimeoutError"), "refused": (refused, 1, "ConnectionRefusedError")}
 for name, (url, want_rc, want_status) in cases.items():
-    done = subprocess.run([sys.executable, sys.argv[1], "1", url + "/ready"], capture_output=True, text=True, timeout=20)
+    done = subprocess.run([sys.executable, sys.argv[1], "1", url + "/ready", wanted.get(name, "200")], capture_output=True, text=True, timeout=20)
     ok = done.returncode == want_rc and done.stdout.strip() == f"{url}/ready {want_status}" and not done.stderr
     print(f"{name} {'pass' if ok else 'fail'}")
 PY
 python3 "$TMP/ready_server.py" "$TMP/ready.py" >"$TMP/ready.results" 2>&1
 check "the /ready snippet was found in instance-deploy.sh" bash -c "[ -s '$TMP/ready.py' ] && grep -q 'urlopen' '$TMP/ready.py'"
-for case in ok 404 503 timeout refused; do
+for case in ok 404 503 timeout refused 401 open; do
   check "the /ready snippet, against a local server: $case gives the right status and exit code" grep -qx "$case pass" "$TMP/ready.results"
 done
 
@@ -1572,6 +1590,77 @@ check "postgres again: the same ai-db.env as the first time, and the profile is 
 check "app.env and secrets are never printed" bash -c "
   ! grep -Fq -e '$FAKE_SECRET' -e '$FAKE_TOKEN' -e '$FAKE_SERVICE_SECRET' -e '$FAKE_PK' -e '$FAKE_SK' -e '$ACCT' -e 'DEV_JWT_SECRET' -e 'AUTH_ISSUER' -e 'FILES_BUCKET' '$TMP/all-out'"
 check "instance-deploy never pulls an image" bash -c "! grep -Eq '^[^#]*docker (compose )?pull' '$DEPLOY/instance-deploy.sh'"
+
+# --- 7c. Cognito (docs/cognito-plan.md, PR 6): the key file, who gets it, and the deploy check without a dev token ---
+FAKE_COGNITO_SECRET=$(printf 'k%.0s' {1..40})
+export FAKE_COGNITO_SECRET
+KEYENV="$INST/etc/records-cognito.env" NOKEY="$INST/etc/no-cognito-key.env"
+COMPOSE="$REPO/docker-compose.yml"
+give_key() {
+  printf 'COGNITO_ACCESS_KEY_ID=AKIA%s\nCOGNITO_SECRET_ACCESS_KEY=%s\n' "$(printf 'X%.0s' {1..16})" "$FAKE_COGNITO_SECRET" >"$KEYENV"
+  chmod 600 "$KEYENV"
+}
+check "named: compose gives the Cognito key file to records only, after app.env" bash -c "
+  [ \"\$(grep -c 'RECORDS_COGNITO_ENV_FILE' '$COMPOSE')\" -eq 1 ] &&
+  sed -nE '/^  records:/,/^  [a-z0-9_-]+:$/p' '$COMPOSE' | grep -qxF '      - \${RECORDS_COGNITO_ENV_FILE:-deploy/cognito/records-cognito.env.empty}'"
+check "the default Cognito env file exists and sets nothing" bash -c "
+  [ -f '$DEPLOY/cognito/records-cognito.env.empty' ] && ! grep -Eq '^[A-Za-z_]+=' '$DEPLOY/cognito/records-cognito.env.empty'"
+check "named: no container mounts the server's secrets folder" bash -c "! grep -v '^ *#' '$COMPOSE' | grep -q '/etc/therabrief'"
+check "app.env.ec2: AUTH_MODE stays dev until PR 7, and it names no Cognito key" bash -c "
+  grep -qx 'AUTH_MODE=dev' '$DEPLOY/app.env.ec2' && ! grep -q '^COGNITO_.*KEY' '$DEPLOY/app.env.ec2'"
+if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
+  printf 'COGNITO_SECRET_ACCESS_KEY=x\n' >"$TMP/cognito.env"
+  check "named: docker compose config gives the key to records and to no other container" bash -c "
+    cd '$REPO' && PATH='$REAL_PATH' APP_ENV_FILE=.env.example DB_ENV_FILE=deploy/postgres/db.env.example RECORDS_COGNITO_ENV_FILE='$TMP/cognito.env' \
+      docker compose --profile rag-db config --format json >'$TMP/cfg5.json' 2>&1 &&
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))[\"services\"]; sys.exit([n for n in s if \"COGNITO_SECRET_ACCESS_KEY\" in (s[n].get(\"environment\") or {})] != [\"records\"])' '$TMP/cfg5.json'"
+fi
+
+inst_new
+give_key
+inst_deploy "$SHA_A"
+check "dev mode: a key on the server is given to no container" bash -c "
+  [ $rc -eq 0 ] && grep -qx 'RECORDS_COGNITO_ENV_FILE=$NOKEY' '$INST/opt/.env' && [ -f '$NOKEY' ] && [ ! -s '$NOKEY' ]"
+check "dev mode: the deploy check still uses the dev token" grep -q 'auth.py --role therapist' "$TMP/log"
+cognito_refused() {
+  before=$(release_state)
+  FAKE_AUTH_MODE=${4:-cognito} FAKE_ISSUER=${3:-} inst_deploy "$SHA_B"
+  check "cognito mode, $1: refused, nothing changed" refused_untouched "$2"
+}
+chmod 644 "$KEYENV"
+cognito_refused "a key file others can read" "must be root's own, mode 600"
+give_key
+echo "APP_ENV=x" >>"$KEYENV"
+cognito_refused "a key file with another line" "cognito-server-key.sh"
+rm -f "$KEYENV"
+cognito_refused "no key file" "cognito-server-key.sh"
+give_key
+cognito_refused "an issuer that is no user pool" "AUTH_ISSUER" therabrief-dev
+cognito_refused "an unknown AUTH_MODE" "AUTH_MODE" "" other
+
+FAKE_PRESENT="$SHA_B local" FAKE_AUTH_MODE=cognito inst_deploy "$SHA_B"
+check "cognito mode: deployed, and records gets the key file" bash -c "
+  [ $rc -eq 0 ] && grep -qx 'RECORDS_COGNITO_ENV_FILE=$KEYENV' '$INST/opt/.env'"
+check "named: cognito mode mints no dev token" bash -c "! grep -Eq 'auth.py|TOKEN' '$TMP/log'"
+check "cognito mode: both services must answer 401 without a token" \
+  grep -q 'http://records:8002/patients http://appointments:8001/slots 401' <(tr '\n' ' ' <"$TMP/log")
+check "cognito mode: the check says what the key may do" grep -qx 'cognito: key and pool ok' "$TMP/out"
+check "cognito mode: ai's /ready is checked too" grep -qx 'http://ai:8003/ready 200' "$TMP/out"
+check "named: the Cognito key is in no output and not in app.env" bash -c "
+  ! grep -Fq '$FAKE_COGNITO_SECRET' '$TMP/out' '$TMP/log' '$INST/etc/app.env' '$INST/opt/.env'"
+# From a good dev release, each failing check brings the dev release back.
+for bad in "FAKE_COGNITO_BAD_TAG=$SHA_C" "FAKE_OPEN_TAG=$SHA_C" "FAKE_KEY_LEAK=frontend" "FAKE_KEY_LEAK=ai" "FAKE_KEY_LEAK=appointments" "FAKE_ENV_FAIL=ai"; do
+  inst_new
+  give_key
+  inst_deploy "$SHA_A"
+  export "${bad?}"
+  FAKE_PRESENT="$SHA_C local" FAKE_AUTH_MODE=cognito inst_deploy "$SHA_C"
+  unset "${bad%%=*}"
+  check "named: cognito mode with ${bad%="$SHA_C"}: rolled back to the dev release" bash -c "
+    [ $rc -eq 1 ] && grep -q '^ROLLED BACK to ${SHA_A:0:12}' '$TMP/out' && grep -qx 'AUTH_MODE=dev' '$INST/etc/app.env' &&
+    grep -qx 'RECORDS_COGNITO_ENV_FILE=$NOKEY' '$INST/opt/.env' && ! grep -Fq '$FAKE_COGNITO_SECRET' '$TMP/out'"
+  check "the key file survives the rollback (${bad%="$SHA_C"})" [ -s "$KEYENV" ]
+done
 
 # --- 8. cd-check.sh: the CD gate, the main-branch check and the run summary -------------------------
 ROLE_OK="arn:aws:iam::$ACCT:role/therabrief-github-deploy"

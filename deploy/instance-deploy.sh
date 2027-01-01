@@ -81,6 +81,26 @@ if [[ $rag_store == postgres ]]; then
   [[ ${db_names[1]} != "${db_names[0]}" ]] || refuse "AI_DB_USER must not be POSTGRES_USER"
 fi
 
+# AUTH_MODE=cognito (docs/cognito-plan.md, PR 6) needs a user pool as the issuer, and the access key that
+# cognito-server-key.sh put here. The key is never printed, never goes into app.env (all four app containers read it),
+# and a dev release does not get it. The value checks name the file, never a value.
+auth_mode=$(sed -n 's/^AUTH_MODE=//p' "$release_env")
+cognito_key=$etc_dir/records-cognito.env
+case $auth_mode in
+  dev) records_cognito_env=$etc_dir/no-cognito-key.env ;;
+  cognito)
+    records_cognito_env=$cognito_key
+    grep -Eqx 'AUTH_ISSUER=https://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9-]+_[0-9A-Za-z]+' "$release_env" ||
+      refuse "AUTH_ISSUER in deploy/app.env.ec2 is not a user pool"
+    [[ -f $cognito_key ]] || refuse "there is no Cognito access key on this server: run deploy/cognito-server-key.sh"
+    [[ -O $cognito_key && $(stat -c %a "$cognito_key") == 600 ]] || refuse "$cognito_key must be root's own, mode 600"
+    key_form='^COGNITO_ACCESS_KEY_ID=AKIA[A-Z0-9]{16}[[:space:]]COGNITO_SECRET_ACCESS_KEY=[A-Za-z0-9/+]{40}$'
+    [[ $(<"$cognito_key") =~ $key_form ]] ||
+      refuse "$cognito_key is not as deploy/cognito-server-key.sh writes it: run that script again"
+    ;;
+  *) refuse "AUTH_MODE in deploy/app.env.ec2 must be dev or cognito" ;;
+esac
+
 # The app secret (25-app-secret.sh) is read before the release, so a missing one changes nothing.
 # AWS error messages hold the account ID and this output is kept (and public in CD): not passed on.
 app_secret=$(aws secretsmanager get-secret-value --secret-id "$APP_SECRET_ID" --query SecretString --output text 2>/dev/null) ||
@@ -164,7 +184,7 @@ images_present() {
 new_release() {
   local tmp secret site_domain acme_ca
   local -a build_env=(IMAGE_TAG="$DEPLOY_SHA" DEPLOY_SHA="${DEPLOY_SHA:0:12}" APP_ENV_FILE="$etc_dir/app.env"
-    AI_DB_ENV_FILE="$etc_dir/ai-db.env")
+    AI_DB_ENV_FILE="$etc_dir/ai-db.env" RECORDS_COGNITO_ENV_FILE="$records_cognito_env")
   echo "2/8 Compose files"
   install -m 600 "$checkout/docker-compose.yml" "$app_dir/docker-compose.yml"
   # SITE_DOMAIN and ACME_CA (the proxy) are read from the release's own app.env.ec2, so a rollback keeps its own.
@@ -174,6 +194,7 @@ new_release() {
     { echo "SITE_DOMAIN or ACME_CA is missing or malformed in deploy/app.env.ec2" >&2; exit 1; }
   printf 'IMAGE_TAG=%s\nAPP_ENV_FILE=%s\nAI_DB_ENV_FILE=%s\nSITE_DOMAIN=%s\nACME_CA=%s\n' "$DEPLOY_SHA" "$etc_dir/app.env" \
     "$etc_dir/ai-db.env" "$site_domain" "$acme_ca" >"$app_dir/.env"
+  printf 'RECORDS_COGNITO_ENV_FILE=%s\n' "$records_cognito_env" >>"$app_dir/.env"
   # With postgres, Compose starts the db too (profile rag-db) and gives it its own env file.
   if [[ $rag_store == postgres ]]; then
     printf 'DB_ENV_FILE=%s\nCOMPOSE_PROFILES=rag-db\n' "$etc_dir/db.env" >>"$app_dir/.env"
@@ -209,6 +230,9 @@ new_release() {
   else
     rm -f "$etc_dir/db.env"
   fi
+  # What records gets instead of the Cognito key in dev mode. The key file itself is not part of a release: it is
+  # written by cognito-server-key.sh only, and a deploy or a rollback never changes it.
+  install -m 600 /dev/null "$etc_dir/no-cognito-key.env"
   trap - EXIT
 
   echo "4/8 build"
@@ -231,13 +255,36 @@ start_and_check() {
   docker compose up -d --no-build --pull never --remove-orphans --wait --wait-timeout "$WAIT_SECONDS"
 
   echo "6/8 deploy check"
-  local token records_url appointments_url check_py
-  # A therapist token for the id deploy-check, signed inside the records container. Never printed.
-  token=$(docker compose exec -T records /app/.venv/bin/python auth.py --role therapist --sub deploy-check)
+  local token records_url appointments_url check_py ready_py
+  # Asks an address without a token, from inside the network, and fails unless it answers the status given last.
+  ready_py=$(cat <<'PY'
+import sys, urllib.error, urllib.request
+timeout, *urls, want = sys.argv[1:]
+failed = False
+for url in urls:
+    try:
+        with urllib.request.urlopen(url, timeout=float(timeout)) as response:
+            status = response.status
+    except urllib.error.HTTPError as error:
+        status = error.code
+    except OSError as error:
+        # urllib wraps a refused connection in URLError: name the cause (ConnectionRefusedError, TimeoutError).
+        status = type(getattr(error, "reason", error)).__name__
+    print(url, status)
+    failed = failed or str(status) != want
+sys.exit(1 if failed else 0)
+PY
+)
   # From the running release's app.env, so a rollback checks the URLs of the release it restored.
   records_url=$(sed -n 's/^RECORDS_URL=//p' "$etc_dir/app.env")
   appointments_url=$(sed -n 's/^APPOINTMENTS_URL=//p' "$etc_dir/app.env")
-  check_py=$(cat <<'PY'
+  # Also from the running release: a rollback can go from cognito back to dev.
+  if [[ $(sed -n 's/^AUTH_MODE=//p' "$etc_dir/app.env") == cognito ]]; then
+    cognito_check "$records_url" "$appointments_url" "$ready_py"
+  else
+    # A therapist token for the id deploy-check, signed inside the records container. Never printed.
+    token=$(docker compose exec -T records /app/.venv/bin/python auth.py --role therapist --sub deploy-check)
+    check_py=$(cat <<'PY'
 import os, sys, urllib.error, urllib.request
 timeout = float(sys.argv[1])
 failed = False
@@ -255,30 +302,35 @@ for url in sys.argv[2:]:
 sys.exit(1 if failed else 0)
 PY
 )
-  TOKEN=$token docker compose exec -T -e TOKEN records /app/.venv/bin/python -c "$check_py" \
-    "$CHECK_TIMEOUT_SECONDS" "$records_url/patients" "$appointments_url/slots"
+    TOKEN=$token docker compose exec -T -e TOKEN records /app/.venv/bin/python -c "$check_py" \
+      "$CHECK_TIMEOUT_SECONDS" "$records_url/patients" "$appointments_url/slots"
+  fi
 
   # ai's /ready (decision 57), its own request: no token (like /health), from inside the network (it is not
   # behind Caddy). 200 passes; a 503 (the store is down) or no answer fails the check, and the deploy rolls back.
-  local ai_url ready_py
+  local ai_url
   ai_url=$(sed -n 's/^AI_URL=//p' "$etc_dir/app.env")
   [[ -n $ai_url ]] || { echo "AI_URL is missing from app.env (deploy/app.env.ec2): the /ready check cannot run" >&2; exit 1; }
-  ready_py=$(cat <<'PY'
-import sys, urllib.error, urllib.request
-url = sys.argv[2]
-try:
-    with urllib.request.urlopen(url, timeout=float(sys.argv[1])) as response:
-        status = response.status
-except urllib.error.HTTPError as error:
-    status = error.code
-except OSError as error:
-    # urllib wraps a refused connection in URLError: name the cause (ConnectionRefusedError, TimeoutError).
-    status = type(getattr(error, "reason", error)).__name__
-print(url, status)
-sys.exit(0 if status == 200 else 1)
-PY
-)
-  docker compose exec -T records /app/.venv/bin/python -c "$ready_py" "$CHECK_TIMEOUT_SECONDS" "$ai_url/ready"
+  docker compose exec -T records /app/.venv/bin/python -c "$ready_py" "$CHECK_TIMEOUT_SECONDS" "$ai_url/ready" 200
+}
+
+# The deploy check with AUTH_MODE=cognito. Nobody can sign a token here, so it checks what it can without one:
+# the key is in no other container, both services refuse a request without a token, and records-service reaches the
+# pool's public keys and the pool itself with its own key (a lookup of a user that does not exist changes nothing).
+# It cannot see whether MFA is ON, because neither the role nor the key may read that: cognito-check.sh does, from the
+# owner's computer, right before the activation.
+cognito_check() {
+  local records_url=$1 appointments_url=$2 status_py=$3 service container_env
+  for service in appointments ai frontend; do
+    container_env=$(docker compose exec -T "$service" env) || { echo "cannot read the environment of $service" >&2; exit 1; }
+    if grep -q '^COGNITO_.*KEY' <<<"$container_env"; then
+      echo "$service has the Cognito access key: only records may have it" >&2
+      exit 1
+    fi
+  done
+  docker compose exec -T records /app/.venv/bin/python -c "$status_py" "$CHECK_TIMEOUT_SECONDS" \
+    "$records_url/patients" "$appointments_url/slots" 401
+  docker compose exec -T records /app/.venv/bin/python cognito_check.py
 }
 
 # The files of the release that passed, kept so a failed deploy can go back to exactly that release.

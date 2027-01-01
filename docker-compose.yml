@@ -21,7 +21,12 @@ services:
     <<: *runtime
     image: records:${IMAGE_TAG:-local}
     build: ./services/records-service
-    env_file: ${APP_ENV_FILE:-.env}
+    env_file:
+      - ${APP_ENV_FILE:-.env}
+      # records only (docs/cognito-plan.md, PR 6): the access key for the Cognito calls, so the other containers never
+      # see it. The default is a tracked file that sets nothing; instance-deploy.sh points it at
+      # /etc/therabrief/records-cognito.env for a release with AUTH_MODE=cognito, and at an empty file otherwise.
+      - ${RECORDS_COGNITO_ENV_FILE:-deploy/cognito/records-cognito.env.empty}
     expose: ["8002"]
     healthcheck:
       <<: *healthcheck

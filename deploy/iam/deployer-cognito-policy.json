@@ -1,0 +1,62 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListPools",
+      "Effect": "Allow",
+      "Action": "cognito-idp:ListUserPools",
+      "Resource": "*"
+    },
+    {
+      "Sid": "CreatePoolOnlyTagged",
+      "Effect": "Allow",
+      "Action": ["cognito-idp:CreateUserPool", "cognito-idp:TagResource"],
+      "Resource": "arn:aws:cognito-idp:us-east-1:ACCT:userpool/*",
+      "Condition": { "StringEquals": { "aws:RequestTag/Project": "therabrief" } }
+    },
+    {
+      "Sid": "OwnTaggedPoolsOnly",
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:DescribeUserPool", "cognito-idp:UpdateUserPool", "cognito-idp:DeleteUserPool",
+        "cognito-idp:SetUserPoolMfaConfig", "cognito-idp:GetUserPoolMfaConfig",
+        "cognito-idp:CreateUserPoolClient", "cognito-idp:ListUserPoolClients", "cognito-idp:DescribeUserPoolClient",
+        "cognito-idp:CreateGroup", "cognito-idp:ListGroups", "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup",
+        "cognito-idp:AdminGetUser", "cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminListGroupsForUser", "cognito-idp:AdminSetUserPassword",
+        "cognito-idp:AdminDeleteSoftwareToken", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminDeleteUser"
+      ],
+      "Resource": "arn:aws:cognito-idp:us-east-1:ACCT:userpool/*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/Project": "therabrief" } }
+    },
+    {
+      "Sid": "RecordsCognitoUser",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateUser", "iam:GetUser", "iam:TagUser", "iam:DeleteUser", "iam:GetLoginProfile",
+        "iam:PutUserPolicy", "iam:GetUserPolicy", "iam:DeleteUserPolicy", "iam:ListUserPolicies",
+        "iam:ListAttachedUserPolicies", "iam:ListGroupsForUser",
+        "iam:CreateAccessKey", "iam:ListAccessKeys", "iam:DeleteAccessKey"
+      ],
+      "Resource": "arn:aws:iam::ACCT:user/therabrief-records-cognito*"
+    },
+    {
+      "Sid": "CheckTheSharedRole",
+      "Effect": "Allow",
+      "Action": "iam:SimulatePrincipalPolicy",
+      "Resource": "arn:aws:iam::ACCT:role/therabrief-ec2"
+    },
+    {
+      "Sid": "ReadPoliciesAttachedToTheSharedRole",
+      "Effect": "Allow",
+      "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
+      "Resource": "arn:aws:iam::ACCT:policy/*"
+    },
+    {
+      "Sid": "ReadSessionLoggingPreferences",
+      "Effect": "Allow",
+      "Action": "ssm:GetDocument",
+      "Resource": "arn:aws:ssm:us-east-1:ACCT:document/SSM-SessionManagerRunShell"
+    }
+  ]
+}

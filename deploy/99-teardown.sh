@@ -185,6 +185,7 @@ else
   info "no volumes left"
 fi
 
+info "Cognito is not deleted here: cognito-teardown.sh deletes the user pool, its IAM user and the access key"
 info "manual step: this script does not touch ECR, check the ECR console yourself for old repositories"
 if is_dry; then
   info "DRY RUN finished: nothing was deleted"

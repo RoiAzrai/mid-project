@@ -8,7 +8,7 @@
 // again: a patient is matched by name, a slot by its time, and a slot that already exists or is already
 // booked or withdrawn is left alone. A slot in the past is refused before anything is sent.
 // A new password is shown in that terminal and nowhere else: not in a file or a log. It refuses to run
-// without a terminal, outside dev, or against any address but the records and appointments containers.
+// without a terminal, outside dev, with AUTH_MODE=cognito (patients are then added in the app), or against any address but the records and appointments containers.
 // (seed-local.mjs is the LOCAL stack's seed: it keeps passwords in a file and accepts localhost only.)
 import { fileURLToPath } from "node:url";
 
@@ -77,6 +77,10 @@ export function buildPlan(startDate, timeZone) {
 
 export async function seedDemo({ env, args, interactive, write, fetch = globalThis.fetch, now = new Date() }) {
   if (!interactive) throw new Error("run it in an interactive terminal: it shows passwords");
+  if (env.AUTH_MODE === "cognito") {
+    // It works with tokens it signs itself, and only Cognito can sign one now.
+    throw new Error("AUTH_MODE is cognito: this script works with the dev login only. Sign in as the therapist and add each patient in the app");
+  }
   if (env.APP_ENV !== "dev" || env.AUTH_MODE !== "dev") throw new Error("APP_ENV and AUTH_MODE must both be dev");
   if (!isService(env.RECORDS_URL, "records") || !isService(env.APPOINTMENTS_URL, "appointments")) {
     throw new Error("RECORDS_URL and APPOINTMENTS_URL must be the records and appointments services");

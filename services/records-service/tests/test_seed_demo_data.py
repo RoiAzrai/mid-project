@@ -614,6 +614,16 @@ def test_the_output_holds_no_name_and_no_text(appointments, aws):
 # --- guards -----------------------------------------------------------------------------
 
 
+def test_in_cognito_mode_it_says_what_to_do_instead(appointments, aws, monkeypatch, capsys):
+    monkeypatch.setenv("AUTH_MODE", "cognito")
+    monkeypatch.setenv("AUTH_ISSUER", "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TEST")
+    monkeypatch.setenv("COGNITO_ACCESS_KEY_ID", "test-id")
+    monkeypatch.setenv("COGNITO_SECRET_ACCESS_KEY", "test-secret")
+    code = seed_demo_data.main(["--apply"], transport=appointments)
+    assert code == 1 and "AUTH_MODE is cognito" in capsys.readouterr().err
+    assert appointments.calls == []
+
+
 @pytest.mark.parametrize(
     "key, value",
     [

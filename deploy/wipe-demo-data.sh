@@ -3,11 +3,15 @@
 # deleted and created again with the definitions of 20-data.sh (same names, keys, indexes and billing).
 # The S3 objects under the three prefixes below are deleted; nothing else in the bucket is. Never clinic/
 # (the clinic handbook stays), never the bucket, the secret, IAM, or the dev users file.
+# With AUTH_MODE=cognito in app.env.ec2 the patients' logins are deleted from our user pool too, and first: a login
+# without a record would still sign in. A therapist's login stays. Patients are then added again in the app.
 # Run it from a laptop with the local AWS profile: the instance role cannot delete tables or items.
 # Dry run by default (DRY_RUN=1). A real run needs DRY_RUN=0 and CONFIRM_WIPE=delete-demo-data.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
+# shellcheck source=cognito-lib.sh
+source "$(dirname "$0")/cognito-lib.sh"
 
 # The only S3 prefixes this script may delete. Exact matches: anything else is refused.
 readonly -a WIPE_S3_PREFIXES=("audio/" "transcripts/" "pdf/")
@@ -68,6 +72,29 @@ delete_s3_prefix() {
   run aws s3 rm "s3://$BUCKET/$prefix" --recursive --only-show-errors
 }
 
+# Sets POOL_ID and PATIENT_LOGINS. Every login in the group must have the form that records-service gives a patient's
+# (p- and 6 characters), or nothing is deleted.
+find_patient_logins() {
+  local username
+  [[ $COGNITO_POOL_NAME == "$REAL_POOL_NAME" ]] || die "this script works with the user pool $REAL_POOL_NAME only"
+  find_pool
+  [[ -n $POOL_ID ]] || die "there is no user pool $COGNITO_POOL_NAME, and AUTH_MODE is cognito"
+  [[ $(site_setting AUTH_ISSUER) == */"$POOL_ID" ]] || die "AUTH_ISSUER in app.env.ec2 is not the user pool $COGNITO_POOL_NAME"
+  PATIENT_LOGINS=$(lookup aws cognito-idp list-users-in-group --user-pool-id "$POOL_ID" --group-name patient \
+    --query 'Users[].Username' --output text | xargs)
+  for username in $PATIENT_LOGINS; do
+    [[ $username =~ ^p-[a-z0-9]{6}$ ]] || die "a login in the group patient does not look like a patient's: nothing was deleted"
+  done
+}
+
+delete_patient_logins() {
+  local username
+  info "deleting the patient logins"
+  for username in $PATIENT_LOGINS; do
+    run aws cognito-idp admin-delete-user --user-pool-id "$POOL_ID" --username "$username"
+  done
+}
+
 main() {
   check_identity
   require_dev_app_env "$DEPLOY_DIR/app.env.ec2"
@@ -79,8 +106,12 @@ main() {
     die "a real run deletes the demo data: set CONFIRM_WIPE=delete-demo-data to confirm"
   fi
 
+  local count auth_mode
+  auth_mode=$(site_setting AUTH_MODE)
+  if [[ $auth_mode == cognito ]]; then find_patient_logins; fi
+
   info "counts before the wipe"
-  local count
+  if [[ $auth_mode == cognito ]]; then echo "    $(wc -w <<<"$PATIENT_LOGINS") patient logins in Cognito" >&2; fi
   for name in "${WIPE_TABLES[@]}"; do
     count=$(count_items "$name")  # an assignment, so a failed read stops the script (set -e)
     echo "    $name: $count items" >&2
@@ -91,6 +122,7 @@ main() {
   done
   info "clinic/ is not touched"
 
+  if [[ $auth_mode == cognito ]]; then delete_patient_logins; fi
   for name in "${WIPE_TABLES[@]}"; do
     wipe_table "$name"
   done
@@ -106,7 +138,11 @@ main() {
   for prefix in "${WIPE_S3_PREFIXES[@]}"; do
     delete_s3_prefix "$prefix"
   done
-  info "wipe done. Next: seed-demo in the frontend container (deploy/README.md)"
+  if [[ $auth_mode == cognito ]]; then
+    info "wipe done. Next: sign in as the therapist and add the patients in the app (deploy/README.md, Cognito)"
+  else
+    info "wipe done. Next: seed-demo in the frontend container (deploy/README.md)"
+  fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
