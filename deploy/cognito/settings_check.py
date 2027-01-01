@@ -23,7 +23,7 @@ def differences(want, have, path: str) -> list[str]:
         have = have if isinstance(have, dict) else {}
         return [line for key, value in want.items() for line in differences(value, have.get(key), f"{path}.{key}")]
     if isinstance(want, list) and isinstance(have, list):
-        same = sorted(map(json.dumps, want)) == sorted(map(json.dumps, have))
+        same = sorted(json.dumps(i, sort_keys=True) for i in want) == sorted(json.dumps(i, sort_keys=True) for i in have)
     else:
         same = want == have
     return [] if same else [f"{path} must be {json.dumps(want)}"]
