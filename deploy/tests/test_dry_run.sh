@@ -168,7 +168,8 @@ FAKE
 # those in FAKE_GIT_OFF_BRANCH are not on the allowed branch. Fetch fails when FAKE_GIT_FETCH_FAIL=1.
 # Checkout copies the repository's docker-compose.yml and deploy/app.env.ec2 into the folder;
 # FAKE_GIT_HEAD makes HEAD point somewhere else afterwards; FAKE_RAG_STORE sets the release's RAG_STORE;
-# FAKE_DROP_KEY leaves that key out of the release's app.env.ec2; FAKE_AUTH_MODE sets its AUTH_MODE, with a pool.
+# FAKE_DROP_KEY leaves that key out of the release's app.env.ec2. FAKE_AUTH_MODE sets its AUTH_MODE, with a made-up
+# pool; without it the release has the dev login, and with "committed" it has the file's own login settings.
 mkdir -p "$TMP/instbin"
 cat >"$TMP/instbin/git" <<'FAKE'
 #!/usr/bin/env bash
@@ -185,7 +186,10 @@ case $1 in
     cp "$FAKE_REPO/docker-compose.yml" "$dir/"
     cp "$FAKE_REPO/deploy/app.env.ec2" "$dir/deploy/"
     if [[ -n ${FAKE_RAG_STORE:-} ]]; then sed -i "s/^RAG_STORE=.*/RAG_STORE=$FAKE_RAG_STORE/" "$dir/deploy/app.env.ec2"; fi
-    if [[ -n ${FAKE_AUTH_MODE:-} ]]; then
+    if [[ -z ${FAKE_AUTH_MODE:-} ]]; then
+      sed -i -e "s/^AUTH_MODE=.*/AUTH_MODE=dev/" -e "s/^AUTH_ISSUER=.*/AUTH_ISSUER=therabrief-dev/" \
+        -e "s/^AUTH_AUDIENCE=.*/AUTH_AUDIENCE=therabrief-dev/" "$dir/deploy/app.env.ec2"
+    elif [[ $FAKE_AUTH_MODE != committed ]]; then
       sed -i -e "s/^AUTH_MODE=.*/AUTH_MODE=$FAKE_AUTH_MODE/" -e "s#^AUTH_ISSUER=.*#AUTH_ISSUER=${FAKE_ISSUER:-https://cognito-idp.us-east-1.amazonaws.com/us-east-1_FAKE}#" \
         -e "s/^AUTH_AUDIENCE=.*/AUTH_AUDIENCE=${FAKE_AUDIENCE:-fakeclientid0000000000001}/" "$dir/deploy/app.env.ec2"
     fi
@@ -1606,8 +1610,10 @@ check "named: compose gives the Cognito key file to records only, after app.env"
 check "the default Cognito env file exists and sets nothing" bash -c "
   [ -f '$DEPLOY/cognito/records-cognito.env.empty' ] && ! grep -Eq '^[A-Za-z_]+=' '$DEPLOY/cognito/records-cognito.env.empty'"
 check "named: no container mounts the server's secrets folder" bash -c "! grep -v '^ *#' '$COMPOSE' | grep -q '/etc/therabrief'"
-check "app.env.ec2: AUTH_MODE stays dev until PR 7, and it names no Cognito key" bash -c "
-  grep -qx 'AUTH_MODE=dev' '$DEPLOY/app.env.ec2' && ! grep -q '^COGNITO_.*KEY' '$DEPLOY/app.env.ec2'"
+check "named: app.env.ec2 signs in with Cognito: a user pool, an app client, and no Cognito key" bash -c "
+  grep -qx 'AUTH_MODE=cognito' '$DEPLOY/app.env.ec2' &&
+  grep -Eqx 'AUTH_ISSUER=https://cognito-idp\.us-east-1\.amazonaws\.com/us-east-1_[0-9A-Za-z]+' '$DEPLOY/app.env.ec2' &&
+  grep -Eqx 'AUTH_AUDIENCE=[a-z0-9]{20,}' '$DEPLOY/app.env.ec2' && ! grep -q '^COGNITO_.*KEY' '$DEPLOY/app.env.ec2'"
 if PATH=$REAL_PATH docker compose version >/dev/null 2>&1; then
   printf 'COGNITO_SECRET_ACCESS_KEY=x\n' >"$TMP/cognito.env"
   check "named: docker compose config gives the key to records and to no other container" bash -c "
@@ -1648,6 +1654,21 @@ check "cognito mode: the check says what the key may do" grep -qx 'cognito: key 
 check "cognito mode: ai's /ready is checked too" grep -qx 'http://ai:8003/ready 200' "$TMP/out"
 check "named: the Cognito key is in no output and not in app.env" bash -c "
   ! grep -Fq '$FAKE_COGNITO_SECRET' '$TMP/out' '$TMP/log' '$INST/etc/app.env' '$INST/opt/.env'"
+# The switch itself (PR 7): the committed login settings, from a dev release, with and without the key on the server.
+inst_new
+inst_deploy "$SHA_A"
+before=$(release_state)
+FAKE_AUTH_MODE=committed inst_deploy "$SHA_B"
+check "named: the committed Cognito release without a key on the server: refused, nothing changed" refused_untouched "cognito-server-key.sh"
+give_key
+FAKE_PRESENT="$SHA_B local" FAKE_AUTH_MODE=committed inst_deploy "$SHA_B"
+check "named: the committed Cognito release is deployed once the key is there" bash -c "
+  [ $rc -eq 0 ] && grep -qx \"\$(grep '^AUTH_ISSUER=https' '$DEPLOY/app.env.ec2')\" '$INST/etc/app.env' &&
+  grep -qx 'RECORDS_COGNITO_ENV_FILE=$KEYENV' '$INST/opt/.env'"
+# By hand, when the deploy passed but signing in fails: the cd workflow with the SHA of a dev release.
+FAKE_PRESENT="$SHA_A local" inst_deploy "$SHA_A"
+check "named: a manual rollback from Cognito to a dev release works, and the key file stays" bash -c "
+  [ $rc -eq 0 ] && grep -qx 'AUTH_MODE=dev' '$INST/etc/app.env' && grep -qx 'RECORDS_COGNITO_ENV_FILE=$NOKEY' '$INST/opt/.env' && [ -s '$KEYENV' ]"
 # From a good dev release, each failing check brings the dev release back.
 for bad in "FAKE_COGNITO_BAD_TAG=$SHA_C" "FAKE_OPEN_TAG=$SHA_C" "FAKE_KEY_LEAK=frontend" "FAKE_KEY_LEAK=ai" "FAKE_KEY_LEAK=appointments" "FAKE_ENV_FAIL=ai"; do
   inst_new

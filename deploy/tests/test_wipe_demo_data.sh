@@ -5,9 +5,14 @@
 set -uo pipefail
 unset DRY_RUN CONFIRM_WIPE
 
-DEPLOY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# The script runs from a copy whose app.env.ec2 has the dev login; part 8 has one in Cognito mode.
+DEPLOY="$TMP/dev/deploy"
+mkdir -p "$TMP/dev"
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" "$DEPLOY"
+sed -i -e 's/^AUTH_MODE=.*/AUTH_MODE=dev/' -e 's/^AUTH_ISSUER=.*/AUTH_ISSUER=therabrief-dev/' \
+  -e 's/^AUTH_AUDIENCE=.*/AUTH_AUDIENCE=therabrief-dev/' "$TMP/dev/deploy/app.env.ec2"
 failures=0
 
 pass() { echo "ok   - $1"; }

@@ -3,8 +3,8 @@
 Login moves from the dev login to AWS Cognito. This plan was derived from the code and
 `docs/build-plan.md` ("M1 approved decisions", "M4.1 contracts", M8). It has no other source.
 
-**Dates.** PRs 1 to 6 are merged by 10.1.2027 with Cognito switched off. The server stays on
-`AUTH_MODE=dev` until after 17.1.2027. PR 7 is the switch and is merged only after that.
+**Dates.** PRs 1 to 6 were merged with Cognito switched off. PR 7 is the switch. It was planned for after
+17.1.2027; on 1.1.2027 Roi decided to activate as soon as the checks before its merge pass.
 
 ## Approved decisions
 
@@ -13,7 +13,7 @@ Login moves from the dev login to AWS Cognito. This plan was derived from the co
 - Our own Hebrew screens (no Cognito hosted pages).
 - No self sign-up.
 - Users cannot write `custom:patient_id` or `custom:therapist_id`.
-- Activation after 17.1.2027.
+- Activation as soon as PR 7 is ready (changed by Roi on 1.1.2027; it was "after 17.1.2027").
 
 In dev mode a therapist's identity is still `sub` (`docs/build-plan.md`, "M1 approved decisions").
 
@@ -179,7 +179,7 @@ Known limit: a reset ends refresh tokens, but **an ID token that is already in a
   - `iam/deployer-cognito-policy.json` is not a strict limit. Its holder can tag any user pool in the account as ours, and then change or delete it, and can give the IAM user `therabrief-records-cognito` any permission. The scripts do neither: what keeps them to our pool is their own check of the exact name and the tag.
   - The scripts look for the pool in the first 60 user pools of the account only. With more than 60, ours may not be found, and `60-cognito-pool.sh` could then make a second one.
 
-### 7. Activation (after 17.1.2027)
+### 7. Activation
 
 - **Goal:** `deploy/app.env.ec2` gets `AUTH_MODE=cognito`, the pool's issuer and the app client id (public values, but no account id may enter the repo).
 - **Before merge:** PR 6 is deployed (in dev mode), the pool exists, the therapist is created with `custom:therapist_id` equal to today's id (so no data moves), the key is on the server (`cognito-server-key.sh`), the claim names are checked on a real token, and `cognito-check.sh` passes, run with this PR's `app.env.ec2`.
@@ -191,7 +191,7 @@ Known limit: a reset ends refresh tokens, but **an ID token that is already in a
 
 **Rollback for PR 7.**
 
-1. Revert the activation commit and merge (or run the `cd` workflow with the last dev-mode SHA). The release's own `app.env.ec2` brings back `AUTH_MODE=dev` and the dev issuer and audience.
+1. Run the `cd` workflow with the last dev-mode SHA (the fastest), then revert the activation commit and merge: until `main` is reverted too, the next merge switches Cognito on again. The release's own `app.env.ec2` brings back `AUTH_MODE=dev` and the dev issuer and audience.
 2. Check the deploy check passes and the therapist can sign in with the dev login.
 3. Keep, until Cognito has run well: the `users` volume with the dev users file and the dev secret. Do not delete the user pool.
 4. The key file on the server can stay: a dev release does not give it to any container.
@@ -208,7 +208,7 @@ A failed deploy check already rolls back by itself to the previous release.
 | 2 | 2 + 3 | Same frontend login code. Inert while config refuses `cognito`. |
 | 3 | 4 + 5 | One contract between records-service and the screens. |
 | 4 | 6 | Review the AWS settings on their own. |
-| 5 | 7 | Alone, after 17.1. |
+| 5 | 7 | Alone. |
 
 ## AWS resources and cost
 
