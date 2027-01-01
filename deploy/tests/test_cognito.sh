@@ -27,10 +27,15 @@ if [[ $# -eq 0 ]]; then
 fi
 PART=$1
 
-DEPLOY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO="$(cd "$DEPLOY/.." && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# The scripts run from a copy whose app.env.ec2 has the dev login, so the site's real pool is not in these tests.
+# The cases with AUTH_MODE=cognito set their own.
+REPO="$TMP/dev" DEPLOY="$TMP/dev/deploy"
+mkdir -p "$REPO"
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" "$DEPLOY"
+sed -i -e 's/^AUTH_MODE=.*/AUTH_MODE=dev/' -e 's/^AUTH_ISSUER=.*/AUTH_ISSUER=therabrief-dev/' \
+  -e 's/^AUTH_AUDIENCE=.*/AUTH_AUDIENCE=therabrief-dev/' "$TMP/dev/deploy/app.env.ec2"
 failures=0
 pass() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1"; failures=$((failures + 1)); }

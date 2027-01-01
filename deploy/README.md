@@ -196,7 +196,7 @@ If issuance fails (port 80 closed, DNS wrong), Caddy retries with a back-off; fi
 
 ## Cognito
 
-Plan and decisions: `docs/cognito-plan.md` (PR 6 and PR 7). Until PR 7 the site stays on the dev login, and nothing here changes it. Every script is a dry run unless `DRY_RUN=0`, and prints no password, key or account id.
+Plan and decisions: `docs/cognito-plan.md` (PR 6 and PR 7). The site signs in with Cognito since PR 7 (`AUTH_MODE` in `app.env.ec2`). Every script is a dry run unless `DRY_RUN=0`, and prints no password, key or account id.
 
 | Script | What it does |
 |---|---|
@@ -226,6 +226,16 @@ Run each one first as a dry run and read it. PR 6 must be merged and deployed, s
    ```
 5. `DRY_RUN=0 deploy/cognito-create-therapist.sh therapist-demo "<display name>"`. Use today's id, or the therapist's data is not found. You type a temporary password; it lasts 7 days, so do this in the week of the switch.
 6. `deploy/cognito-check.sh`. Run it again right before the merge of PR 7, on that branch.
+
+### Back to the dev login
+
+A failed deploy check goes back by itself, but it cannot see that signing in fails. Then, with the server on:
+
+1. GitHub → Actions → `cd` → Run workflow on `main`, with `sha` = `b62a3a9c3e0f1a9a9f2ce1127d5855f425a21d27` (the last release with the dev login).
+2. Sign in with the dev login. The old users file is still on the `users` volume.
+3. Revert the commit of PR 7 on `main`. Until then the next merge switches Cognito on again.
+
+Keep the user pool and the key file: a dev release uses neither. A therapist who only lost a password or a phone needs `cognito-reset-therapist.sh`, not this.
 
 ### After the switch
 
@@ -257,7 +267,7 @@ aws ssm start-session --target <instance-id> \
 
 Then open `http://localhost:8080`: since the proxy (decision 44) it only answers with a redirect to the https address, so this path no longer opens the app. The way in is below.
 
-**Way in on review day:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site, then `https://therabrief.oz-ai.click`. On a shared network (campus, café) everyone behind the same public IP can open the dev login and sign in as anyone. That's an accepted M4 limit with synthetic data, but prefer the port-forward there.
+**Way in on review day:** `DRY_RUN=0 deploy/set-my-ip.sh` from the laptop on site, then `https://therabrief.oz-ai.click`. On a shared network (campus, café) everyone behind the same public IP can open the login screen; signing in needs a password and an authenticator code.
 
 ## Teardown
 
