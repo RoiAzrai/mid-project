@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PatientLoginsFromTheServerOnly",
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminSetUserPassword",
+        "cognito-idp:AdminDeleteSoftwareToken",
+        "cognito-idp:AdminUserGlobalSignOut"
+      ],
+      "Resource": "arn:aws:cognito-idp:us-east-1:ACCT:userpool/POOL_ID",
+      "Condition": { "IpAddress": { "aws:SourceIp": "SERVER_IP/32" } }
+    }
+  ]
+}

@@ -137,6 +137,32 @@ def test_the_user_pool_comes_from_the_issuer_and_calls_have_a_time_limit(cognito
         create_app()
 
 
+@pytest.mark.parametrize("value", [None, ""])
+@pytest.mark.parametrize("key", ["COGNITO_ACCESS_KEY_ID", "COGNITO_SECRET_ACCESS_KEY"])
+def test_cognito_mode_never_starts_without_its_own_access_key(cognito_env, monkeypatch, key, value):
+    """Otherwise the calls would silently use the role that every container shares."""
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    with startup_error(key):
+        create_app()
+
+
+def test_the_cognito_access_key_is_used_for_cognito_calls_only(cognito_env):
+    state = create_app().state
+    credentials = state.logins.client._request_signer._credentials
+    assert (credentials.access_key, credentials.secret_key, credentials.token) == (
+        "test-cognito-key-id", "test-cognito-key-secret", None,
+    )
+    for client in (state.db.client, state.storage.client):
+        assert client._request_signer._credentials.access_key != "test-cognito-key-id"
+
+
+def test_the_cognito_secret_key_is_not_in_the_settings_text(cognito_env):
+    assert "test-cognito-key-secret" not in repr(create_app().state.settings)
+
+
 def test_production_with_cognito_starts(cognito_env):
     app = create_app()
     assert app.state.settings.app_env == "production"

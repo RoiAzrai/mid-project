@@ -26,7 +26,11 @@ class Settings(BaseSettings):
     auth_jwks_timeout_seconds: float = Field(5, gt=0)
     # AUTH_MODE=cognito only: the longest wait for one Cognito call (patient logins).
     cognito_timeout_seconds: float = Field(3, gt=0)
-    # AWS credentials are never settings: they come from the environment or the EC2 role.
+    # AUTH_MODE=cognito only: the access key of the IAM user therabrief-records-cognito, for the Cognito calls and
+    # nothing else. Not named AWS_*, or every AWS client here would use it.
+    cognito_access_key_id: str | None = Field(None, repr=False)
+    cognito_secret_access_key: SecretStr | None = None
+    # No other AWS credentials are settings: they come from the environment or the EC2 role.
     aws_region: str = Field(min_length=1)
     patients_table: str = Field(min_length=1)
     notes_table: str = Field(min_length=1)
@@ -88,6 +92,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_ISSUER must be https://cognito-idp.<region>.amazonaws.com/<pool id> when AUTH_MODE=cognito"
             )
+        # Without it boto3 would silently use the role that every container shares.
+        if self.auth_mode == "cognito" and not (
+            self.cognito_access_key_id
+            and self.cognito_secret_access_key
+            and self.cognito_secret_access_key.get_secret_value()
+        ):
+            raise ValueError("COGNITO_ACCESS_KEY_ID and COGNITO_SECRET_ACCESS_KEY are required when AUTH_MODE=cognito")
         return self
 
     @property

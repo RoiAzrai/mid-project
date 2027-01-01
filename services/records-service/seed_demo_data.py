@@ -84,6 +84,9 @@ def load_settings() -> tuple[Settings, SeedSettings]:
         raise SeedError(f"missing or invalid settings: {keys}") from None
     except RuntimeError as exc:
         raise SeedError(str(exc)) from None
+    if settings.auth_mode == "cognito":
+        # It books with tokens it signs itself, and only Cognito can sign one now.
+        raise SeedError("AUTH_MODE is cognito: this script works with the dev login only. Fill the calendar in the app")
     if settings.app_env != "dev" or settings.auth_mode != "dev":
         raise SeedError("APP_ENV and AUTH_MODE must both be dev")
     url = urlsplit(seed.appointments_url)

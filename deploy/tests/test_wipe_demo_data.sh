@@ -205,6 +205,60 @@ check "named: an APP_ENV other than dev stops the wipe" fails "require_dev_app_e
 check "APP_ENV=dev is accepted" sourced "require_dev_app_env '$TMP/dev.env'"
 check "the instance's app.env.ec2 says APP_ENV=dev" grep -qx 'APP_ENV=dev' "$DEPLOY/app.env.ec2"
 
+# --- 8. Cognito mode: the patients' logins are deleted with their records, a therapist's never ------------
+# A copy of deploy/ whose app.env.ec2 is in Cognito mode, and the made-up account of test_cognito.sh in front of the
+# fake above, for cognito-idp only.
+fresh_account
+wipe DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
+check "named: dev mode makes no Cognito call" bash -c "! grep -q '^cognito-idp' '$TMP/log'"
+mkdir -p "$TMP/copy"
+cp -r "$DEPLOY" "$TMP/copy/deploy"
+sed -i -e 's/^AUTH_MODE=.*/AUTH_MODE=cognito/' \
+  -e 's#^AUTH_ISSUER=.*#AUTH_ISSUER=https://cognito-idp.us-east-1.amazonaws.com/us-east-1_OURS00000#' "$TMP/copy/deploy/app.env.ec2"
+mv "$TMP/bin/aws" "$TMP/bin/aws-tables"
+cp "$DEPLOY/tests/fake_cognito_aws.py" "$TMP/bin/aws-cognito"
+# shellcheck disable=SC2016 # the variables belong to the generated fake
+printf '#!/usr/bin/env bash\nif [[ $1 == cognito-idp ]]; then FAKE_STATE="$FAKE_STATE/cognito.json" exec python3 "%s" "$@"; fi\nexec "%s" "$@"\n' \
+  "$TMP/bin/aws-cognito" "$TMP/bin/aws-tables" >"$TMP/bin/aws"
+chmod +x "$TMP/bin/"*
+cognito_account() {
+  fresh_account
+  python3 - "$TMP/state/cognito.json" "$1" <<'PY'
+import json, sys
+def login(group): return {"status": "CONFIRMED", "groups": [group], "attributes": {}}
+ours = {"describe": {"Name": "therabrief-users", "UserPoolTags": {"Project": "therabrief"}},
+        "users": {"p-abc234": login("patient"), "p-xyz789": login("patient"), "therapist-demo": login("therapist")}}
+foreign = {"describe": {"Name": "other-project-users"}, "users": {"p-abc234": login("patient")}}
+s = {"pools": {"us-east-1_OURS00000": ours, "us-east-1_FOREIGN00": foreign}}
+exec(sys.argv[2])
+json.dump(s, open(sys.argv[1], "w"))
+PY
+}
+cognito_holds() { python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$TMP/state/cognito.json" "$1"; }
+REAL_DEPLOY=$DEPLOY DEPLOY="$TMP/copy/deploy"
+cognito_account ""
+wipe FAKE_DIR="$TMP"
+check "cognito dry run: says how many patient logins it would delete, and deletes none" bash -c "
+  grep -q '2 patient logins' '$TMP/out' && ! grep -q 'admin-delete-user' '$TMP/log'"
+check "cognito dry run: changes nothing" log_has_no_change
+wipe FAKE_DIR="$TMP" DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
+check "named: a real run deletes the patient logins, and keeps the therapist's and the other project's" cognito_holds \
+  'list(s["pools"]["us-east-1_OURS00000"]["users"]) == ["therapist-demo"] and len(s["pools"]["us-east-1_FOREIGN00"]["users"]) == 1'
+check "the logins are deleted before the tables" bash -c "
+  [ \"\$(grep -nE 'admin-delete-user' '$TMP/log' | tail -1 | cut -d: -f1)\" -lt \"\$(grep -n 'delete-table' '$TMP/log' | head -1 | cut -d: -f1)\" ]"
+check "after a wipe in Cognito mode it points at the app's button, not at seed-demo" bash -c "
+  grep -q 'add the patients in the app' '$TMP/out' && ! grep -q 'Next: seed-demo' '$TMP/out'"
+# wipe_refused NAME ACCOUNT_CHANGE MESSAGE
+wipe_refused() {
+  cognito_account "$2"
+  wipe FAKE_DIR="$TMP" DRY_RUN=0 CONFIRM_WIPE=delete-demo-data
+  check "named: $1: refused, nothing is deleted" bash -c "grep -q '$3' '$TMP/out' && ! grep -Eq 'admin-delete-user|delete-table|^s3 rm' '$TMP/log'"
+}
+wipe_refused "a login in the patient group that is not a patient's" 'ours["users"]["therapist-demo"]["groups"].append("patient")' "does not look like"
+wipe_refused "a pool that is not ours" 's["pools"]["us-east-1_OURS00000"] = foreign' "user pool"
+wipe_refused "an issuer that is not the pool found by name" 's["pools"]["us-east-1_OTHER0000"] = s["pools"].pop("us-east-1_OURS00000")' "AUTH_ISSUER"
+DEPLOY=$REAL_DEPLOY
+
 echo
 if (( failures )); then
   echo "$failures test(s) failed"

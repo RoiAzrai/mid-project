@@ -43,6 +43,9 @@ class UserPool:
         self.client = boto3.client(
             "cognito-idp",
             region_name=self._pool_id.split("_")[0],
+            # A key of its own, for these calls only: the role that every container shares may not make them.
+            aws_access_key_id=settings.cognito_access_key_id,
+            aws_secret_access_key=settings.cognito_secret_access_key.get_secret_value(),
             # One try: the therapist's own retry finds what a lost answer left behind.
             config=Config(
                 connect_timeout=settings.cognito_timeout_seconds,

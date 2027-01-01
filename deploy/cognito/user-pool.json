@@ -1,0 +1,36 @@
+{
+  "Policies": {
+    "PasswordPolicy": {
+      "MinimumLength": 8,
+      "RequireUppercase": true,
+      "RequireLowercase": true,
+      "RequireNumbers": true,
+      "RequireSymbols": true,
+      "TemporaryPasswordValidityDays": 7
+    }
+  },
+  "DeletionProtection": "ACTIVE",
+  "UsernameConfiguration": { "CaseSensitive": false },
+  "AdminCreateUserConfig": { "AllowAdminCreateUserOnly": true },
+  "AccountRecoverySetting": { "RecoveryMechanisms": [{ "Name": "admin_only", "Priority": 1 }] },
+  "Schema": [
+    {
+      "Name": "therapist_id",
+      "AttributeDataType": "String",
+      "Mutable": false,
+      "StringAttributeConstraints": { "MinLength": "1", "MaxLength": "64" }
+    },
+    {
+      "Name": "patient_id",
+      "AttributeDataType": "String",
+      "Mutable": false,
+      "StringAttributeConstraints": { "MinLength": "1", "MaxLength": "64" }
+    },
+    {
+      "Name": "therapist_name",
+      "AttributeDataType": "String",
+      "Mutable": true,
+      "StringAttributeConstraints": { "MinLength": "1", "MaxLength": "200" }
+    }
+  ]
+}

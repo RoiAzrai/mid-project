@@ -34,6 +34,7 @@ The CLI identity is the existing IAM user `roi`, with access keys in the default
 | 4 | `deploy/40-iam.sh` | Instance role `therabrief-ec2`, inline policy `iam/instance-policy.json`, SSM core policy, instance profile. Needs the two Bedrock model IDs in `deploy.env` | free |
 | 4b | `deploy/45-github-oidc.sh` | GitHub OIDC provider (reused if the account already has one) and role `therabrief-github-deploy`: trust `iam/github-trust.json` (this repo's `main` only), inline policy `iam/github-deploy-policy.json` (SSM Run Command on the `therabrief` instance, nothing else). **Ask the instructor first** whether OIDC is allowed | free |
 | 5 | `deploy/50-ec2.sh` | Instance `RoiAzrai-TheraBrief` (`INSTANCE_TYPE`, default `t3.large`; `VOLUME_GB`, default 30 GB encrypted gp3; IMDSv2; `user-data.sh`), attaches the EIP. Never launches a second one | 💰 instance and disk |
+| 6 | `deploy/60-cognito-pool.sh`, `deploy/61-cognito-iam.sh` | The Cognito user pool, and the IAM user and key of records-service. See [Cognito](#cognito) | free |
 | any time | `deploy/set-my-ip.sh [IP]` | Port 443 (https) open to this IP only; the open port-80 rule is not touched. No IP: detects yours and asks | free |
 | any time | `deploy/ssm-deploy.sh <SHA>` | Deploys that SHA through SSM Run Command, then runs the deploy check. On failure the instance goes back to the last release that passed | free |
 | last | `deploy/99-teardown.sh` | Deletes everything. **Dry run unless** `DRY_RUN=0` **and** `--yes <account-id>` | stops the costs |
@@ -193,6 +194,57 @@ If issuance fails (port 80 closed, DNS wrong), Caddy retries with a back-off; fi
 
 **Rollback. Never roll back past the proxy commit while the open port-80 rule (`acme-http-open`) exists.** Going back to an earlier release (one without the proxy) restores its compose file, which publishes the frontend on port 80 again; that port is now open to everyone and the frontend would be reachable over plain HTTP from anywhere with the dev login. To avoid it, roll back only to a commit that has the proxy, or close the open port-80 rule first (`aws ec2 revoke-security-group-ingress`, the rule described `acme-http-open`).
 
+## Cognito
+
+Plan and decisions: `docs/cognito-plan.md` (PR 6 and PR 7). Until PR 7 the site stays on the dev login, and nothing here changes it. Every script is a dry run unless `DRY_RUN=0`, and prints no password, key or account id.
+
+| Script | What it does |
+|---|---|
+| `60-cognito-pool.sh` | The pool `therabrief-users` with the settings in `cognito/*.json`: creates it, turns MFA on, reads it back, and only then makes the app client and the groups. Prints `AUTH_ISSUER` and `AUTH_AUDIENCE` for PR 7 |
+| `61-cognito-iam.sh` | The IAM user `therabrief-records-cognito`, its one policy and its one access key, in a file on your computer |
+| `cognito-server-key.sh` | **On the server:** puts that key into a root-only file, at hidden prompts |
+| `cognito-create-therapist.sh <id> <name>` | A therapist's login. The id can never be changed later |
+| `cognito-reset-therapist.sh <id>` | Forgotten password or lost phone |
+| `cognito-check.sh` | Reads everything back and fails on any difference, MFA that is not `ON` first of all |
+| `cognito-teardown.sh` | Deletes the key, the IAM user and the pool, with every login in it |
+
+**Permissions.** `iam/deployer-cognito-policy.json` is the reference policy for the user who runs these, next to `deployer-policy.json`.
+
+### Set up (before PR 7)
+
+Run each one first as a dry run and read it. PR 6 must be merged and deployed, so that the server has `cognito-server-key.sh`.
+
+1. `DRY_RUN=0 deploy/60-cognito-pool.sh`. If it stops half way, run it again. Keep the two lines it prints at the end.
+2. Systems Manager → Session Manager → Preferences: CloudWatch and S3 logging **off**. The next script checks this.
+3. `DRY_RUN=0 deploy/61-cognito-iam.sh`. The key is in `~/therabrief-cognito-key.txt`: the id, then the secret. `KEY_FILE` changes the place.
+4. Put it on the server, then delete your copy:
+   ```bash
+   aws ssm start-session --target <instance-id>
+   sudo DRY_RUN=0 bash /opt/therabrief/src/deploy/cognito-server-key.sh   # paste each line; nothing is shown
+   exit
+   shred -u ~/therabrief-cognito-key.txt                                  # on your computer
+   ```
+5. `DRY_RUN=0 deploy/cognito-create-therapist.sh therapist-demo "<display name>"`. Use today's id, or the therapist's data is not found. You type a temporary password; it lasts 7 days, so do this in the week of the switch.
+6. `deploy/cognito-check.sh`. Run it again right before the merge of PR 7, on that branch.
+
+### After the switch
+
+- **Existing patients:** sign in as the therapist, open each patient and create the login with the button there. Until then the patient cannot sign in.
+- **Demo data:** `seed-demo` and `seed_demo_data.py` do not work in Cognito mode: add patients and appointments in the app. `wipe-demo-data.sh` also deletes the patients' logins; the therapist's stays. In dev mode it does not touch Cognito, so after a rollback to the dev login the patients' Cognito logins stay.
+- **A lost or leaked key:** `REPLACE_KEY=1 DRY_RUN=0 deploy/61-cognito-iam.sh`, then step 4, then deploy again.
+- **A new server address:** the key works from the Elastic IP only. Run `61-cognito-iam.sh` again after the address changes.
+
+### Try it on a throwaway pool
+
+The same scripts, with a pool and an IAM user of their own. The name must be `therabrief-users-test-` and up to 20 small letters and digits:
+
+```bash
+export COGNITO_POOL_NAME=therabrief-users-test-a1
+deploy/60-cognito-pool.sh                                        # and the others, each with DRY_RUN=0 for real
+DRY_RUN=0 deploy/cognito-teardown.sh --yes "$COGNITO_POOL_NAME"
+unset COGNITO_POOL_NAME
+```
+
 ## Review day (15-12)
 
 **SSM port-forwarding is not a way in any more.** It needs no inbound rule, but port 80 is now only the redirect to https (shown only to explain why):
@@ -218,7 +270,7 @@ deploy/99-teardown.sh                                  # dry run: lists what it 
 DRY_RUN=0 deploy/99-teardown.sh --yes <account-id>     # deletes
 ```
 
-It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the bucket after emptying every object version, the 3 tables, the 2 secrets (`--force-delete-without-recovery`, so the names are free again at once) and the transcription jobs named `therabrief-*`. Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
+It deletes, in this order: the instance (and waits), the EIP and the security group, the instance profile and the role, the GitHub deploy role, the GitHub OIDC provider (only if it is tagged `Project=therabrief`; one that another project created is left in place), the bucket after emptying every object version, the 3 tables, the 2 secrets (`--force-delete-without-recovery`, so the names are free again at once) and the transcription jobs named `therabrief-*`. It does not delete the Cognito setup: that is `cognito-teardown.sh` ([Cognito](#cognito)). Then it checks that no volume tagged `Project=therabrief` is left. The budget alarm is kept.
 
 **Manual:** the script does not touch ECR (nothing here uses it). Check the ECR console in us-east-1 for repositories left from earlier runs.
 
@@ -239,4 +291,4 @@ Not included: Bedrock (per token), Transcribe (per audio minute) and Langfuse. A
 
 ## Tests
 
-`bash deploy/tests/test_dry_run.sh` runs every script against a fake `aws` that only logs its arguments. AWS credentials and config are pointed at nothing, so no real AWS call is possible. It also runs `instance-deploy.sh` against a fake Docker in a temp folder (deploy check, rollback, old images), checks `cd-check.sh`, the GitHub IAM policies and `cd.yaml`. CI runs it on every pull request.
+`bash deploy/tests/test_dry_run.sh` runs every script against a fake `aws` that only logs its arguments. AWS credentials and config are pointed at nothing, so no real AWS call is possible. It also runs `instance-deploy.sh` against a fake Docker in a temp folder (deploy check, rollback, old images), checks `cd-check.sh`, the GitHub IAM policies and `cd.yaml`. `test_cognito.sh` does the same for the Cognito scripts, with a made-up pool and IAM user, and `test_wipe_demo_data.sh` for the wipe. CI runs all three on every pull request.

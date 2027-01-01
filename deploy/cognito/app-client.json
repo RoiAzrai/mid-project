@@ -1,0 +1,12 @@
+{
+  "GenerateSecret": false,
+  "ExplicitAuthFlows": ["ALLOW_USER_PASSWORD_AUTH"],
+  "PreventUserExistenceErrors": "ENABLED",
+  "AuthSessionValidity": 15,
+  "IdTokenValidity": 4,
+  "AccessTokenValidity": 1,
+  "RefreshTokenValidity": 1,
+  "TokenValidityUnits": { "IdToken": "hours", "AccessToken": "hours", "RefreshToken": "days" },
+  "ReadAttributes": ["name", "custom:therapist_id", "custom:patient_id", "custom:therapist_name"],
+  "WriteAttributes": ["locale"]
+}

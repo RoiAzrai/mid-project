@@ -173,6 +173,12 @@ jobs:
       - name: Run the deploy script tests
         run: bash deploy/tests/test_dry_run.sh
 
+      - name: Run the Cognito script tests
+        run: bash deploy/tests/test_cognito.sh
+
+      - name: Run the wipe script tests
+        run: bash deploy/tests/test_wipe_demo_data.sh
+
   # One stable check name for branch protection, whatever the matrix contains.
   all-passed:
     name: all checks passed

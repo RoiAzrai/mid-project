@@ -223,7 +223,7 @@ describe("seed-demo", () => {
 
   it.each([
     ["APP_ENV", { APP_ENV: "production" }, "must both be dev"],
-    ["AUTH_MODE", { AUTH_MODE: "cognito" }, "must both be dev"],
+    ["AUTH_MODE", { AUTH_MODE: "cognito" }, "add each patient in the app"],
     ["secret", { DEV_JWT_SECRET: "short" }, "DEV_JWT_SECRET"],
     ["users file", { DEV_USERS_FILE: undefined }, "DEV_USERS_FILE"],
   ])("refuses a wrong %s before any request", async (_, extra, message) => {
